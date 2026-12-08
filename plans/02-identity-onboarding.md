@@ -1,6 +1,6 @@
 # C02 — Identity and onboarding
 
-Status: in progress
+Status: complete
 Goal: a user can create or recover a portable Ed25519 identity, store it safely, add a nest by URL, pass the well-known compatibility check, and register or log in, all from a first-run onboarding screen.
 Prerequisites: C01 complete and `make check` green.
 Read first: `AGENTS.md`, `docs/PLAN.md`, this file, `docs/PROGRESS.md`, `docs/security.md`, `docs/architecture.md`, `docs/adr/0001-gpui-version.md`, and the identity/auth portions of the pinned spec (`spec/docs/conventions.md` §7, `spec/docs/adr/0004-identity-and-tokens.md`, `spec/schemas/nest/auth-*.yaml`, `spec/schemas/nest/token-pair.yaml`, `spec/schemas/nest/well-known.yaml`, `spec/schemas/nest/summary.yaml`, `spec/schemas/common/{features,limits,software}.yaml`).
@@ -27,7 +27,7 @@ Normative reminders:
 - [x] **Task 4 — Onboarding view and text input.**
   Add a GPUI `TextInput` entity to `huginn-ui` with a testable editing model (insert, backspace, delete, cursor movement, paste, masking, max length) and focus/click/caret rendering. Add an `OnboardingView` covering welcome, recovery-phrase display and three-word confirmation, phrase recovery, vault passphrase setup when the encrypted fallback is selected, nest URL entry, register/login, working/error states, and the signed-in result. The view is presentational: it emits intents and never performs I/O. Tests cover the editing model, confirmation challenge, and state transitions.
 
-- [ ] **Task 5 — App wiring, docs, and verification.**
+- [x] **Task 5 — App wiring, docs, and verification.**
   Add a Tokio runtime and a documented GPUI bridge (ADR 0002). Wire startup to choose keychain or encrypted fallback, resume a confirmed identity/session, and drive the onboarding intents through `huginn-identity` and `huginn-api` without blocking the foreground thread. Update `CLIENT_GUIDE.md` §3 and §5, `docs/security.md`, `docs/PLAN.md`, `docs/architecture.md`, and `docs/PROGRESS.md`. Correct the stale `usr_`/well-known-path statements. Run `make check`, smoke-test the app, and record limitations (keychain on CI, no IME/selection yet).
 
 ## Acceptance criteria
@@ -42,11 +42,14 @@ Normative reminders:
 
 ## Verification
 
-- `make check`
-- `cargo test -p huginn-identity`
-- `cargo test -p huginn-api`
-- `cargo test -p huginn-ui`
-- `cargo run -p huginn-client` smoke test: create identity, confirm phrase, add an unreachable URL (error path), and, if a local nest is available, register/login.
+- `make check` — green locally on macOS arm64; 149 tests, 1 ignored.
+- `cargo test -p huginn-identity` — 35 passed, 1 ignored (real keychain).
+- `cargo test -p huginn-api` — 46 passed.
+- `cargo test -p huginn-ui` — 45 passed.
+- `cargo test -p huginn-client` — 23 passed.
+- `cargo run -p huginn-client` — started in keychain mode and in file mode
+  (`HUGINN_KEY_STORE=file`), stayed alive, and produced no panic. The
+  interactive flow was not automated; see `docs/PROGRESS.md`.
 - `git status` clean after the final task commit.
 
 ## Stop rule

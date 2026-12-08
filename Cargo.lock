@@ -2788,13 +2788,16 @@ dependencies = [
  "directories",
  "gpui",
  "huginn-api",
+ "huginn-identity",
  "huginn-ui",
  "serde",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]

@@ -1,9 +1,10 @@
 # Huginn Client Implementation Guide
 
-Status: skeleton created by C01. Sections marked **pending** are filled in by
-the chunk named in each section. This document is a required deliverable: it
-must stay accurate enough for another person or AI to build a Huginn client
-without reading this repository's source.
+Status: C02. Identity, secure storage, authentication, and onboarding are
+documented; sections marked **pending** are filled in by the chunk named in
+each section. This document is a required deliverable: it must stay accurate
+enough for another person or AI to build a Huginn client without reading this
+repository's source.
 
 ## Normative source
 
@@ -175,8 +176,11 @@ Important error codes:
 - `401 token_expired`: refresh once, then retry the original request.
 - `401 token_revoked`: re-authenticate; do not retry the old refresh token.
 
-**Implementation choices in this client.** The reference client validates the
-well-known document and selects the highest common REST and gateway versions
+**Implementation choices in this client.** The discovered `api.base_url`
+already includes the `/api/v1` prefix (for example
+`https://nest.example.test/api/v1`), so the client joins relative auth paths
+against it rather than appending `/api/v1` again. The reference client validates
+the well-known document and selects the highest common REST and gateway versions
 before touching credentials. It does not follow redirects on API requests. The
 login-or-register helper starts with verify, uses a fresh challenge for
 registration, and falls back to verify if registration races with another
@@ -267,8 +271,22 @@ the compatibility matrix against the last two nest releases.
 
 ## 19. Reference implementation map
 
-**Pending (C13).** Will map each protocol area to the crate and module in this
-repository. Current crate responsibilities are in
+Current mapping:
+
+| Area | Crate / module |
+|---|---|
+| Ed25519, BIP39, canonical auth bytes | `crates/identity/src/{identity,phrase,auth}.rs` |
+| Keychain and encrypted vault | `crates/identity/src/storage/` |
+| Identity and session records | `crates/identity/src/storage/vault.rs` |
+| Well-known and auth wire types | `crates/api/src/protocol/` |
+| REST transport, errors, URL validation | `crates/api/src/{client,error,validation}.rs` |
+| Version negotiation | `crates/api/src/version.rs` |
+| Login-or-register flow | `crates/api/src/session.rs` |
+| GPUI components and onboarding | `crates/ui/src/` |
+| Runtime bridge and app wiring | `crates/app/src/{services,onboarding}.rs` |
+
+**Pending (C13).** Will extend this map to gateway, cache, messages, media, and
+voice. Current crate responsibilities are in
 [`docs/architecture.md`](docs/architecture.md).
 
 ## 20. Glossary

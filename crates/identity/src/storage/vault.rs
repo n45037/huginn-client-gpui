@@ -194,6 +194,9 @@ impl IdentityVault {
 pub struct StoredSession {
     /// Canonical nest URL the session belongs to.
     pub nest_url: String,
+    /// Display name of the nest, for the restored-session UI.
+    #[serde(default)]
+    pub nest_name: String,
     /// Nest ID returned by the challenge endpoint.
     pub nest_id: String,
     /// Opaque per-nest user ID.
@@ -217,6 +220,7 @@ impl StoredSession {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         nest_url: impl Into<String>,
+        nest_name: impl Into<String>,
         nest_id: impl Into<String>,
         user_id: impl Into<String>,
         display_name: impl Into<String>,
@@ -227,6 +231,7 @@ impl StoredSession {
     ) -> Self {
         Self {
             nest_url: nest_url.into(),
+            nest_name: nest_name.into(),
             nest_id: nest_id.into(),
             user_id: user_id.into(),
             display_name: display_name.into(),
@@ -244,6 +249,7 @@ impl fmt::Debug for StoredSession {
         formatter
             .debug_struct("StoredSession")
             .field("nest_url", &self.nest_url)
+            .field("nest_name", &self.nest_name)
             .field("nest_id", &self.nest_id)
             .field("user_id", &self.user_id)
             .field("display_name", &self.display_name)
@@ -381,6 +387,7 @@ mod tests {
         let vault = SessionVault::new(store);
         let session = StoredSession::new(
             "https://nest.example.test",
+            "Test Nest",
             "nst_01ARZ3NDEKTSV4RRFFQ69G5FAV",
             "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
             "Ada",
@@ -428,6 +435,7 @@ mod tests {
         sessions
             .save(&StoredSession::new(
                 "https://nest.example.test",
+                "Test Nest",
                 "nst_01ARZ3NDEKTSV4RRFFQ69G5FAV",
                 "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
                 "Ada",

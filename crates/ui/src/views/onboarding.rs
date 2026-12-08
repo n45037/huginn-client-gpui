@@ -141,8 +141,16 @@ impl OnboardingView {
     ) -> Self {
         let confirm_inputs = [
             cx.new(|cx| TextInput::new("Word 3", cx).max_chars(32).lowercase_ascii()),
-            cx.new(|cx| TextInput::new("Word 11", cx).max_chars(32).lowercase_ascii()),
-            cx.new(|cx| TextInput::new("Word 19", cx).max_chars(32).lowercase_ascii()),
+            cx.new(|cx| {
+                TextInput::new("Word 11", cx)
+                    .max_chars(32)
+                    .lowercase_ascii()
+            }),
+            cx.new(|cx| {
+                TextInput::new("Word 19", cx)
+                    .max_chars(32)
+                    .lowercase_ascii()
+            }),
         ];
 
         Self {
@@ -152,9 +160,16 @@ impl OnboardingView {
             challenge_indexes: CONFIRMATION_POSITIONS,
             confirm_inputs,
             recover_input: cx.new(|cx| TextInput::new("word word word …", cx).max_chars(400)),
-            passphrase_input: cx.new(|cx| TextInput::new("Local passphrase", cx).masked().max_chars(256)),
-            passphrase_confirm_input: cx
-                .new(|cx| TextInput::new("Repeat passphrase", cx).masked().max_chars(256)),
+            passphrase_input: cx.new(|cx| {
+                TextInput::new("Local passphrase", cx)
+                    .masked()
+                    .max_chars(256)
+            }),
+            passphrase_confirm_input: cx.new(|cx| {
+                TextInput::new("Repeat passphrase", cx)
+                    .masked()
+                    .max_chars(256)
+            }),
             nest_input: cx.new(|cx| TextInput::new("https://nest.example", cx).max_chars(2048)),
             username_input: cx.new(|cx| {
                 TextInput::new("username", cx)
@@ -238,7 +253,8 @@ impl OnboardingView {
     pub fn show_unlock_vault(&mut self, cx: &mut Context<Self>) {
         self.phase = OnboardingPhase::UnlockVault;
         self.error = None;
-        self.passphrase_input.update(cx, |input, cx| input.clear(cx));
+        self.passphrase_input
+            .update(cx, |input, cx| input.clear(cx));
         cx.notify();
     }
 
@@ -246,7 +262,8 @@ impl OnboardingView {
     pub fn show_create_passphrase(&mut self, cx: &mut Context<Self>) {
         self.phase = OnboardingPhase::CreatePassphrase;
         self.error = None;
-        self.passphrase_input.update(cx, |input, cx| input.clear(cx));
+        self.passphrase_input
+            .update(cx, |input, cx| input.clear(cx));
         self.passphrase_confirm_input
             .update(cx, |input, cx| input.clear(cx));
         cx.notify();
@@ -318,18 +335,14 @@ impl OnboardingView {
         self.versions = Some(versions.into());
         self.phrase_words.clear();
         self.recover_input.update(cx, |input, cx| input.clear(cx));
-        self.passphrase_input.update(cx, |input, cx| input.clear(cx));
+        self.passphrase_input
+            .update(cx, |input, cx| input.clear(cx));
         self.passphrase_confirm_input
             .update(cx, |input, cx| input.clear(cx));
         cx.notify();
     }
 
-    fn emit(
-        &self,
-        intent: OnboardingIntent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn emit(&self, intent: OnboardingIntent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(handler) = &self.on_intent {
             handler(intent, window, cx);
         }
@@ -405,13 +418,7 @@ impl OnboardingView {
         let answers: Vec<String> = self
             .confirm_inputs
             .iter()
-            .map(|input| {
-                input
-                    .read(cx)
-                    .value()
-                    .trim()
-                    .to_ascii_lowercase()
-            })
+            .map(|input| input.read(cx).value().trim().to_ascii_lowercase())
             .collect();
         if confirmation_matches(&self.phrase_words, &answers) {
             self.phrase_words.clear();
@@ -575,7 +582,12 @@ impl OnboardingView {
             .flex_col()
             .gap_1()
             .w_full()
-            .child(div().text_xs().text_color(theme.text_muted).child(label.into()))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child(label.into()),
+            )
             .child(input.clone())
             .into_any_element()
     }
@@ -996,10 +1008,7 @@ impl Render for OnboardingView {
                         div()
                             .text_xs()
                             .text_color(theme.text_muted)
-                            .child(format!(
-                                "Huginn client · protocol {}",
-                                self.spec_version
-                            )),
+                            .child(format!("Huginn client · protocol {}", self.spec_version)),
                     ),
             )
     }
@@ -1025,10 +1034,7 @@ pub fn confirmation_matches(words: &[SharedString], answers: &[String]) -> bool 
 }
 
 /// Validates a new local vault passphrase.
-pub fn validate_passphrase_pair(
-    passphrase: &str,
-    confirmation: &str,
-) -> Result<(), &'static str> {
+pub fn validate_passphrase_pair(passphrase: &str, confirmation: &str) -> Result<(), &'static str> {
     if passphrase.chars().count() < 8 {
         return Err("Use at least 8 characters.");
     }

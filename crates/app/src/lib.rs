@@ -20,18 +20,23 @@
 //! foreground/background bridge. Business logic belongs in the other
 //! `huginn-*` crates.
 
+use std::sync::Arc;
+
 use gpui::{px, size, App, AppContext as _, Application, Bounds, WindowBounds, WindowOptions};
-use huginn_ui::{RootView, Theme};
+use huginn_ui::{OnboardingView, Theme};
 use tracing::{error, info};
 
 pub mod config;
 pub mod crash;
 pub mod logging;
+pub mod onboarding;
+pub mod services;
 
 /// Runs the desktop application until the last window closes.
 pub fn run() -> anyhow::Result<()> {
     let loaded = config::LoadedConfig::load()?;
     let theme = Theme::for_mode(loaded.config.theme_mode()?);
+    let key_store = loaded.config.key_store_mode()?;
 
     logging::init(&loaded.config.logging.filter)?;
     crash::install(loaded.paths.data_dir.join("crash.log"));
@@ -39,13 +44,17 @@ pub fn run() -> anyhow::Result<()> {
     info!(
         version = env!("CARGO_PKG_VERSION"),
         spec_version = huginn_api::spec_version(),
+        key_store = key_store.as_str(),
         config = %loaded.paths.config_file.display(),
         "starting Huginn client"
     );
 
+    let services = Arc::new(services::AppServices::new(&loaded.paths.data_dir)?);
+    let startup = onboarding::prepare(&services, key_store);
+
     Application::new().run(move |cx: &mut App| {
         cx.set_global(theme);
-        if let Err(error) = open_main_window(cx, theme) {
+        if let Err(error) = open_main_window(cx, services, startup) {
             error!(%error, "failed to open the main window");
             cx.quit();
         }
@@ -55,8 +64,16 @@ pub fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Opens the single main window with the foundation root view.
-fn open_main_window(cx: &mut App, theme: Theme) -> anyhow::Result<()> {
+/// Opens the single main window with the onboarding view.
+fn open_main_window(
+    cx: &mut App,
+    services: Arc<services::AppServices>,
+    startup: onboarding::Startup,
+) -> anyhow::Result<()> {
+    let phase = startup.phase;
+    let view = cx.new(|cx| OnboardingView::new(huginn_api::spec_version(), phase, cx));
+    onboarding::start(services, startup, view.clone(), cx);
+
     let bounds = Bounds::centered(None, size(px(960.0), px(640.0)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -68,7 +85,7 @@ fn open_main_window(cx: &mut App, theme: Theme) -> anyhow::Result<()> {
         ..Default::default()
     };
 
-    cx.open_window(options, move |_, cx| cx.new(|_| RootView::new(theme)))?;
+    cx.open_window(options, move |_, _| view.clone())?;
     cx.activate(true);
     Ok(())
 }
@@ -83,6 +100,10 @@ mod tests {
         assert_eq!(
             config.theme_mode().expect("default theme"),
             huginn_ui::ThemeMode::Dark
+        );
+        assert_eq!(
+            config.key_store_mode().expect("default key store"),
+            config::KeyStoreMode::Keychain
         );
     }
 }

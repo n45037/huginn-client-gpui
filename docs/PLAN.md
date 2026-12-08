@@ -1,7 +1,7 @@
 # PLAN.md — Huginn Client
 
-Status: C01 complete; C02 next  
-Updated: 2026-12-08  
+Status: C02 complete; C03 next
+Updated: 2026-12-08
 Repository: `huginn-client`
 
 ## 1. Vision
@@ -291,7 +291,7 @@ Maintenance:
 | Chunk | Status | File |
 |---|---|---|
 | C01 Foundation | complete | `plans/01-foundation.md` |
-| C02 Identity and onboarding | not started | `plans/02-identity-onboarding.md` |
+| C02 Identity and onboarding | complete | `plans/02-identity-onboarding.md` |
 | C03 Shell and navigation | not started | `plans/03-shell-navigation.md` |
 | C04 Gateway client | not started | `plans/04-gateway.md` |
 | C05 Text chat | not started | `plans/05-text-chat.md` |
@@ -349,7 +349,12 @@ Create ADRs in `docs/adr/` for:
 - C01 is complete: Cargo workspace, pinned GPUI window, config/logging/crash
   plumbing, theme, base components, Makefile, CI workflow, vendored `spec/`
   snapshot at `1.0.0-rc.1`, and the `CLIENT_GUIDE.md` skeleton.
+- C02 is complete: Ed25519 identities, BIP39 recovery phrase, keychain and
+  encrypted-file storage, session storage, well-known discovery, version
+  negotiation, auth/token client, an editable text input, the onboarding view,
+  and the Tokio/GPUI bridge.
 - `make check` is green locally on macOS arm64.
-- CI has not been pushed or executed yet; Windows GPUI support is unverified.
-- No networking, identity, storage, gateway, or media behavior exists yet.
-- Next: create `plans/02-identity-onboarding.md` from this index and start C02.
+- CI has not been pushed or executed yet; Windows GPUI support and Linux
+  keychain dependencies are unverified.
+- No gateway, SQLite, chat, voice, video, or GIF behavior exists yet.
+- Next: create `plans/03-shell-navigation.md` from this index and start C03.

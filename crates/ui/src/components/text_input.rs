@@ -328,17 +328,10 @@ impl Render for TextInput {
         let focused = self.focus_handle.is_focused(window);
         let border = if focused { theme.accent } else { theme.border };
         let empty = self.buffer.is_empty();
-        let text_color = if empty {
-            theme.text_muted
-        } else {
-            theme.text
-        };
+        let text_color = if empty { theme.text_muted } else { theme.text };
 
         let content = if empty {
-            div()
-                .flex()
-                .items_center()
-                .child(self.placeholder.clone())
+            div().flex().items_center().child(self.placeholder.clone())
         } else {
             div()
                 .flex()

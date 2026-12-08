@@ -10,10 +10,18 @@ implements that contract; it does not define it.
 
 ## Status
 
-C01 (foundation) is complete. The repository builds a Cargo workspace, opens a
-static GPUI window, and provides the theme, base components, configuration,
-logging, crash logging, CI, and the `CLIENT_GUIDE.md` skeleton. There is no
-networking, identity, storage, gateway, or media implementation yet.
+C02 (identity and onboarding) is complete. The repository builds a Cargo
+workspace, opens an onboarding window, and provides Ed25519 identities, a
+24-word BIP39 recovery phrase, keychain and encrypted-file storage, nest
+discovery, version negotiation, challenge-response login/registration, token
+storage, the theme, base components, editable text input, configuration,
+logging, crash logging, CI, and the `CLIENT_GUIDE.md` identity/auth sections.
+There is no gateway, SQLite cache, chat, voice, video, or GIF implementation
+yet.
+
+The OS keychain is the default secret store. Set `security.key_store = "file"`
+in the config or `HUGINN_KEY_STORE=file` to use the Argon2id +
+XChaCha20-Poly1305 vault at `<data_dir>/vault.huginn`.
 
 See [`docs/PROGRESS.md`](docs/PROGRESS.md) for the exact next task and known
 traps.

@@ -1,81 +1,120 @@
 # PROGRESS.md — Huginn Client
 
-Updated: 2026-12-08 by OpenCode (C01 foundation)
+Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
 
 ## Hand-off
 
-- **Last session:** 2026-12-08 — completed C01 (workspace, GPUI window, runtime
-  plumbing, theme/components, CI/Makefile, docs and guide skeleton).
-- **Current chunk:** C01 — Foundation. Status: **complete**.
-- **Next chunk:** C02 — Identity and onboarding. `plans/02-identity-onboarding.md`
+- **Last session:** 2026-12-08 — completed C02 (Ed25519 identity, BIP39 recovery
+  phrase, keychain and encrypted-file storage, session storage, well-known
+  discovery, version negotiation, auth/token client, editable text input,
+  onboarding view, and the Tokio/GPUI bridge).
+- **Current chunk:** C02 — Identity and onboarding. Status: **complete**.
+- **Next chunk:** C03 — Shell and navigation. `plans/03-shell-navigation.md`
   does not exist yet; create it from the chunk index in `docs/PLAN.md` before
-  writing C02 code.
-- **Exact next task:** create `plans/02-identity-onboarding.md`, then C02 task 1.
-  Do not start C02 in the C01 session.
+  writing C03 code.
+- **Exact next task:** create `plans/03-shell-navigation.md`, then C03 task 1.
+  Do not start C03 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
-  53 tests pass (16 app, 4 api, 33 ui, 0 doc tests). CI is configured but has
-  not been pushed or executed.
-- **Git:** four commits on `main`:
-  - `feat: scaffold workspace, window, runtime, and UI components`
-  - `chore: add Makefile, CI matrix, and spec sync script`
-  - `docs: add repository skeleton and client guide table of contents`
-  - the C01 completion commit (this hand-off).
+  149 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
+  0. CI is configured but has never been pushed or executed.
+- **Git:** main has the C01 history plus these C02 commits:
+  - `docs: add C02 identity and onboarding chunk plan`
+  - `feat(identity): add Ed25519 keys, BIP39 phrase, and auth signing`
+  - `feat(identity): add keychain and encrypted-file secret storage`
+  - `feat(api): add nest discovery, version negotiation, and auth client`
+  - `feat(ui): add editable text input and onboarding view`
+  - the C02 completion commit (this hand-off).
 
 ### What works
 
-- `cargo run -p huginn-client` starts the app and keeps the GPUI window alive
-  on macOS. Manual window-close testing was not automated.
-- `make dev`, `make test`, `make lint`, `make check`, and `make sync-spec`.
-- TOML config with `HUGINN_CONFIG`, `HUGINN_DATA_DIR`, `HUGINN_LOG_FILTER`, and
-  `HUGINN_THEME` overrides. Unknown TOML keys are ignored.
-- `tracing` logs to stderr; panic hook appends to `<data_dir>/crash.log` with
-  timestamp, version, location, and bounded panic message only.
-- Theme with dark and light palettes, WCAG contrast helpers, and tested
-  contrast for body/muted text, accent text, buttons, badges, and avatars.
-- Base components: button, icon button, input chrome, avatar, badge, tooltip.
-- Vendored `huginn-protocol` snapshot `1.0.0-rc.1` in `spec/` and root
-  `SPEC_VERSION`; `huginn-api` embeds the version via `include_str!`.
-- `CLIENT_GUIDE.md` has all 21 required headings and states that the pinned
-  spec is normative.
-- GitHub Actions matrix for macOS, Linux, and Windows runs fmt, clippy with
-  `-D warnings`, tests, build, and a spec-version consistency check.
+- `huginn-identity`:
+  - 32-byte seed generation, Ed25519 keypair, RFC 8032 vector, unpadded
+    base64url public keys and signatures.
+  - 24-word BIP39 English phrase, normalized parsing, checksum validation,
+    phrase-to-seed recovery, sealed zeroizing storage, redacted `Debug`.
+  - Canonical `HUGINN-AUTH-V1\n<nest_id>\n<challenge>` signing.
+  - Keychain store and Argon2id + XChaCha20-Poly1305 encrypted-file store.
+  - Identity and last-session vaults; sessions include nest name, user summary,
+    token pair, and expiries.
+- `huginn-api`:
+  - HTTPS/loopback-only URL validation, no redirects, bounded response bodies.
+  - `/.well-known/huginn` parsing/validation, highest-common REST/gateway
+    version negotiation, and `api.base_url` handling.
+  - Challenge, verify, register, refresh, and logout calls with typed error
+    envelopes, request IDs, and `Retry-After`.
+  - Login-or-register flow: verify first, fresh challenge for register, expired
+    challenge retry once, already-registered race fallback to verify.
+- `huginn-ui`:
+  - Editable `TextInput` (insert, backspace/delete, cursor movement, paste,
+    masking, max length, ASCII lowercase) with a testable `TextBuffer`.
+  - `OnboardingView` phases: welcome, phrase display, three-word confirmation,
+    recovery phrase import, vault unlock/create, nest URL, registration,
+    working, and signed-in.
+- `huginn-client`:
+  - Tokio runtime and `AppServices`, late-bound `SecretStoreSlot`, onboarding
+    intent handler, startup resume, and background storage/network work.
+  - Keychain mode loads identity/session on startup; file mode shows unlock or
+    create-passphrase first.
+  - `security.key_store = "keychain" | "file"` in TOML and
+    `HUGINN_KEY_STORE` override; `security.key_store = "file"` uses
+    `<data_dir>/vault.huginn`.
+- App process starts and stays alive on macOS in both keychain and file modes.
+  No panic was observed during the C02 smoke test.
 
 ### What is broken or stubbed
 
-- Everything protocol-facing: no REST client, gateway, identity, keychain,
-  SQLite store, WebRTC, audio, media, or GIF provider code.
-- `huginn-gateway`, `huginn-identity`, `huginn-store`, `huginn-rtc`,
-  `huginn-audio`, `huginn-media`, and `huginn-gif` are placeholder crates with
-  only `CRATE_READY`.
-- The `Input` component is presentational only: it displays a supplied value
-  and placeholder but has no editing, selection, or IME handling. Real input
-  lands with C03/C05.
-- The CI workflow has never run. Linux system packages and Windows GPUI support
-  are unverified.
-- Window-close behavior was not automated; only process startup was smoke
-  tested.
+- Everything after authentication: no gateway, SQLite cache, chat, members,
+  discovery UI, attachments, GIFs, voice, or video.
+- `OnboardingView` signed-in screen is a placeholder. C03 replaces the window
+  root with the shell and navigation.
+- Automatic token refresh is not scheduled. `AuthSession::refresh` exists and is
+  tested at the API level, but startup restores a session even if its access
+  token has expired. C04 should refresh before the gateway connect.
+- Keychain failure at save time does not automatically switch to the encrypted
+  file. The user must set `security.key_store = "file"` and restart. Automatic
+  fallback is a settings/polish decision.
+- The TXT input has no IME composition, selection, mouse-position caret
+  placement, horizontal scrolling, or Enter-submit callback. It is sufficient
+  for ASCII onboarding fields; the shell/chat chunks need the full editor.
+- The real OS-keychain round-trip test is `#[ignore]`d. It was not run in this
+  session, so macOS Keychain prompts and Linux Secret Service behavior remain
+  unverified.
+- Onboarding was not exercised interactively through the window; only process
+  startup and the non-GPUI state machine/API tests ran. Window-close behavior is
+  still not automated.
+- CI has never run. Linux keyring system packages and Windows GPUI support are
+  unverified.
+- `RootView` is still the static C01 view and is no longer used by the app.
 
 ### Traps and environment quirks
 
 - **GPUI is pinned to `=0.2.2`.** Do not upgrade without an ADR.
-- **Metal Toolchain is missing on this machine** (Xcode 27.2, macOS 26.7), so
-  the default GPUI macOS build fails compiling shaders. The workspace enables
-  GPUI's `runtime_shaders` feature, which compiles the stitched shader source
-  at runtime instead. Do not remove this feature without installing the Metal
-  Toolchain or changing the ADR.
-- `huginn-ui` must not depend on `huginn-api`, `huginn-gateway`, or
-  `huginn-store`. It currently depends only on GPUI.
-- Components need `#[derive(IntoElement)]` in addition to `impl RenderOnce` to
-  be usable as children. `Stateful<Div>::tooltip` consumes `self`; chain it
-  after `.id(...)`.
-- `Theme` is installed as a GPUI global in `huginn_client::run`. Components
-  fall back to the dark palette when no global is installed, which keeps unit
-  tests simple.
-- `spec/` is generated/vendored. Do not hand-edit it; run `make sync-spec`
-  (default source `../protocol/dist/spec-snapshot`). Upstream protocol files
-  keep their own headers and are exempt from the client AGPL header, per
-  `AGENTS.md`.
-- The vendored snapshot is 1.6 MB / 318 files. That is expected.
+- **Metal Toolchain is missing on this machine.** The workspace enables GPUI's
+  `runtime_shaders` feature. Do not remove it without installing the toolchain
+  or changing ADR 0001.
+- **`api.base_url` already includes `/api/v1`.** The golden fixture uses
+  `https://nest.example.test/api/v1`. Join relative `auth/...` paths against it;
+  do not append `/api/v1` twice. The client defaults to `<origin>/api/v1/`
+  before discovery.
+- **User IDs are not derived from public keys.** `usr_` is a per-nest ULID
+  assigned by the server. The old PLAN/security wording was corrected in C02.
+- **Discovery is `/.well-known/huginn`.** The old `huginn-nest.json` wording was
+  stale and was corrected.
+- **Never update the onboarding view synchronously from an intent handler.**
+  Intent handlers run inside a `Context<OnboardingView>` borrow. Spawn work and
+  update through the weak entity later. See ADR 0002.
+- **`SharedString::as_deref()` is not `&str`;** it returns part of an `ArcCow`.
+  Use `.clone()` or `.as_ref()` when building UI text.
+- **`Button` element IDs are derived from label + variant.** Two visible buttons
+  with the same label in one frame can collide. Keep labels unique per screen.
+- **`SecretStoreSlot` must be installed before any vault call.** Keychain mode
+  installs it at startup; file mode installs it after unlock/create.
+- **Encrypted vault defaults:** Argon2id 64 MiB, t=3, p=1; tests use 8 MiB, t=1.
+  Minimum passphrase length is 8 characters. File mode writes `vault.huginn`
+  with `0600` permissions on Unix.
+- **Keyring features are enabled for all platforms** in the workspace
+  (`apple-native`, `windows-native`, `sync-secret-service`, `crypto-rust`).
+  Linux may need `dbus`/Secret Service packages in CI.
 - `cargo fmt --all -- --check` must pass; the Makefile runs it before clippy.
 - On macOS, current terminal runs report future-incompat warnings from
   dependency crates (`block`, `proc-macro-error2`). They do not fail the build.
@@ -88,41 +127,42 @@ make test
 make lint
 make check
 make sync-spec
-cargo run -p huginn-client
-```
-
-Useful checks:
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+HUGINN_KEY_STORE=file HUGINN_DATA_DIR=/tmp/huginn-data cargo run -p huginn-client
+cargo test -p huginn-identity
+cargo test -p huginn-api
+cargo test -p huginn-ui
+cargo test -p huginn-client
 ```
 
 ### Open questions and gaps
 
-- Does GPUI 0.2.2 build and run on Windows? The CI matrix is the first test.
-  If it fails, record a platform exception and choose the fallback from ADR
-  0001 by follow-up ADR.
-- Does the Linux CI package list cover everything GPUI needs? Adjust
-  `.github/workflows/ci.yml` from the first CI failure.
-- Do official builds ship a baked-in GIF provider key, or require a user key?
-  This stays open until C09.
-- No protocol gaps were discovered in C01.
+- Should the client fall back to the encrypted file automatically when the
+  keychain is unavailable, or require an explicit setting? C02 requires the
+  setting; the startup error explains it.
+- Should the encrypted vault rekey its Argon2 parameters on unlock? Not in C02.
+- Token refresh timing belongs with the gateway chunk. The session record has
+  both expiries, but no refresh scheduler exists yet.
+- Does the Linux CI image need `libdbus-1-dev`/`dbus` for keyring? First CI run
+  will tell.
+- No unresolved protocol gaps. The `api.base_url` semantics were confirmed by
+  the golden fixture and are implemented accordingly.
 
 ## Current state
 
 | Item | State |
 |---|---|
-| Git repository | `main`, four local commits, origin configured |
+| Git repository | `main`, C01 + C02 commits, origin configured |
 | Cargo workspace | complete, 10 crates |
-| App window | opens and stays alive on macOS |
-| Config / logging / crash log | implemented and tested |
-| Theme and base components | implemented and tested |
-| Protocol snapshot | vendored `1.0.0-rc.1` |
-| `CLIENT_GUIDE.md` | skeleton with all 21 headings |
-| CI | workflow added, not executed |
-| Next chunk | C02 — identity and onboarding |
+| App window | opens to the onboarding view and stays alive on macOS |
+| Identity / recovery phrase | implemented and tested |
+| Keychain / encrypted fallback | implemented; real-keychain test ignored |
+| Discovery / version negotiation | implemented and tested |
+| Auth / tokens / refresh method | implemented and tested |
+| Onboarding UI | implemented; interactive flow not automated |
+| Runtime bridge | Tokio + GPUI weak-entity pattern, ADR 0002 |
+| Gateway / SQLite / chat | not started |
+| CI | workflow added, never executed |
+| Next chunk | C03 — shell and navigation |
 
 ## Session log
 
@@ -146,3 +186,14 @@ cargo test --workspace
 - Added the Makefile, CI matrix, README, architecture/security docs, ADR 0001,
   and the `CLIENT_GUIDE.md` skeleton.
 - `make check` green; 53 tests.
+
+### 2026-12-08 — C02 identity and onboarding
+- Created the C02 chunk file with five tasks.
+- Added Ed25519 identities, BIP39 recovery phrase, canonical auth signing,
+  keychain storage, Argon2id + XChaCha20-Poly1305 fallback, identity/session
+  vaults, well-known discovery, version negotiation, and the auth client.
+- Added the editable text input, onboarding view, app services, Tokio/GPUI
+  bridge, startup resume, and docs/guide updates.
+- Corrected stale `usr_` and well-known-path statements; implemented the
+  `/api/v1`-prefixed `api.base_url` from the golden fixture.
+- `make check` green; 149 tests, 1 ignored.

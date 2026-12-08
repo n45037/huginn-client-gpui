@@ -86,9 +86,14 @@ impl NestClient {
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|error| ApiError::Client(error.to_string()))?;
+        let default_api_base = parse_api_base_url(origin.as_str())?
+            .join("api/v1/")
+            .map_err(|_| ApiError::InvalidBaseUrl {
+                reason: "cannot build the default API base URL".to_owned(),
+            })?;
         Ok(Self {
             http,
-            api_base: Arc::new(RwLock::new(origin.clone())),
+            api_base: Arc::new(RwLock::new(default_api_base)),
             origin,
         })
     }
@@ -161,7 +166,7 @@ impl NestClient {
         let encoded = public_key.to_base64url();
         let response: ChallengeResponse = self
             .post_json(
-                self.endpoint("api/v1/auth/challenge")?,
+                self.endpoint("auth/challenge")?,
                 &ChallengeRequest {
                     public_key: &encoded,
                 },
@@ -182,7 +187,7 @@ impl NestClient {
         let signature = signature.to_base64url();
         let tokens: TokenPair = self
             .post_json(
-                self.endpoint("api/v1/auth/verify")?,
+                self.endpoint("auth/verify")?,
                 &VerifyRequest {
                     public_key: &public_key,
                     challenge: &challenge.challenge,
@@ -208,7 +213,7 @@ impl NestClient {
         let signature = signature.to_base64url();
         let tokens: TokenPair = self
             .post_json(
-                self.endpoint("api/v1/auth/register")?,
+                self.endpoint("auth/register")?,
                 &RegisterRequest {
                     public_key: &public_key,
                     challenge: &challenge.challenge,
@@ -232,7 +237,7 @@ impl NestClient {
         }
         let tokens: TokenPair = self
             .post_json(
-                self.endpoint("api/v1/auth/refresh")?,
+                self.endpoint("auth/refresh")?,
                 &RefreshRequest { refresh_token },
             )
             .await?;
@@ -250,7 +255,7 @@ impl NestClient {
         }
         let response = self
             .http
-            .post(self.endpoint("api/v1/auth/logout")?)
+            .post(self.endpoint("auth/logout")?)
             .json(&LogoutRequest { refresh_token })
             .send()
             .await
@@ -547,7 +552,7 @@ mod tests {
             },
             "api": {
                 "versions": api_versions,
-                "base_url": format!("{base}/")
+                "base_url": format!("{base}/api/v1")
             },
             "gateway": {
                 "versions": ["1"],
@@ -615,7 +620,7 @@ mod tests {
         assert_eq!(discovered.versions.api, 1);
         assert_eq!(discovered.versions.gateway, 1);
         assert_eq!(discovered.well_known.nest.id, NEST_ID);
-        assert_eq!(discovered.api_base.path(), "/");
+        assert_eq!(discovered.api_base.path(), "/api/v1/");
     }
 
     #[tokio::test]
@@ -789,8 +794,8 @@ mod tests {
 
     #[test]
     fn api_base_urls_keep_a_trailing_slash() {
-        let url = parse_api_base_url("https://nest.example.test/api").expect("api base");
-        assert_eq!(url.as_str(), "https://nest.example.test/api/");
+        let url = parse_api_base_url("https://nest.example.test/api/v1").expect("api base");
+        assert_eq!(url.as_str(), "https://nest.example.test/api/v1/");
     }
 
     #[test]

@@ -1,8 +1,9 @@
 # Security
 
-Status: requirements and C01 foundation. Identity, key storage, tokens, and
-network code are not implemented yet. This document is binding for every chunk
-that adds them.
+Status: C02. Identity generation, the recovery phrase, keychain and encrypted
+fallback storage, session token storage, discovery, and authentication are
+implemented. Gateway, cache, attachments, voice, and media security rules are
+still binding for the chunks that add them.
 
 ## Trust boundaries
 
@@ -34,21 +35,32 @@ follow an unvalidated URL.
   - macOS Keychain
   - Windows Credential Manager
   - Linux Secret Service
-- Fallback: an Argon2id + XChaCha20-Poly1305 encrypted file.
+- Fallback: one encrypted vault file with Argon2id key derivation and
+  XChaCha20-Poly1305 authenticated encryption. The header (KDF parameters, salt,
+  and nonce) is authenticated as associated data, every write uses a fresh
+  nonce, and files are replaced atomically with `0600` permissions on Unix.
+- The keychain is the default. Set `security.key_store = "file"` (or
+  `HUGINN_KEY_STORE=file`) to use the encrypted fallback deliberately.
 - Never log, print, commit, or transmit a private key, seed, or recovery
-  phrase.
+  phrase. Secret types zeroize on drop and redact `Debug` output.
 - Clear key material and cached private data on logout.
 
-These features land in C02 and later. No key material exists in the repository
-today.
+C02 implements these rules. The encrypted fallback passphrase is never stored;
+the user must unlock the vault after a restart. Losing both the vault passphrase
+and the recovery phrase loses the identity.
 
 ## Tokens
 
 - Access tokens are short-lived; refresh tokens rotate.
 - Store tokens in the keychain or encrypted store, never in plaintext config.
-- Do not put tokens in logs, crash records, URLs, or error messages.
+  C02 stores the last nest session in the same secure store as the identity.
+- Do not put tokens in logs, crash records, URLs, or error messages. The API
+  error type keeps status, code, request ID, and retry delay; it does not retain
+  response bodies or token values.
 - Clear tokens on logout and on identity reset.
-- TLS verification is never disabled, including development builds.
+- TLS verification is never disabled, including development builds. The REST
+  client follows no redirects and sends bearer tokens only in the
+  `Authorization` header in later chunks.
 
 ## URLs and external content
 

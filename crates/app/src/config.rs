@@ -46,6 +46,9 @@ pub const ENV_LOG_FILTER: &str = "HUGINN_LOG_FILTER";
 /// Environment variable overriding `ui.theme`.
 pub const ENV_THEME: &str = "HUGINN_THEME";
 
+/// Environment variable overriding `security.key_store`.
+pub const ENV_KEY_STORE: &str = "HUGINN_KEY_STORE";
+
 /// Runtime configuration for the desktop client.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -54,6 +57,52 @@ pub struct Config {
     pub logging: LoggingConfig,
     /// User-interface settings.
     pub ui: UiConfig,
+    /// Secret-storage settings.
+    pub security: SecurityConfig,
+}
+
+/// Secret-storage configuration.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecurityConfig {
+    /// `keychain` (default) or `file`.
+    pub key_store: String,
+}
+
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self {
+            key_store: KeyStoreMode::Keychain.as_str().to_owned(),
+        }
+    }
+}
+
+/// The backend used for identity seeds and tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyStoreMode {
+    /// The operating-system keychain.
+    Keychain,
+    /// The Argon2id + XChaCha20-Poly1305 vault file.
+    File,
+}
+
+impl KeyStoreMode {
+    /// Parses a configured backend name.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "keychain" => Some(Self::Keychain),
+            "file" => Some(Self::File),
+            _ => None,
+        }
+    }
+
+    /// The configuration name for this mode.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Keychain => "keychain",
+            Self::File => "file",
+        }
+    }
 }
 
 /// Logging configuration.
@@ -120,6 +169,7 @@ impl Config {
             match key.as_ref() {
                 ENV_LOG_FILTER => self.logging.filter = value.as_ref().to_owned(),
                 ENV_THEME => self.ui.theme = value.as_ref().to_owned(),
+                ENV_KEY_STORE => self.security.key_store = value.as_ref().to_owned(),
                 _ => {}
             }
         }
@@ -130,6 +180,13 @@ impl Config {
     pub fn theme_mode(&self) -> Result<ThemeMode, ConfigError> {
         ThemeMode::parse(&self.ui.theme).ok_or_else(|| ConfigError::InvalidTheme {
             value: self.ui.theme.clone(),
+        })
+    }
+
+    /// Resolves the configured secret-storage backend.
+    pub fn key_store_mode(&self) -> Result<KeyStoreMode, ConfigError> {
+        KeyStoreMode::parse(&self.security.key_store).ok_or_else(|| ConfigError::InvalidKeyStore {
+            value: self.security.key_store.clone(),
         })
     }
 }
@@ -150,6 +207,11 @@ impl RuntimePaths {
             config_file,
             data_dir,
         }
+    }
+
+    /// The encrypted fallback vault file under the data directory.
+    pub fn vault_file(&self) -> PathBuf {
+        self.data_dir.join("vault.huginn")
     }
 
     /// Resolves platform paths and applies `HUGINN_CONFIG`/`HUGINN_DATA_DIR`.
@@ -231,6 +293,13 @@ pub enum ConfigError {
         /// The rejected value.
         value: String,
     },
+
+    /// The configured key-store backend is unknown.
+    #[error("unknown key store {value:?}; expected \"keychain\" or \"file\"")]
+    InvalidKeyStore {
+        /// The rejected value.
+        value: String,
+    },
 }
 
 #[cfg(test)]
@@ -296,17 +365,53 @@ future_ui_key = "ignored"
             ui: UiConfig {
                 theme: "light".to_owned(),
             },
+            security: SecurityConfig {
+                key_store: KeyStoreMode::File.as_str().to_owned(),
+            },
         };
         config
             .apply_env([
                 (ENV_LOG_FILTER, "debug"),
                 (ENV_THEME, "dark"),
+                (ENV_KEY_STORE, "keychain"),
                 ("HUGINN_UNRELATED", "ignored"),
             ])
             .expect("apply env");
 
         assert_eq!(config.logging.filter, "debug");
         assert_eq!(config.theme_mode().expect("env theme"), ThemeMode::Dark);
+        assert_eq!(
+            config.key_store_mode().expect("env key store"),
+            KeyStoreMode::Keychain
+        );
+    }
+
+    #[test]
+    fn key_store_defaults_to_keychain_and_rejects_unknown_values() {
+        let config = Config::default();
+        assert_eq!(
+            config.key_store_mode().expect("default key store"),
+            KeyStoreMode::Keychain
+        );
+
+        let mut config = Config::default();
+        config.security.key_store = "floppy".to_owned();
+        assert!(matches!(
+            config.key_store_mode(),
+            Err(ConfigError::InvalidKeyStore { .. })
+        ));
+    }
+
+    #[test]
+    fn vault_file_lives_under_the_data_dir() {
+        let paths = RuntimePaths::new(
+            PathBuf::from("/tmp/config.toml"),
+            PathBuf::from("/tmp/huginn-data"),
+        );
+        assert_eq!(
+            paths.vault_file(),
+            PathBuf::from("/tmp/huginn-data/vault.huginn")
+        );
     }
 
     #[test]

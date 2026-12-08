@@ -1,7 +1,8 @@
 # Architecture
 
-Status: C01 foundation. The crate boundaries and runtime rules below are
-stable; most behavior is not implemented yet.
+Status: C02. The crate boundaries and runtime rules below are stable. Identity,
+secure storage, discovery, authentication, and the first onboarding view are
+implemented; gateway, cache, chat, and media are not.
 
 ## Goals
 
@@ -44,16 +45,20 @@ depend on `huginn-ui`.
 ## Runtime model
 
 - GPUI owns the foreground thread.
-- Tokio runs network, database, audio, and media work.
-- Background results cross back to GPUI entities through channels and are
-  applied on the foreground thread.
-- No network, database, audio, or media call runs on the foreground thread.
+- One multi-thread Tokio runtime runs network, database, crypto, audio, and
+  media work for the process lifetime.
+- Blocking work (Argon2id, OS keychain, SQLite) uses `spawn_blocking`. Network
+  work uses `spawn`. The foreground awaits the Tokio handle from a GPUI task;
+  it never calls `block_on`.
+- The UI emits typed intents. An app-level handler starts work, then applies the
+  result through a weak entity on the foreground thread. UI code does not mutate
+  itself synchronously from an intent handler.
 - Long-running operations expose progress and cancellation.
 - The UI stays responsive while the gateway reconnects, a message sends, or an
   audio device changes.
 
-The bridge between Tokio and GPUI is not implemented yet. The decision record
-for it is planned in the ADR list in `docs/PLAN.md`.
+See [`adr/0002-tokio-gpui-bridge.md`](adr/0002-tokio-gpui-bridge.md) for the
+decision and the rules that keep it safe.
 
 ## Data flow
 
@@ -86,24 +91,34 @@ rollback.
 `huginn-ui` owns:
 
 - `theme` — color tokens and contrast helpers.
-- `components` — button, icon button, input chrome, avatar, badge, tooltip.
-- `root` — the top-level view placed in the main window.
+- `components` — button, icon button, editable text input, input chrome,
+  avatar, badge, tooltip.
+- `views::onboarding` — welcome, recovery phrase, confirmation, vault
+  passphrase, nest URL, registration, working, and signed-in states.
+- `root` — the C01 foundation view, kept for the shell chunk.
 
 Components are presentational. They receive data and callbacks from the app
-crate and never fetch, persist, or decode protocol payloads.
+crate and never fetch, persist, or decode protocol payloads. The onboarding view
+emits `OnboardingIntent` values and knows nothing about HTTP, keychains, or the
+protocol types.
 
 ## Configuration and startup
 
-Startup order in C01:
+Startup order in C02:
 
 1. Resolve platform paths, the TOML file, and environment overrides.
-2. Validate the theme name.
+2. Validate the theme and the `security.key_store` backend.
 3. Initialize `tracing` on stderr.
 4. Install the panic hook that appends to the crash log.
-5. Open the main GPUI window.
+5. Create the Tokio runtime and the secure-store slot.
+6. Choose the first onboarding phase:
+   - keychain: show `Working`, then load the identity/session in the background;
+   - file: show `CreatePassphrase` when the vault is absent, otherwise
+     `UnlockVault`.
+7. Open the main GPUI window and install the onboarding intent handler.
 
-The SQLite cache, keychain, nest discovery, token refresh, and gateway connect
-join this sequence in later chunks.
+The SQLite cache, token refresh loop, and gateway connect join this sequence in
+later chunks.
 
 ## Cross-repo contracts
 
