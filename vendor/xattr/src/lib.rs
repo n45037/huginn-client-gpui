@@ -25,11 +25,10 @@
 //! `set` function the tar crate calls. It is not a general-purpose `xattr`
 //! replacement.
 
-use std::{
-    ffi::{CString, OsStr},
-    io,
-    path::Path,
-};
+use std::{ffi::OsStr, io, path::Path};
+
+#[cfg(unix)]
+use std::ffi::CString;
 
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt as _;

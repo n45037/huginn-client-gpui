@@ -20,8 +20,10 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
   nonexistent `libwayland-protocols` package; Windows failed `result_large_err`
   in `config.rs`. The next run got further: Linux clippy hit the broken upstream
   `xattr` 0.2.x crate pulled in by GPUI, and Windows tests asserted a Unix-only
-  `IsADirectory` error kind. C02 fixes all four issues; the next run must confirm
-  Linux and Windows are fully green.
+  `IsADirectory` error kind. With the shim and the cross-platform test fix, the
+  Linux job is green. Windows then failed only on an unused import in the shim;
+  that is fixed in the next commit. macOS was queued. The next run should be
+  fully green.
 - **Git:** main has the C01 history plus these C02 commits:
   - `docs: add C02 identity and onboarding chunk plan`
   - `feat(identity): add Ed25519 keys, BIP39 phrase, and auth signing`
@@ -32,6 +34,8 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
   - `fix(ci): correct Linux packages and box the TOML parse error`
   - `fix(identity): bind stored sessions to the owning identity`
   - `fix(api): reject cross-origin discovery URLs`
+  - `fix(ci): patch xattr for Linux and fix the Windows crash test`
+  - `fix(vendor): gate the CString import for Windows`
 
 ### What works
 
@@ -95,10 +99,10 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
 - Onboarding was not exercised interactively through the window; only process
   startup and the non-GPUI state machine/API tests ran. Window-close behavior is
   still not automated.
-- CI is not green yet. Fixed so far: Linux package names, `libdbus-1-dev`,
-  Windows clippy size lint, the broken `xattr` dependency, and a Unix-only
-  crash-test assertion. The Linux/Windows jobs still need a fresh run. Linux
-  keyring system packages and Windows GPUI support are unverified.
+- CI is one small Windows warning away from green. Fixed so far: Linux package
+  names, `libdbus-1-dev`, Windows clippy size lint, the broken `xattr`
+  dependency, the Unix-only crash-test assertion, and the shim import gating.
+  The Linux job is green; the next run must confirm Windows and macOS.
 - `RootView` is still the static C01 view and is no longer used by the app.
 
 ### Traps and environment quirks
