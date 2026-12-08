@@ -27,7 +27,10 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
   - `feat(identity): add keychain and encrypted-file secret storage`
   - `feat(api): add nest discovery, version negotiation, and auth client`
   - `feat(ui): add editable text input and onboarding view`
-  - the C02 completion commit (this hand-off).
+  - `feat: wire onboarding, identity storage, and nest authentication`
+  - `fix(ci): correct Linux packages and box the TOML parse error`
+  - `fix(identity): bind stored sessions to the owning identity`
+  - `fix(api): reject cross-origin discovery URLs`
 
 ### What works
 
