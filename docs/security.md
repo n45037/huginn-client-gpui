@@ -27,7 +27,9 @@ follow an unvalidated URL.
 - Generate a 32-byte seed and an Ed25519 keypair.
 - Encode the seed as a 24-word BIP39 recovery phrase and show it exactly once
   during onboarding, with confirmation.
-- The public key is the user ID: `usr_` plus a base58 fingerprint.
+- The raw 32-byte Ed25519 public key (unpadded base64url) is the portable
+  identity. The `usr_` user ID is an opaque per-nest ULID assigned by the nest;
+  it is not derived from the public key.
 - Private keys live only in the OS keychain:
   - macOS Keychain
   - Windows Credential Manager

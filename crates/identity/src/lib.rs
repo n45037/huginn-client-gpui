@@ -14,10 +14,18 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Identity generation, recovery phrase, key storage, and request signing.
+//! Identity generation, recovery phrase, secure storage, and request signing.
 //!
-//! Placeholder crate created by C01. Real key handling lands in C02, and no
-//! private key material may ever be logged or committed.
+//! A user identity is one Ed25519 key pair. The raw 32-byte public key is the
+//! portable identifier on the wire; nests map it to a per-nest opaque `usr_`
+//! ULID. No private key material may ever be logged, printed, or committed.
 
-/// Marker kept so the crate exposes at least one symbol while it is a skeleton.
-pub const CRATE_READY: bool = true;
+pub mod auth;
+pub mod error;
+pub mod identity;
+pub mod phrase;
+
+pub use auth::{canonical_auth_bytes, AUTH_PREFIX};
+pub use error::{PhraseError, PublicKeyError};
+pub use identity::{Identity, PublicKey, Seed, Signature, PUBLIC_KEY_LEN, SEED_LEN, SIGNATURE_LEN};
+pub use phrase::{RecoveryPhrase, RECOVERY_WORD_COUNT};

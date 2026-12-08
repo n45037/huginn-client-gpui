@@ -108,7 +108,7 @@ Optimistic UI is allowed for message sends, edits, and reactions. Every optimist
 2. Open the local SQLite cache and run migrations.
 3. Load the identity from the keychain.
 4. Restore the last active nest and channel.
-5. Fetch `/.well-known/huginn-nest.json` for each saved nest.
+5. Fetch `/.well-known/huginn` for each saved nest.
 6. Negotiate the highest common API/gateway version.
 7. Refresh tokens if needed; connect the gateway.
 8. Hydrate channels, members, roles, and recent messages from cache, then sync.
@@ -131,7 +131,8 @@ First-run onboarding:
   - Windows Credential Manager
   - Linux Secret Service
 - Fallback: Argon2id + XChaCha20-Poly1305 encrypted file.
-- Public key is the user ID: `usr_` + base58 fingerprint.
+- The raw 32-byte Ed25519 public key (unpadded base64url) is the portable
+  identity. The `usr_` user ID is an opaque per-nest ULID assigned by the nest.
 - Login: challenge -> sign -> verify -> access token + refresh token.
 - Access tokens are short-lived; refresh tokens are rotated.
 - Never log keys, tokens, message contents, or decrypted cache data.

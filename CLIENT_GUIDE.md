@@ -64,19 +64,57 @@ Until then, see [`docs/architecture.md`](docs/architecture.md) and
 
 ## 3. Identity, key storage, recovery phrase
 
-**Pending (C02).** Will cover:
+**Protocol requirements.** A user identity is one Ed25519 key pair. The public
+key is the raw 32-byte key encoded as unpadded base64url (43 characters). The
+private key never leaves the client; nests store only the public key and token
+hashes. A nest assigns an opaque `usr_` ULID when the key registers. User IDs
+are **not** derived from the public key and clients must not parse or construct
+them. User key rotation is not part of v1; losing the private key means creating
+a new account on each nest.
 
-- Seed and Ed25519 keypair generation.
-- The 24-word BIP39 recovery phrase and one-time confirmation.
-- The `usr_` user ID derived from the public key.
-- OS keychain storage and the encrypted-file fallback.
-- Request signing and local key lifetime.
+The recovery phrase is a client-side encoding of the 256-bit seed as 24 BIP39
+English words. It is not a wire value. A client should show it once during
+onboarding and require confirmation before allowing normal use. Because anyone
+with the words controls the identity, never log, transmit, or store the phrase
+in plaintext.
+
+**Request signing.** Authentication is a challenge-response:
+
+1. `POST /api/v1/auth/challenge` with the base64url public key.
+2. The server returns `nest_id`, a 43-character base64url `challenge`, and
+   `expires_at`.
+3. Sign the exact UTF-8 bytes `HUGINN-AUTH-V1\n<nest_id>\n<challenge>` with one
+   LF between each part and no trailing newline. The challenge is the ASCII
+   string, not its decoded bytes.
+4. Send the public key, challenge, and raw 64-byte signature (86 base64url
+   characters) to `/api/v1/auth/verify` for an existing account, or
+   `/api/v1/auth/register` once for a new account.
+
+Challenges are single-use, valid for 60 seconds, and bound to the key and nest.
+A new challenge is required after expiry or a failed attempt.
+
+**Implementation choices in this client.** The seed and signing key use
+zeroizing buffers and redacted `Debug` output. The reference implementation
+stores the seed in the OS keychain (macOS Keychain, Windows Credential Manager,
+Linux Secret Service) and offers an Argon2id + XChaCha20-Poly1305 encrypted-file
+fallback. The decrypted identity exists only in memory while the app is running.
+Tokens are stored separately from the seed and are cleared on logout. These are
+implementation choices; a different client may use another secure store as long
+as private material never reaches disk in plaintext.
+
+**Common mistakes.**
+
+- Deriving a `usr_` ID from the public key. The server owns IDs.
+- Signing the decoded challenge bytes instead of the base64url text.
+- Adding a trailing newline to the canonical string.
+- Reusing a challenge after a failed verify.
+- Logging the recovery phrase or a seed while debugging storage.
 
 ## 4. Discovery: well-known, flock, direct URL, invites
 
 **Pending (C07).** Will cover:
 
-- Fetching `/.well-known/huginn-nest.json` from a nest.
+- Fetching `/.well-known/huginn` from a nest.
 - Flock search and how a client treats flock results as untrusted.
 - Adding a nest by direct URL with zero flocks configured.
 - Invite links and their validation.

@@ -26,15 +26,41 @@ repository = "https://github.com/n45037/huginn-client"
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 
 anyhow = "1"
+argon2 = "0.5"
+base64 = "0.22"
+bip39 = "2"
+chacha20poly1305 = { version = "0.10", features = ["std"] }
 directories = "6"
+ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
+hex = "0.4"
+keyring = { version = "3", features = [
+    "apple-native",
+    "windows-native",
+    "sync-secret-service",
+    "crypto-rust",
+] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+reqwest = { version = "0.12", default-features = false, features = [
+    "json",
+    "rustls-tls",
+    "http2",
+    "charset",
+] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tempfile = "3"
 thiserror = "2"
+time = { version = "0.3", features = ["parsing", "formatting", "serde"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+wiremock = "0.6"
+zeroize = { version = "1", features = ["derive"] }
 
 huginn-api = { path = "crates/api" }
+huginn-identity = { path = "crates/identity" }
 huginn-ui = { path = "crates/ui" }
 
 [workspace.lints.rust]

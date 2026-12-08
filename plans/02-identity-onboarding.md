@@ -15,7 +15,7 @@ Normative reminders:
 
 ## Tasks (5 max)
 
-- [ ] **Task 1 — Identity core.**
+- [x] **Task 1 — Identity core.**
   Implement `huginn-identity` primitives: 32-byte seed generation, Ed25519 keypair, base64url public key and signature encoding, the 24-word BIP39 recovery phrase (English, 256-bit entropy), normalized phrase parsing with checksum validation, and canonical auth-byte signing. Zeroize secret material and keep phrases, seeds, and signatures out of `Debug`, `Display`, logs, and error strings. Tests: BIP39 256-bit all-zero vector, phrase round-trip, whitespace/case normalization, bad checksum and word count, RFC 8032 Ed25519 vector, canonical byte layout, signature verification, and redacted debug output.
 
 - [ ] **Task 2 — Secure storage and sessions.**
