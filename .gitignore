@@ -1,0 +1,18 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Local configuration and secrets
+.env
+.env.*
+config.local.toml
+*.local.toml
+
+# Editor and OS noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local crash logs and app data
+/crash.log

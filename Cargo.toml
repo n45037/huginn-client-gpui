@@ -1,0 +1,45 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/app",
+    "crates/ui",
+    "crates/api",
+    "crates/gateway",
+    "crates/identity",
+    "crates/store",
+    "crates/rtc",
+    "crates/audio",
+    "crates/media",
+    "crates/gif",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.99"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/n45037/huginn-client"
+
+[workspace.dependencies]
+# `runtime_shaders` keeps local builds working on machines without the
+# standalone Metal Toolchain; see docs/adr/0001-gpui-version.md.
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+
+anyhow = "1"
+directories = "6"
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+thiserror = "2"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+huginn-api = { path = "crates/api" }
+huginn-ui = { path = "crates/ui" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"

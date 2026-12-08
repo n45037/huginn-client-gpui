@@ -1,0 +1,346 @@
+// Huginn Client — the native, Discord-like desktop client for the Huginn network.
+// Copyright (C) 2026 Artemii Fedotov (n45037)
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published
+// by the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! TOML configuration with environment overrides.
+//!
+//! Precedence is: built-in defaults, then the TOML file, then environment
+//! variables. Unknown TOML keys are ignored so newer files stay readable by an
+//! older client. Environment variables are validated rather than silently
+//! skipped: a typo in `HUGINN_THEME` should be visible at startup.
+
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
+
+use directories::ProjectDirs;
+use huginn_ui::ThemeMode;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+/// Name of the per-user configuration file.
+pub const CONFIG_FILE_NAME: &str = "config.toml";
+
+/// Environment variable overriding the config file path.
+pub const ENV_CONFIG: &str = "HUGINN_CONFIG";
+
+/// Environment variable overriding the data directory.
+pub const ENV_DATA_DIR: &str = "HUGINN_DATA_DIR";
+
+/// Environment variable overriding `logging.filter`.
+pub const ENV_LOG_FILTER: &str = "HUGINN_LOG_FILTER";
+
+/// Environment variable overriding `ui.theme`.
+pub const ENV_THEME: &str = "HUGINN_THEME";
+
+/// Runtime configuration for the desktop client.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Diagnostic logging settings.
+    pub logging: LoggingConfig,
+    /// User-interface settings.
+    pub ui: UiConfig,
+}
+
+/// Logging configuration.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LoggingConfig {
+    /// A `tracing` environment filter, for example `info` or
+    /// `huginn_gateway=debug,info`.
+    pub filter: String,
+}
+
+impl Default for LoggingConfig {
+    fn default() -> Self {
+        Self {
+            filter: "info".to_owned(),
+        }
+    }
+}
+
+/// UI configuration.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiConfig {
+    /// The color scheme name: `dark` or `light`.
+    pub theme: String,
+}
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self {
+            theme: ThemeMode::Dark.as_str().to_owned(),
+        }
+    }
+}
+
+impl Config {
+    /// Reads a TOML file, or returns defaults when the file does not exist.
+    pub fn load_from_file(path: &Path) -> Result<Self, ConfigError> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+
+        let contents = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        toml::from_str(&contents).map_err(|source| ConfigError::Parse {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
+
+    /// Applies `HUGINN_*` overrides from an environment snapshot.
+    ///
+    /// Taking the environment as an argument keeps the precedence rules
+    /// testable without mutating process-global state.
+    pub fn apply_env<I, K, V>(&mut self, vars: I) -> Result<(), ConfigError>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        for (key, value) in vars {
+            match key.as_ref() {
+                ENV_LOG_FILTER => self.logging.filter = value.as_ref().to_owned(),
+                ENV_THEME => self.ui.theme = value.as_ref().to_owned(),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolves the configured theme name.
+    pub fn theme_mode(&self) -> Result<ThemeMode, ConfigError> {
+        ThemeMode::parse(&self.ui.theme).ok_or_else(|| ConfigError::InvalidTheme {
+            value: self.ui.theme.clone(),
+        })
+    }
+}
+
+/// Fully resolved startup paths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimePaths {
+    /// The TOML config file.
+    pub config_file: PathBuf,
+    /// Directory for local data such as the crash log.
+    pub data_dir: PathBuf,
+}
+
+impl RuntimePaths {
+    /// Builds explicit paths. Used by tests and by the env-override path.
+    pub fn new(config_file: PathBuf, data_dir: PathBuf) -> Self {
+        Self {
+            config_file,
+            data_dir,
+        }
+    }
+
+    /// Resolves platform paths and applies `HUGINN_CONFIG`/`HUGINN_DATA_DIR`.
+    pub fn discover() -> Result<Self, ConfigError> {
+        Self::discover_with(std::env::var_os(ENV_CONFIG), std::env::var_os(ENV_DATA_DIR))
+    }
+
+    /// Resolves platform paths with explicit overrides.
+    pub fn discover_with(
+        config_override: Option<OsString>,
+        data_override: Option<OsString>,
+    ) -> Result<Self, ConfigError> {
+        let project_dirs = ProjectDirs::from("network", "huginn", "Huginn")
+            .ok_or(ConfigError::NoPlatformDirectories)?;
+
+        let config_file = match config_override {
+            Some(path) => PathBuf::from(path),
+            None => project_dirs.config_dir().join(CONFIG_FILE_NAME),
+        };
+        let data_dir = match data_override {
+            Some(path) => PathBuf::from(path),
+            None => project_dirs.data_dir().to_path_buf(),
+        };
+
+        Ok(Self::new(config_file, data_dir))
+    }
+}
+
+/// Configuration and paths resolved at startup.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadedConfig {
+    /// The effective configuration.
+    pub config: Config,
+    /// The paths used to load it.
+    pub paths: RuntimePaths,
+}
+
+impl LoadedConfig {
+    /// Loads platform defaults, the config file, and environment overrides.
+    pub fn load() -> Result<Self, ConfigError> {
+        let paths = RuntimePaths::discover()?;
+        let mut config = Config::load_from_file(&paths.config_file)?;
+        config.apply_env(std::env::vars_os().filter_map(|(key, value)| {
+            Some((key.into_string().ok()?, value.into_string().ok()?))
+        }))?;
+
+        Ok(Self { config, paths })
+    }
+}
+
+/// Configuration errors surfaced at startup.
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    /// The platform has no usable config/data directories.
+    #[error("no platform directories are available for configuration")]
+    NoPlatformDirectories,
+
+    /// The config file exists but could not be read.
+    #[error("failed to read config file {path}: {source}")]
+    Read {
+        /// The config file.
+        path: PathBuf,
+        /// The underlying I/O error.
+        source: std::io::Error,
+    },
+
+    /// The config file is not valid TOML or has the wrong shape.
+    #[error("failed to parse config file {path}: {source}")]
+    Parse {
+        /// The config file.
+        path: PathBuf,
+        /// The TOML error.
+        source: toml::de::Error,
+    },
+
+    /// The configured theme name is unknown.
+    #[error("unknown theme {value:?}; expected \"dark\" or \"light\"")]
+    InvalidTheme {
+        /// The rejected value.
+        value: String,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn write_config(contents: &str) -> (tempfile::TempDir, PathBuf) {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join(CONFIG_FILE_NAME);
+        let mut file = std::fs::File::create(&path).expect("config file");
+        file.write_all(contents.as_bytes()).expect("write config");
+        (directory, path)
+    }
+
+    #[test]
+    fn missing_file_yields_defaults() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let config =
+            Config::load_from_file(&directory.path().join("absent.toml")).expect("defaults");
+        assert_eq!(config, Config::default());
+        assert_eq!(config.logging.filter, "info");
+        assert_eq!(config.theme_mode().expect("default theme"), ThemeMode::Dark);
+    }
+
+    #[test]
+    fn toml_file_overrides_defaults_and_ignores_unknown_keys() {
+        let (_directory, path) = write_config(
+            r#"
+future_key = true
+
+[logging]
+filter = "huginn_gateway=debug,info"
+
+[ui]
+theme = "light"
+future_ui_key = "ignored"
+"#,
+        );
+
+        let config = Config::load_from_file(&path).expect("parse config");
+        assert_eq!(config.logging.filter, "huginn_gateway=debug,info");
+        assert_eq!(config.ui.theme, "light");
+        assert_eq!(config.theme_mode().expect("file theme"), ThemeMode::Light);
+    }
+
+    #[test]
+    fn malformed_toml_is_reported_with_the_path() {
+        let (_directory, path) = write_config("[ui\ntheme =");
+        let error = Config::load_from_file(&path).expect_err("must fail");
+        match error {
+            ConfigError::Parse { path: reported, .. } => assert_eq!(reported, path),
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn environment_overrides_win_over_the_file() {
+        let mut config = Config {
+            logging: LoggingConfig {
+                filter: "warn".to_owned(),
+            },
+            ui: UiConfig {
+                theme: "light".to_owned(),
+            },
+        };
+        config
+            .apply_env([
+                (ENV_LOG_FILTER, "debug"),
+                (ENV_THEME, "dark"),
+                ("HUGINN_UNRELATED", "ignored"),
+            ])
+            .expect("apply env");
+
+        assert_eq!(config.logging.filter, "debug");
+        assert_eq!(config.theme_mode().expect("env theme"), ThemeMode::Dark);
+    }
+
+    #[test]
+    fn unknown_theme_is_rejected() {
+        let config = Config {
+            ui: UiConfig {
+                theme: "solarized".to_owned(),
+            },
+            ..Config::default()
+        };
+        assert!(matches!(
+            config.theme_mode(),
+            Err(ConfigError::InvalidTheme { .. })
+        ));
+    }
+
+    #[test]
+    fn explicit_paths_are_preserved() {
+        let paths = RuntimePaths::new(
+            PathBuf::from("/tmp/config.toml"),
+            PathBuf::from("/tmp/data"),
+        );
+        assert_eq!(paths.config_file, PathBuf::from("/tmp/config.toml"));
+        assert_eq!(paths.data_dir, PathBuf::from("/tmp/data"));
+    }
+
+    #[test]
+    fn discover_with_applies_both_overrides() {
+        let paths = RuntimePaths::discover_with(
+            Some(OsString::from("/tmp/huginn-config.toml")),
+            Some(OsString::from("/tmp/huginn-data")),
+        )
+        .expect("paths");
+        assert_eq!(paths.config_file, PathBuf::from("/tmp/huginn-config.toml"));
+        assert_eq!(paths.data_dir, PathBuf::from("/tmp/huginn-data"));
+    }
+}
