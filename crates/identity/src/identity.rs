@@ -183,6 +183,13 @@ impl Identity {
         }
     }
 
+    /// Builds an identity from a borrowed seed, leaving the original intact.
+    pub(crate) fn from_seed_ref(seed: &Seed) -> Self {
+        Self {
+            signing_key: SigningKey::from_bytes(seed.as_bytes()),
+        }
+    }
+
     /// Recovers an identity from a validated 24-word phrase.
     pub fn from_phrase(phrase: &RecoveryPhrase) -> Result<Self, PhraseError> {
         Ok(Self::from_seed(phrase.seed()?))
@@ -206,7 +213,6 @@ impl Identity {
     /// Exports the seed for the storage backend.
     ///
     /// Not public: only the vault in this crate may persist seed material.
-    #[allow(dead_code)] // used by the vault in C02 task 2
     pub(crate) fn seed(&self) -> Seed {
         let secret = Zeroizing::new(self.signing_key.to_bytes());
         let mut bytes = [0_u8; SEED_LEN];

@@ -18,7 +18,7 @@ Normative reminders:
 - [x] **Task 1 — Identity core.**
   Implement `huginn-identity` primitives: 32-byte seed generation, Ed25519 keypair, base64url public key and signature encoding, the 24-word BIP39 recovery phrase (English, 256-bit entropy), normalized phrase parsing with checksum validation, and canonical auth-byte signing. Zeroize secret material and keep phrases, seeds, and signatures out of `Debug`, `Display`, logs, and error strings. Tests: BIP39 256-bit all-zero vector, phrase round-trip, whitespace/case normalization, bad checksum and word count, RFC 8032 Ed25519 vector, canonical byte layout, signature verification, and redacted debug output.
 
-- [ ] **Task 2 — Secure storage and sessions.**
+- [x] **Task 2 — Secure storage and sessions.**
   Add a `SecretStore` abstraction with two backends: an OS-keychain store (`keyring`) and an Argon2id + XChaCha20-Poly1305 encrypted-file fallback with an authenticated header, atomic writes, and `0600` permissions on Unix. Add `IdentityVault` (seed, creation time, recovery-confirmed flag) and `SessionVault` (last nest URL, nest ID, user summary, rotating token pair and expiries). Tokens and seeds never appear in plaintext files or logs. Tests: encrypted-file round-trip, wrong passphrase, tamper/truncation detection, file permissions, vault state transitions, and an ignored real-keychain round-trip.
 
 - [ ] **Task 3 — Discovery and auth API client.**

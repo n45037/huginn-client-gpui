@@ -24,8 +24,13 @@ pub mod auth;
 pub mod error;
 pub mod identity;
 pub mod phrase;
+pub mod storage;
 
 pub use auth::{canonical_auth_bytes, AUTH_PREFIX};
 pub use error::{PhraseError, PublicKeyError};
 pub use identity::{Identity, PublicKey, Seed, Signature, PUBLIC_KEY_LEN, SEED_LEN, SIGNATURE_LEN};
 pub use phrase::{RecoveryPhrase, RECOVERY_WORD_COUNT};
+pub use storage::{
+    EncryptedFileStore, IdentityVault, KdfParams, KeychainStore, MemoryStore, SecretStore,
+    SessionVault, StoreError, StoredIdentity, StoredSession, IDENTITY_ENTRY, SESSION_ENTRY,
+};
