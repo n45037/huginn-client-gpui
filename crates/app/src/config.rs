@@ -151,7 +151,7 @@ impl Config {
         })?;
         toml::from_str(&contents).map_err(|source| ConfigError::Parse {
             path: path.to_path_buf(),
-            source,
+            source: Box::new(source),
         })
     }
 
@@ -279,12 +279,15 @@ pub enum ConfigError {
     },
 
     /// The config file is not valid TOML or has the wrong shape.
+    ///
+    /// The TOML error is boxed because it is large on Windows and otherwise
+    /// makes every `Result<_, ConfigError>` exceed the clippy size lint.
     #[error("failed to parse config file {path}: {source}")]
     Parse {
         /// The config file.
         path: PathBuf,
         /// The TOML error.
-        source: toml::de::Error,
+        source: Box<toml::de::Error>,
     },
 
     /// The configured theme name is unknown.

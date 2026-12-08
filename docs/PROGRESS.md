@@ -16,7 +16,11 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
   Do not start C03 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
   149 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
-  0. CI is configured but has never been pushed or executed.
+  0. The first CI run on C01 (`768dc41`) has now been inspected: macOS passed,
+  Linux failed installing the nonexistent `libwayland-protocols` package, and
+  Windows clippy failed `result_large_err` in `config.rs`. C02 fixes those:
+  correct Wayland package + `libdbus-1-dev`, and the TOML error is boxed. A
+  fresh CI run is needed to confirm Linux/Windows.
 - **Git:** main has the C01 history plus these C02 commits:
   - `docs: add C02 identity and onboarding chunk plan`
   - `feat(identity): add Ed25519 keys, BIP39 phrase, and auth signing`
@@ -82,8 +86,10 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
 - Onboarding was not exercised interactively through the window; only process
   startup and the non-GPUI state machine/API tests ran. Window-close behavior is
   still not automated.
-- CI has never run. Linux keyring system packages and Windows GPUI support are
-  unverified.
+- CI is not green yet. The first run exposed a Linux package typo and a Windows
+  clippy size lint; both were fixed in the final C02 commit, but the
+  Linux/Windows jobs still need a fresh run. Linux keyring system packages and
+  Windows GPUI support are unverified.
 - `RootView` is still the static C01 view and is no longer used by the app.
 
 ### Traps and environment quirks
@@ -142,8 +148,12 @@ cargo test -p huginn-client
 - Should the encrypted vault rekey its Argon2 parameters on unlock? Not in C02.
 - Token refresh timing belongs with the gateway chunk. The session record has
   both expiries, but no refresh scheduler exists yet.
-- Does the Linux CI image need `libdbus-1-dev`/`dbus` for keyring? First CI run
-  will tell.
+- Does the Linux CI image need more than `libdbus-1-dev` for keyring/Secret
+  Service? The next run will show build-time needs; runtime availability is
+  irrelevant because unit tests use the memory store and the real-keychain test
+  is ignored.
+- Does Windows GPUI compile and test once clippy passes? The first run never
+  reached tests.
 - No unresolved protocol gaps. The `api.base_url` semantics were confirmed by
   the golden fixture and are implemented accordingly.
 
@@ -161,7 +171,7 @@ cargo test -p huginn-client
 | Onboarding UI | implemented; interactive flow not automated |
 | Runtime bridge | Tokio + GPUI weak-entity pattern, ADR 0002 |
 | Gateway / SQLite / chat | not started |
-| CI | workflow added, never executed |
+| CI | macOS green; Linux/Windows fixes pushed, fresh run pending |
 | Next chunk | C03 — shell and navigation |
 
 ## Session log
@@ -196,4 +206,7 @@ cargo test -p huginn-client
   bridge, startup resume, and docs/guide updates.
 - Corrected stale `usr_` and well-known-path statements; implemented the
   `/api/v1`-prefixed `api.base_url` from the golden fixture.
+- Inspected the first CI run: fixed the Linux Wayland package name, added
+  `libdbus-1-dev`, and boxed the TOML parse error for the Windows clippy size
+  lint.
 - `make check` green; 149 tests, 1 ignored.

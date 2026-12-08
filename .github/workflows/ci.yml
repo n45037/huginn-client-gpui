@@ -33,20 +33,23 @@ jobs:
             clang \
             cmake \
             libasound2-dev \
+            libdbus-1-dev \
             libfontconfig1-dev \
             libfreetype6-dev \
             libssl-dev \
             libvulkan-dev \
             libwayland-dev \
-            libwayland-protocols \
             libx11-dev \
+            libx11-xcb-dev \
             libxcb1-dev \
             libxcb-render0-dev \
             libxcb-shape0-dev \
             libxcb-xfixes0-dev \
+            libxcb-xkb-dev \
             libxkbcommon-dev \
             libxkbcommon-x11-dev \
-            pkg-config
+            pkg-config \
+            wayland-protocols
 
       - name: Install the pinned Rust toolchain
         uses: dtolnay/rust-toolchain@master
