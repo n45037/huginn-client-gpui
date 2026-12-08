@@ -181,7 +181,12 @@ already includes the `/api/v1` prefix (for example
 `https://nest.example.test/api/v1`), so the client joins relative auth paths
 against it rather than appending `/api/v1` again. The reference client validates
 the well-known document and selects the highest common REST and gateway versions
-before touching credentials. It does not follow redirects on API requests. The
+before touching credentials. It requires `nest.public_url`, `api.base_url`, and
+`gateway.url` to share the origin the user connected to. A cross-origin API or
+gateway is rejected because a document served by one host could otherwise relay
+the user's signatures and tokens to another nest. A future setting may allow an
+explicitly trusted API origin. The client does not follow redirects on API
+requests. The
 login-or-register helper starts with verify, uses a fresh challenge for
 registration, and falls back to verify if registration races with another
 client. One expired challenge is retried; persistent expiry is surfaced as an

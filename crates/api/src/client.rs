@@ -143,6 +143,15 @@ impl NestClient {
             .map_err(|error| decode_url_error("api.base_url", error))?;
         let gateway_url = parse_gateway_url(&well_known.gateway.url)
             .map_err(|error| decode_url_error("gateway.url", error))?;
+        let public_url = Url::parse(&well_known.nest.public_url)
+            .map_err(|_| ApiError::Decode("well-known nest.public_url is not a URL".to_owned()))?;
+
+        // The user-entered origin is the trust anchor. A document served by one
+        // origin must not redirect credential-bearing auth or gateway traffic to
+        // a different origin, or it could relay one identity to another nest.
+        ensure_same_origin("nest.public_url", &public_url, &self.origin)?;
+        ensure_same_origin("api.base_url", &api_base, &self.origin)?;
+        ensure_same_origin("gateway.url", &gateway_url, &self.origin)?;
 
         let mut current = self
             .api_base
@@ -509,6 +518,26 @@ fn parse_http_url(input: &str) -> Result<Url, ApiError> {
     Ok(url)
 }
 
+fn ensure_same_origin(label: &str, url: &Url, origin: &Url) -> Result<(), ApiError> {
+    if normalized_origin(url) == normalized_origin(origin) {
+        Ok(())
+    } else {
+        Err(ApiError::Decode(format!(
+            "well-known {label} must use the connected nest origin"
+        )))
+    }
+}
+
+fn normalized_origin(url: &Url) -> (&str, Option<&str>, Option<u16>) {
+    // WebSocket schemes share the host and port of their HTTP counterpart.
+    let scheme = match url.scheme() {
+        "ws" => "http",
+        "wss" => "https",
+        other => other,
+    };
+    (scheme, url.host_str(), url.port_or_known_default())
+}
+
 fn decode_url_error(field: &str, error: ApiError) -> ApiError {
     match error {
         ApiError::InvalidBaseUrl { reason } => {
@@ -630,6 +659,41 @@ mod tests {
         let client = NestClient::new(&server.uri()).expect("client");
         let error = client.discover().await.expect_err("incompatible");
         assert!(matches!(error, ApiError::Incompatible { .. }));
+    }
+
+    #[tokio::test]
+    async fn cross_origin_api_base_is_rejected() {
+        let server = MockServer::start().await;
+        let mut document = well_known_json(&server.uri(), &["v1"]);
+        document["api"]["base_url"] = json!("https://other.example.test/api/v1");
+        Mock::given(method("GET"))
+            .and(path("/.well-known/huginn"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(document))
+            .mount(&server)
+            .await;
+
+        let client = NestClient::new(&server.uri()).expect("client");
+        let error = client.discover().await.expect_err("cross-origin API");
+        assert!(matches!(error, ApiError::Decode(_)));
+    }
+
+    #[tokio::test]
+    async fn cross_origin_public_url_is_rejected() {
+        let server = MockServer::start().await;
+        let mut document = well_known_json(&server.uri(), &["v1"]);
+        document["nest"]["public_url"] = json!("https://other.example.test");
+        Mock::given(method("GET"))
+            .and(path("/.well-known/huginn"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(document))
+            .mount(&server)
+            .await;
+
+        let client = NestClient::new(&server.uri()).expect("client");
+        let error = client
+            .discover()
+            .await
+            .expect_err("cross-origin public URL");
+        assert!(matches!(error, ApiError::Decode(_)));
     }
 
     #[tokio::test]

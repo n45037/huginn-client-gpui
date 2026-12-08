@@ -15,7 +15,7 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
 - **Exact next task:** create `plans/03-shell-navigation.md`, then C03 task 1.
   Do not start C03 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
-  150 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
+  152 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
   0. The first CI run on C01 (`768dc41`) has now been inspected: macOS passed,
   Linux failed installing the nonexistent `libwayland-protocols` package, and
   Windows clippy failed `result_large_err` in `config.rs`. C02 fixes those:
@@ -44,7 +44,8 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
 - `huginn-api`:
   - HTTPS/loopback-only URL validation, no redirects, bounded response bodies.
   - `/.well-known/huginn` parsing/validation, highest-common REST/gateway
-    version negotiation, and `api.base_url` handling.
+    version negotiation, and `api.base_url` handling. The entered origin is the
+    trust anchor: cross-origin `public_url`, API, or gateway URLs are rejected.
   - Challenge, verify, register, refresh, and logout calls with typed error
     envelopes, request IDs, and `Retry-After`.
   - Login-or-register flow: verify first, fresh challenge for register, expired
@@ -103,6 +104,9 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
   `https://nest.example.test/api/v1`. Join relative `auth/...` paths against it;
   do not append `/api/v1` twice. The client defaults to `<origin>/api/v1/`
   before discovery.
+- **Cross-origin API/gateway URLs are rejected.** The connected origin is the
+  trust anchor. A deployment that intentionally serves the API or gateway from
+  another host needs an explicit trusted-origin setting and an ADR.
 - **User IDs are not derived from public keys.** `usr_` is a per-nest ULID
   assigned by the server. The old PLAN/security wording was corrected in C02.
 - **Discovery is `/.well-known/huginn`.** The old `huginn-nest.json` wording was
@@ -146,6 +150,9 @@ cargo test -p huginn-client
 - Should the client fall back to the encrypted file automatically when the
   keychain is unavailable, or require an explicit setting? C02 requires the
   setting; the startup error explains it.
+- Should a future settings screen allow an explicitly trusted cross-origin API
+  or gateway host? C02 rejects them for security; a nest that serves its API on
+  a separate subdomain will not authenticate until this is addressed.
 - Should the encrypted vault rekey its Argon2 parameters on unlock? Not in C02.
 - Token refresh timing belongs with the gateway chunk. The session record has
   both expiries, but no refresh scheduler exists yet.
@@ -210,4 +217,6 @@ cargo test -p huginn-client
 - Inspected the first CI run: fixed the Linux Wayland package name, added
   `libdbus-1-dev`, and boxed the TOML parse error for the Windows clippy size
   lint.
-- `make check` green; 150 tests, 1 ignored.
+- Bound stored sessions to the owning public key and rejected cross-origin
+  discovery URLs, so a nest document cannot relay credentials to another nest.
+- `make check` green; 152 tests, 1 ignored.

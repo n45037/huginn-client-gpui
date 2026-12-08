@@ -66,6 +66,9 @@ and the recovery phrase loses the identity.
 
 ## URLs and external content
 
+- The origin the user enters is the trust anchor. A well-known document must not
+  move `nest.public_url`, `api.base_url`, or the gateway URL to a different
+  origin; C02 rejects such documents to prevent cross-nest credential relay.
 - Only `https` is allowed for remote media and links.
 - Parse and validate a URL before opening it in the system browser.
 - Do not follow redirects to non-`https` schemes.
