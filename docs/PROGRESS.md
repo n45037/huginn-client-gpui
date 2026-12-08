@@ -92,7 +92,7 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
   startup and the non-GPUI state machine/API tests ran. Window-close behavior is
   still not automated.
 - CI is not green yet. The first run exposed a Linux package typo and a Windows
-  clippy size lint; both were fixed in the final C02 commit, but the
+  clippy size lint; both were fixed in follow-up C02 commits, but the
   Linux/Windows jobs still need a fresh run. Linux keyring system packages and
   Windows GPUI support are unverified.
 - `RootView` is still the static C01 view and is no longer used by the app.
