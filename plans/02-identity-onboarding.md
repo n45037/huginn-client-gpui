@@ -21,7 +21,7 @@ Normative reminders:
 - [x] **Task 2 — Secure storage and sessions.**
   Add a `SecretStore` abstraction with two backends: an OS-keychain store (`keyring`) and an Argon2id + XChaCha20-Poly1305 encrypted-file fallback with an authenticated header, atomic writes, and `0600` permissions on Unix. Add `IdentityVault` (seed, creation time, recovery-confirmed flag) and `SessionVault` (last nest URL, nest ID, user summary, rotating token pair and expiries). Tokens and seeds never appear in plaintext files or logs. Tests: encrypted-file round-trip, wrong passphrase, tamper/truncation detection, file permissions, vault state transitions, and an ignored real-keychain round-trip.
 
-- [ ] **Task 3 — Discovery and auth API client.**
+- [x] **Task 3 — Discovery and auth API client.**
   Extend `huginn-api` with typed well-known, challenge, verify, register, refresh, and logout types; a rustls-only `reqwest` client; typed error-envelope handling with `X-Request-Id` and `Retry-After`; strict base-URL validation (HTTPS, loopback HTTP only); no redirect following; highest-common-version negotiation for REST and gateway; and a high-level login-or-register flow that requests a fresh challenge for verify and, on `404 not_registered`, for registration. Tests with `wiremock`: success paths, unknown fields ignored, incompatible versions, invalid base URLs, redirects, malformed/error envelopes, `not_registered` fallback, `already_registered`/`username_taken`, and refresh rotation.
 
 - [ ] **Task 4 — Onboarding view and text input.**

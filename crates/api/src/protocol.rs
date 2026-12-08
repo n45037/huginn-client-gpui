@@ -16,13 +16,22 @@
 
 //! Protocol types shared by the REST and gateway clients.
 //!
-//! The pinned `huginn-protocol` spec vendored under `spec/` is normative. This
-//! module is a skeleton created by C01: wire types are added in the chunk that
-//! first needs them, and every type must mirror a schema in the pinned snapshot
-//! rather than being invented here.
-//!
-//! Until C04/C05 add the generated or hand-written types, only the pinned spec
-//! version is exposed.
+//! The pinned `huginn-protocol` spec vendored under `spec/` is normative. Every
+//! type mirrors a schema in the pinned snapshot rather than being invented
+//! here. Unknown object members are ignored, as v1 requires.
+
+pub mod auth;
+pub mod common;
+pub mod user;
+pub mod well_known;
+
+pub use auth::{ChallengeResponse, RegistrationProfile, TokenPair};
+pub use common::Timestamp;
+pub use user::UserSummary;
+pub use well_known::{
+    ApiInfo, ApiVersion, Features, GatewayInfo, GatewayVersion, NestLimits, NestSummary,
+    SoftwareInfo, WellKnown,
+};
 
 /// Returns the `SPEC_VERSION` of the vendored protocol snapshot.
 ///

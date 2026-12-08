@@ -16,8 +16,19 @@
 
 //! REST client, protocol types, and typed errors for a Huginn nest.
 
+pub mod client;
 pub mod error;
 pub mod protocol;
+pub mod session;
+pub mod validation;
+pub mod version;
 
+pub use client::{
+    parse_api_base_url, parse_gateway_url, parse_nest_url, DiscoveredNest, NestClient,
+};
 pub use error::ApiError;
 pub use protocol::spec_version;
+pub use session::AuthSession;
+pub use version::{
+    negotiate, NegotiatedVersions, SUPPORTED_API_VERSIONS, SUPPORTED_GATEWAY_VERSIONS,
+};

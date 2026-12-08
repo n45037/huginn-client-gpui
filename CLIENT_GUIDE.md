@@ -121,8 +121,76 @@ as private material never reaches disk in plaintext.
 
 ## 5. Authentication and token refresh
 
-**Pending (C02).** Will cover the challenge-sign-verify flow, token shapes,
-refresh rotation, storage, and logout.
+**Protocol requirements.** Authentication has five endpoints under
+`/api/v1/auth`:
+
+| Endpoint | Purpose | Success |
+|---|---|---|
+| `POST /auth/challenge` | Bind a 60-second single-use challenge to a public key | `200` with `nest_id`, `challenge`, `expires_at` |
+| `POST /auth/verify` | Authenticate an existing account | `200` token pair |
+| `POST /auth/register` | Create an account | `201` token pair |
+| `POST /auth/refresh` | Rotate a refresh token | `200` token pair |
+| `POST /auth/logout` | Revoke a refresh token | `204` |
+
+The challenge request body is `{"public_key": "<43-char base64url>"}`. Verify
+and register send the same public key, the challenge string, and the 86-character
+base64url signature over the canonical bytes from section 3. Register also
+sends `username`, an optional `display_name`, and an optional `invite_code`.
+
+Token responses have this shape:
+
+```json
+{
+  "token_type": "Bearer",
+  "access_token": "<opaque>",
+  "access_expires_at": "2026-12-08T12:15:00.000Z",
+  "refresh_token": "<opaque rotating>",
+  "refresh_expires_at": "2027-01-07T12:00:00.000Z",
+  "user": {
+    "id": "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    "display_name": "Ada",
+    "avatar_url": null,
+    "created_at": "2026-12-08T12:00:00.000Z"
+  }
+}
+```
+
+Send the access token only as `Authorization: Bearer <access_token>` over HTTPS.
+Do not inspect its contents. Refresh tokens rotate on every successful refresh:
+replace the old pair immediately. Reuse of an already-rotated token
+revokes the whole token family with `401 token_revoked`, so a client must
+serialize refreshes for one session. Logout is idempotent and returns `204`
+even for an already-useless token; discard both tokens locally regardless of
+the response.
+
+Important error codes:
+
+- `404 not_registered`: the key has no account here; register once, then verify.
+- `409 already_registered`: another client created the account; go back to verify.
+- `409 username_taken`: ask for a different username.
+- `403 registration_closed` / `403 invalid_invite`: registration is not allowed
+  or the invite is unusable.
+- `401 invalid_signature`: the signed bytes or key did not match.
+- `401 challenge_expired`: request a fresh challenge.
+- `401 token_expired`: refresh once, then retry the original request.
+- `401 token_revoked`: re-authenticate; do not retry the old refresh token.
+
+**Implementation choices in this client.** The reference client validates the
+well-known document and selects the highest common REST and gateway versions
+before touching credentials. It does not follow redirects on API requests. The
+login-or-register helper starts with verify, uses a fresh challenge for
+registration, and falls back to verify if registration races with another
+client. One expired challenge is retried; persistent expiry is surfaced as an
+error. Tokens are kept in the same secure store as the identity seed and are
+never written to SQLite or logs.
+
+**Common mistakes.**
+
+- Reusing a challenge for both verify and register.
+- Sending the old refresh token after a successful rotation.
+- Treating `not_registered` as a fatal error instead of as a registration cue.
+- Following a redirect on an authenticated request.
+- Storing tokens in plaintext config or including them in log fields.
 
 ## 6. REST conventions and error handling
 
