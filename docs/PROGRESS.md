@@ -82,6 +82,9 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
 - Keychain failure at save time does not automatically switch to the encrypted
   file. The user must set `security.key_store = "file"` and restart. Automatic
   fallback is a settings/polish decision.
+- Switching `security.key_store` does not migrate an existing identity between
+  backends. The new backend starts empty; keep using the old setting or recover
+  from the phrase.
 - The TXT input has no IME composition, selection, mouse-position caret
   placement, horizontal scrolling, or Enter-submit callback. It is sufficient
   for ASCII onboarding fields; the shell/chat chunks need the full editor.
