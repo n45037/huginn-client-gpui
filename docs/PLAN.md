@@ -353,8 +353,7 @@ Create ADRs in `docs/adr/` for:
   encrypted-file storage, session storage, well-known discovery, version
   negotiation, auth/token client, an editable text input, the onboarding view,
   and the Tokio/GPUI bridge.
-- `make check` is green locally on macOS arm64.
-- CI has not been pushed or executed yet; Windows GPUI support and Linux
-  keychain dependencies are unverified.
+- `make check` is green locally on macOS arm64 and CI is green on macOS,
+  Linux, and Windows.
 - No gateway, SQLite, chat, voice, video, or GIF behavior exists yet.
 - Next: create `plans/03-shell-navigation.md` from this index and start C03.

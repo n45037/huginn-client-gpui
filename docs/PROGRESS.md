@@ -16,14 +16,9 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
   Do not start C03 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
   152 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
-  0. CI history: macOS has passed. The first Linux run failed installing the
-  nonexistent `libwayland-protocols` package; Windows failed `result_large_err`
-  in `config.rs`. The next run got further: Linux clippy hit the broken upstream
-  `xattr` 0.2.x crate pulled in by GPUI, and Windows tests asserted a Unix-only
-  `IsADirectory` error kind. With the shim and the cross-platform test fix, the
-  Linux job is green. Windows then failed only on an unused import in the shim;
-  that is fixed in the next commit. macOS was queued. The next run should be
-  fully green.
+  0. CI is green on macOS, Linux, and Windows (run `48127749829`). The fixes
+  that got it there are recorded under traps: Linux packages, the `xattr` shim,
+  the Windows clippy size lint, and a cross-platform crash-test assertion.
 - **Git:** main has the C01 history plus these C02 commits:
   - `docs: add C02 identity and onboarding chunk plan`
   - `feat(identity): add Ed25519 keys, BIP39 phrase, and auth signing`
@@ -99,10 +94,6 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
 - Onboarding was not exercised interactively through the window; only process
   startup and the non-GPUI state machine/API tests ran. Window-close behavior is
   still not automated.
-- CI is one small Windows warning away from green. Fixed so far: Linux package
-  names, `libdbus-1-dev`, Windows clippy size lint, the broken `xattr`
-  dependency, the Unix-only crash-test assertion, and the shim import gating.
-  The Linux job is green; the next run must confirm Windows and macOS.
 - `RootView` is still the static C01 view and is no longer used by the app.
 
 ### Traps and environment quirks
@@ -172,12 +163,8 @@ cargo test -p huginn-client
 - Should the encrypted vault rekey its Argon2 parameters on unlock? Not in C02.
 - Token refresh timing belongs with the gateway chunk. The session record has
   both expiries, but no refresh scheduler exists yet.
-- Does the Linux CI image need more than `libdbus-1-dev` for keyring/Secret
-  Service? The next run will show build-time needs; runtime availability is
-  irrelevant because unit tests use the memory store and the real-keychain test
-  is ignored.
-- Does Windows GPUI compile and test once clippy passes? The first run never
-  reached tests.
+- Is Linux Secret Service available at runtime on a real desktop? CI proves the
+  build; the real-keychain test is ignored and needs a manual run on each OS.
 - No unresolved protocol gaps. The `api.base_url` semantics were confirmed by
   the golden fixture and are implemented accordingly.
 
@@ -195,7 +182,7 @@ cargo test -p huginn-client
 | Onboarding UI | implemented; interactive flow not automated |
 | Runtime bridge | Tokio + GPUI weak-entity pattern, ADR 0002 |
 | Gateway / SQLite / chat | not started |
-| CI | macOS green; Linux/Windows fixes pushed, fresh run pending |
+| CI | green on macOS, Linux, and Windows (run `48127749829`) |
 | Next chunk | C03 — shell and navigation |
 
 ## Session log
@@ -236,4 +223,5 @@ cargo test -p huginn-client
   error-kind test cross-platform.
 - Bound stored sessions to the owning public key and rejected cross-origin
   discovery URLs, so a nest document cannot relay credentials to another nest.
-- `make check` green; 152 tests, 1 ignored.
+- `make check` green; 152 tests, 1 ignored. CI green on macOS, Linux, and
+  Windows (run `48127749829`).

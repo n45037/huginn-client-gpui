@@ -43,6 +43,7 @@ Normative reminders:
 ## Verification
 
 - `make check` — green locally on macOS arm64; 152 tests, 1 ignored.
+- CI — green on macOS, Linux, and Windows (run `48127749829`).
 - `cargo test -p huginn-identity` — 35 passed, 1 ignored (real keychain).
 - `cargo test -p huginn-api` — 48 passed.
 - `cargo test -p huginn-ui` — 45 passed.
