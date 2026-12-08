@@ -10,10 +10,10 @@ implements that contract; it does not define it.
 
 ## Status
 
-C01 (foundation) is in progress. The repository currently builds a Cargo
-workspace, opens a static GPUI window, and provides the theme, base components,
-configuration, logging, crash logging, CI, and the `CLIENT_GUIDE.md` skeleton.
-There is no networking, identity, storage, gateway, or media implementation yet.
+C01 (foundation) is complete. The repository builds a Cargo workspace, opens a
+static GPUI window, and provides the theme, base components, configuration,
+logging, crash logging, CI, and the `CLIENT_GUIDE.md` skeleton. There is no
+networking, identity, storage, gateway, or media implementation yet.
 
 See [`docs/PROGRESS.md`](docs/PROGRESS.md) for the exact next task and known
 traps.

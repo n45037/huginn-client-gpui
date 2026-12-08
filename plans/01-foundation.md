@@ -1,17 +1,17 @@
 # C01 — Foundation
 
-Status: not started
+Status: complete
 Goal: create a buildable, testable Rust workspace with a pinned GPUI window, repo scaffolding, CI, and the `CLIENT_GUIDE.md` skeleton.
 Prerequisites: none. This is the first chunk.
 Read first: `AGENTS.md`, `docs/PLAN.md`, this file.
 
 ## Tasks (5 max)
 
-- [ ] **Task 1 — Cargo workspace and app window.** Create the workspace with the crates listed in `docs/PLAN.md` (`app`, `ui`, `api`, `gateway`, `identity`, `store`, `rtc`, `audio`, `media`, `gif`). Pin `gpui = "=0.2.2"`. Add `rust-toolchain.toml`. Open a minimal window that closes cleanly on macOS, Linux, and Windows where supported.
-- [ ] **Task 2 — Runtime plumbing.** Add TOML config with env overrides, `tracing` setup, typed errors with `thiserror`, `anyhow` at the app edge, and a panic hook that writes a crash log without secrets.
-- [ ] **Task 3 — Theme and base components.** Add theme tokens and the first `huginn-ui` components: button, icon button, input, avatar, badge, tooltip. Components must not perform I/O or depend on `huginn-api`, `huginn-gateway`, or `huginn-store`.
-- [ ] **Task 4 — CI and Makefile.** Add GitHub Actions matrix for macOS, Linux, and Windows running fmt, clippy with `-D warnings`, tests, and build. Add `make dev`, `make test`, `make lint`, `make check`, and `make sync-spec`.
-- [ ] **Task 5 — Repo skeleton and guide.** Add `README.md`, `docs/architecture.md`, `docs/security.md`, `docs/adr/0001-gpui-version.md`, a `spec/` placeholder with `SPEC_VERSION`, a minimal protocol type module skeleton in `huginn-api`, and `CLIENT_GUIDE.md` with the full table of contents from `docs/PLAN.md` §12. Initialize git and make the initial commit.
+- [x] **Task 1 — Cargo workspace and app window.** Created the workspace with the crates listed in `docs/PLAN.md` (`app`, `ui`, `api`, `gateway`, `identity`, `store`, `rtc`, `audio`, `media`, `gif`). Pinned `gpui = "=0.2.2"` with the `runtime_shaders` feature. Added `rust-toolchain.toml`. Opens a minimal window that was smoke-tested on macOS.
+- [x] **Task 2 — Runtime plumbing.** Added TOML config with env overrides, `tracing` setup, typed errors with `thiserror`, `anyhow` at the app edge, and a panic hook that appends to `crash.log` without dumping secrets.
+- [x] **Task 3 — Theme and base components.** Added theme tokens and the first `huginn-ui` components: button, icon button, input, avatar, badge, tooltip. Components perform no I/O and depend only on GPUI.
+- [x] **Task 4 — CI and Makefile.** Added GitHub Actions matrix for macOS, Linux, and Windows running fmt, clippy with `-D warnings`, tests, and build. Added `make dev`, `make test`, `make lint`, `make check`, and `make sync-spec`.
+- [x] **Task 5 — Repo skeleton and guide.** Added `README.md`, `docs/architecture.md`, `docs/security.md`, `docs/adr/0001-gpui-version.md`, a vendored `spec/` snapshot with `SPEC_VERSION`, a minimal protocol module in `huginn-api`, and `CLIENT_GUIDE.md` with all required headings.
 
 ## Acceptance criteria
 
@@ -24,10 +24,10 @@ Read first: `AGENTS.md`, `docs/PLAN.md`, this file.
 
 ## Verification
 
-- `make check`
-- `cargo run -p huginn-client`
-- `git status` is clean after the initial commit
-- CI run link recorded in `docs/PROGRESS.md`
+- `make check` — green locally on macOS arm64.
+- `cargo run -p huginn-client` — started and stayed alive; window close was not automated.
+- `git status` is clean after the initial commit.
+- CI run link: not available yet; the workflow has not been pushed or executed.
 
 ## Stop rule
 

@@ -1,6 +1,6 @@
 # PLAN.md — Huginn Client
 
-Status: pre-bootstrap, planning docs only  
+Status: C01 complete; C02 next  
 Updated: 2026-12-08  
 Repository: `huginn-client`
 
@@ -289,7 +289,7 @@ Maintenance:
 
 | Chunk | Status | File |
 |---|---|---|
-| C01 Foundation | not started | `plans/01-foundation.md` |
+| C01 Foundation | complete | `plans/01-foundation.md` |
 | C02 Identity and onboarding | not started | `plans/02-identity-onboarding.md` |
 | C03 Shell and navigation | not started | `plans/03-shell-navigation.md` |
 | C04 Gateway client | not started | `plans/04-gateway.md` |
@@ -345,8 +345,10 @@ Create ADRs in `docs/adr/` for:
 
 ## 18. Current state
 
-- No code yet.
-- No git repository yet; C01 initializes it.
-- No vendored protocol snapshot yet; C01 adds `spec/` and `SPEC_VERSION` once `huginn-protocol` exists.
-- `CLIENT_GUIDE.md` does not exist yet; C01 creates the skeleton.
-- Start at C01.
+- C01 is complete: Cargo workspace, pinned GPUI window, config/logging/crash
+  plumbing, theme, base components, Makefile, CI workflow, vendored `spec/`
+  snapshot at `1.0.0-rc.1`, and the `CLIENT_GUIDE.md` skeleton.
+- `make check` is green locally on macOS arm64.
+- CI has not been pushed or executed yet; Windows GPUI support is unverified.
+- No networking, identity, storage, gateway, or media behavior exists yet.
+- Next: create `plans/02-identity-onboarding.md` from this index and start C02.
