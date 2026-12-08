@@ -32,8 +32,10 @@ traps.
 - macOS, Linux, or Windows. GPUI is pre-1.0; the version is pinned in
   `Cargo.toml` and explained in
   [`docs/adr/0001-gpui-version.md`](docs/adr/0001-gpui-version.md).
-- On Linux, the X11/Wayland and font development packages listed in
+- On Linux, the X11/Wayland, D-Bus, and font development packages listed in
   `.github/workflows/ci.yml`.
+- The pinned GPUI pulls a tar crate that needs the small `xattr` compatibility
+  shim in `vendor/xattr`; it is patched through `[patch.crates-io]`.
 
 ## Commands
 

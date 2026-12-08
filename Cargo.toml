@@ -11,6 +11,7 @@ members = [
     "crates/audio",
     "crates/media",
     "crates/gif",
+    "vendor/xattr",
 ]
 
 [workspace.package]
@@ -69,3 +70,7 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+
+# `xattr` 0.2.x does not build on Linux with current libc; see vendor/xattr.
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }

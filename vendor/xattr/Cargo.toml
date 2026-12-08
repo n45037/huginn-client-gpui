@@ -1,0 +1,15 @@
+[package]
+name = "xattr"
+version = "0.2.3"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/n45037/huginn-client"
+description = "Minimal setxattr shim for zed-async-tar on Linux and macOS"
+publish = false
+
+[dependencies]
+libc = "0.2"
+
+# This is a thin FFI shim; the workspace forbids unsafe code everywhere else.
+[lints.rust]
+unsafe_code = "allow"

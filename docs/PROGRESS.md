@@ -16,11 +16,12 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
   Do not start C03 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
   152 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
-  0. The first CI run on C01 (`768dc41`) has now been inspected: macOS passed,
-  Linux failed installing the nonexistent `libwayland-protocols` package, and
-  Windows clippy failed `result_large_err` in `config.rs`. C02 fixes those:
-  correct Wayland package + `libdbus-1-dev`, and the TOML error is boxed. A
-  fresh CI run is needed to confirm Linux/Windows.
+  0. CI history: macOS has passed. The first Linux run failed installing the
+  nonexistent `libwayland-protocols` package; Windows failed `result_large_err`
+  in `config.rs`. The next run got further: Linux clippy hit the broken upstream
+  `xattr` 0.2.x crate pulled in by GPUI, and Windows tests asserted a Unix-only
+  `IsADirectory` error kind. C02 fixes all four issues; the next run must confirm
+  Linux and Windows are fully green.
 - **Git:** main has the C01 history plus these C02 commits:
   - `docs: add C02 identity and onboarding chunk plan`
   - `feat(identity): add Ed25519 keys, BIP39 phrase, and auth signing`
@@ -94,10 +95,10 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
 - Onboarding was not exercised interactively through the window; only process
   startup and the non-GPUI state machine/API tests ran. Window-close behavior is
   still not automated.
-- CI is not green yet. The first run exposed a Linux package typo and a Windows
-  clippy size lint; both were fixed in follow-up C02 commits, but the
-  Linux/Windows jobs still need a fresh run. Linux keyring system packages and
-  Windows GPUI support are unverified.
+- CI is not green yet. Fixed so far: Linux package names, `libdbus-1-dev`,
+  Windows clippy size lint, the broken `xattr` dependency, and a Unix-only
+  crash-test assertion. The Linux/Windows jobs still need a fresh run. Linux
+  keyring system packages and Windows GPUI support are unverified.
 - `RootView` is still the static C01 view and is no longer used by the app.
 
 ### Traps and environment quirks
@@ -106,6 +107,11 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
 - **Metal Toolchain is missing on this machine.** The workspace enables GPUI's
   `runtime_shaders` feature. Do not remove it without installing the toolchain
   or changing ADR 0001.
+- **GPUI pulls `zed-async-tar` -> `xattr` 0.2.x, which does not compile on
+  Linux with current `libc` (it references macOS-only `ENOATTR`).** `vendor/xattr`
+  is a tiny `set`-only shim patched through `[patch.crates-io]`. It carries the
+  AGPL header and deliberately allows `unsafe` for the FFI call. Do not remove it
+  without verifying a GPUI upgrade.
 - **`api.base_url` already includes `/api/v1`.** The golden fixture uses
   `https://nest.example.test/api/v1`. Join relative `auth/...` paths against it;
   do not append `/api/v1` twice. The client defaults to `<origin>/api/v1/`
@@ -220,9 +226,10 @@ cargo test -p huginn-client
   bridge, startup resume, and docs/guide updates.
 - Corrected stale `usr_` and well-known-path statements; implemented the
   `/api/v1`-prefixed `api.base_url` from the golden fixture.
-- Inspected the first CI run: fixed the Linux Wayland package name, added
-  `libdbus-1-dev`, and boxed the TOML parse error for the Windows clippy size
-  lint.
+- Inspected CI runs: fixed the Linux Wayland package name, added `libdbus-1-dev`,
+  boxed the TOML parse error for the Windows clippy size lint, patched the
+  broken `xattr` transitive dependency with `vendor/xattr`, and made the crash
+  error-kind test cross-platform.
 - Bound stored sessions to the owning public key and rejected cross-origin
   discovery URLs, so a nest document cannot relay credentials to another nest.
 - `make check` green; 152 tests, 1 ignored.

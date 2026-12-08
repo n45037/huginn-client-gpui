@@ -178,7 +178,15 @@ mod tests {
         std::fs::create_dir(&path).expect("directory at file path");
 
         let error = append_crash_log(&path, &sample_record()).expect_err("must fail");
+
+        #[cfg(unix)]
         assert_eq!(error.kind(), std::io::ErrorKind::IsADirectory);
+
+        #[cfg(windows)]
+        assert!(matches!(
+            error.kind(),
+            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::Other
+        ));
     }
 
     #[test]
