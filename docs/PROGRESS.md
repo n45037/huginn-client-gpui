@@ -15,7 +15,7 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
 - **Exact next task:** create `plans/03-shell-navigation.md`, then C03 task 1.
   Do not start C03 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
-  149 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
+  150 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
   0. The first CI run on C01 (`768dc41`) has now been inspected: macOS passed,
   Linux failed installing the nonexistent `libwayland-protocols` package, and
   Windows clippy failed `result_large_err` in `config.rs`. C02 fixes those:
@@ -39,7 +39,8 @@ Updated: 2026-12-08 by OpenCode (C02 identity and onboarding)
   - Canonical `HUGINN-AUTH-V1\n<nest_id>\n<challenge>` signing.
   - Keychain store and Argon2id + XChaCha20-Poly1305 encrypted-file store.
   - Identity and last-session vaults; sessions include nest name, user summary,
-    token pair, and expiries.
+    the owning public key, token pair, and expiries. A session for a different
+    key is cleared on startup.
 - `huginn-api`:
   - HTTPS/loopback-only URL validation, no redirects, bounded response bodies.
   - `/.well-known/huginn` parsing/validation, highest-common REST/gateway
@@ -209,4 +210,4 @@ cargo test -p huginn-client
 - Inspected the first CI run: fixed the Linux Wayland package name, added
   `libdbus-1-dev`, and boxed the TOML parse error for the Windows clippy size
   lint.
-- `make check` green; 149 tests, 1 ignored.
+- `make check` green; 150 tests, 1 ignored.

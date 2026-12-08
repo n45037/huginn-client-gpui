@@ -42,11 +42,11 @@ Normative reminders:
 
 ## Verification
 
-- `make check` — green locally on macOS arm64; 149 tests, 1 ignored.
+- `make check` — green locally on macOS arm64; 150 tests, 1 ignored.
 - `cargo test -p huginn-identity` — 35 passed, 1 ignored (real keychain).
 - `cargo test -p huginn-api` — 46 passed.
 - `cargo test -p huginn-ui` — 45 passed.
-- `cargo test -p huginn-client` — 23 passed.
+- `cargo test -p huginn-client` — 24 passed.
 - `cargo run -p huginn-client` — started in keychain mode and in file mode
   (`HUGINN_KEY_STORE=file`), stayed alive, and produced no panic. The
   interactive flow was not automated; see `docs/PROGRESS.md`.

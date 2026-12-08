@@ -201,6 +201,9 @@ pub struct StoredSession {
     pub nest_id: String,
     /// Opaque per-nest user ID.
     pub user_id: String,
+    /// Portable Ed25519 public key this session belongs to, base64url.
+    #[serde(default)]
+    pub public_key: String,
     /// Display name returned in the token response.
     pub display_name: String,
     /// Access token. Never log or display.
@@ -223,6 +226,7 @@ impl StoredSession {
         nest_name: impl Into<String>,
         nest_id: impl Into<String>,
         user_id: impl Into<String>,
+        public_key: impl Into<String>,
         display_name: impl Into<String>,
         access_token: impl Into<String>,
         refresh_token: impl Into<String>,
@@ -234,6 +238,7 @@ impl StoredSession {
             nest_name: nest_name.into(),
             nest_id: nest_id.into(),
             user_id: user_id.into(),
+            public_key: public_key.into(),
             display_name: display_name.into(),
             access_token: access_token.into(),
             refresh_token: refresh_token.into(),
@@ -252,6 +257,7 @@ impl fmt::Debug for StoredSession {
             .field("nest_name", &self.nest_name)
             .field("nest_id", &self.nest_id)
             .field("user_id", &self.user_id)
+            .field("public_key", &self.public_key)
             .field("display_name", &self.display_name)
             .field("access_token", &"[REDACTED]")
             .field("refresh_token", &"[REDACTED]")
@@ -390,6 +396,7 @@ mod tests {
             "Test Nest",
             "nst_01ARZ3NDEKTSV4RRFFQ69G5FAV",
             "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             "Ada",
             "access-token-value",
             "refresh-token-value",
@@ -438,6 +445,7 @@ mod tests {
                 "Test Nest",
                 "nst_01ARZ3NDEKTSV4RRFFQ69G5FAV",
                 "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
                 "Ada",
                 "access",
                 "refresh",

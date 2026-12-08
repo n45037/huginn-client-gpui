@@ -272,6 +272,7 @@ fn handle_intent(
 
 fn create_identity(services: &AppServices) -> Result<Vec<String>, String> {
     let (identity, phrase) = Identity::generate().map_err(|error| error.to_string())?;
+    clear_previous_session(services)?;
     services
         .save_identity(&identity, false)
         .map_err(|error| format!("Could not store the identity: {error}"))?;
@@ -281,10 +282,17 @@ fn create_identity(services: &AppServices) -> Result<Vec<String>, String> {
 fn recover_identity(services: &AppServices, phrase: &str) -> Result<(), String> {
     let phrase = RecoveryPhrase::parse(phrase).map_err(|error| error.to_string())?;
     let identity = Identity::from_phrase(&phrase).map_err(|error| error.to_string())?;
+    clear_previous_session(services)?;
     services
         .save_identity(&identity, true)
         .map_err(|error| format!("Could not store the identity: {error}"))?;
     Ok(())
+}
+
+fn clear_previous_session(services: &AppServices) -> Result<(), String> {
+    services
+        .clear_session()
+        .map_err(|error| format!("Could not clear the previous session: {error}"))
 }
 
 fn create_encrypted_store(services: &AppServices, passphrase: &str) -> Result<(), String> {
@@ -327,7 +335,7 @@ async fn connect_nest(services: Arc<AppServices>, url: String) -> Result<Connect
 
     match AuthSession::authenticate(&client, &identity, None).await {
         Ok(session) => {
-            let authenticated = save_authenticated(&services, session).await?;
+            let authenticated = save_authenticated(&services, &identity, session).await?;
             Ok(ConnectOutcome::Authenticated {
                 display: authenticated.display,
                 nest: authenticated.nest,
@@ -378,7 +386,7 @@ async fn register(
     let session = AuthSession::authenticate(&connected.client, &identity, Some(&profile))
         .await
         .map_err(|error| error.user_message())?;
-    let authenticated = save_authenticated(&services, session).await?;
+    let authenticated = save_authenticated(&services, &identity, session).await?;
     Ok(ConnectOutcome::Authenticated {
         display: authenticated.display,
         nest: authenticated.nest,
@@ -393,9 +401,11 @@ struct AuthenticatedNest {
 
 async fn save_authenticated(
     services: &Arc<AppServices>,
+    identity: &Identity,
     session: AuthSession,
 ) -> Result<AuthenticatedNest, String> {
-    let record = session_record(&session);
+    let public_key = identity.public_key().to_base64url();
+    let record = session_record(&session, &public_key);
     let display = session.tokens.user.display_name.clone();
     let nest = session.discovery.well_known.nest.name.clone();
 
@@ -417,13 +427,14 @@ async fn save_authenticated(
     Ok(AuthenticatedNest { display, nest })
 }
 
-fn session_record(session: &AuthSession) -> StoredSession {
+fn session_record(session: &AuthSession, public_key: &str) -> StoredSession {
     let nest = &session.discovery.well_known.nest;
     StoredSession::new(
         nest.public_url.clone(),
         nest.name.clone(),
         nest.id.clone(),
         session.tokens.user.id.clone(),
+        public_key,
         session.tokens.user.display_name.clone(),
         session.tokens.access_token.clone(),
         session.tokens.refresh_token.clone(),
@@ -491,10 +502,20 @@ fn load_startup_state(services: &AppServices) -> StartupState {
                     }
                 }
             } else {
+                let expected_key = record.identity().public_key().to_base64url();
                 match services.load_session() {
-                    Ok(session) => StartupState::Ready {
-                        session: session.map(Box::new),
-                    },
+                    Ok(Some(session))
+                        if session.public_key == expected_key || session.public_key.is_empty() =>
+                    {
+                        StartupState::Ready {
+                            session: Some(Box::new(session)),
+                        }
+                    }
+                    Ok(Some(_stale)) => {
+                        let _ = services.clear_session();
+                        StartupState::Ready { session: None }
+                    }
+                    Ok(None) => StartupState::Ready { session: None },
                     Err(error) => {
                         StartupState::Error(format!("Could not read the saved session: {error}"))
                     }
@@ -573,6 +594,42 @@ mod tests {
             load_startup_state(&services),
             StartupState::Ready { session: None }
         ));
+    }
+
+    #[test]
+    fn stale_sessions_for_another_identity_are_cleared() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let services = AppServices::new(directory.path()).expect("services");
+        services
+            .install_store(Arc::new(MemoryStore::new()))
+            .expect("install store");
+
+        let (identity, _phrase) = Identity::generate().expect("identity");
+        services
+            .save_identity(&identity, true)
+            .expect("save identity");
+
+        let (other, _phrase) = Identity::generate().expect("other identity");
+        services
+            .save_session(&StoredSession::new(
+                "https://nest.example.test",
+                "Test Nest",
+                "nst_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                other.public_key().to_base64url(),
+                "Ada",
+                "a".repeat(32),
+                "r".repeat(32),
+                "2099-01-01T00:00:00Z",
+                "2099-01-01T00:00:00Z",
+            ))
+            .expect("save session");
+
+        assert!(matches!(
+            load_startup_state(&services),
+            StartupState::Ready { session: None }
+        ));
+        assert!(services.load_session().expect("load session").is_none());
     }
 
     #[test]

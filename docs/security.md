@@ -53,7 +53,9 @@ and the recovery phrase loses the identity.
 
 - Access tokens are short-lived; refresh tokens rotate.
 - Store tokens in the keychain or encrypted store, never in plaintext config.
-  C02 stores the last nest session in the same secure store as the identity.
+  C02 stores the last nest session in the same secure store as the identity,
+  records the owning public key with it, and discards a session that does not
+  match the active identity.
 - Do not put tokens in logs, crash records, URLs, or error messages. The API
   error type keeps status, code, request ID, and retry delay; it does not retain
   response bodies or token values.
