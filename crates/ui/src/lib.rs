@@ -23,6 +23,7 @@
 pub mod components;
 pub mod root;
 pub mod theme;
+pub mod views;
 
 pub use components::{
     avatar::{Avatar, AvatarSize},
@@ -30,7 +31,9 @@ pub use components::{
     button::{Button, ButtonVariant},
     icon_button::IconButton,
     input::Input,
+    text_input::{TextBuffer, TextInput},
     tooltip::Tooltip,
 };
 pub use root::RootView;
 pub use theme::{Theme, ThemeMode};
+pub use views::onboarding::{OnboardingIntent, OnboardingPhase, OnboardingView};

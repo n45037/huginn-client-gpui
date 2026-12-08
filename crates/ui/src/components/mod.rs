@@ -24,4 +24,5 @@ pub mod badge;
 pub mod button;
 pub mod icon_button;
 pub mod input;
+pub mod text_input;
 pub mod tooltip;

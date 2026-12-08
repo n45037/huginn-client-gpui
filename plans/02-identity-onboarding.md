@@ -24,7 +24,7 @@ Normative reminders:
 - [x] **Task 3 — Discovery and auth API client.**
   Extend `huginn-api` with typed well-known, challenge, verify, register, refresh, and logout types; a rustls-only `reqwest` client; typed error-envelope handling with `X-Request-Id` and `Retry-After`; strict base-URL validation (HTTPS, loopback HTTP only); no redirect following; highest-common-version negotiation for REST and gateway; and a high-level login-or-register flow that requests a fresh challenge for verify and, on `404 not_registered`, for registration. Tests with `wiremock`: success paths, unknown fields ignored, incompatible versions, invalid base URLs, redirects, malformed/error envelopes, `not_registered` fallback, `already_registered`/`username_taken`, and refresh rotation.
 
-- [ ] **Task 4 — Onboarding view and text input.**
+- [x] **Task 4 — Onboarding view and text input.**
   Add a GPUI `TextInput` entity to `huginn-ui` with a testable editing model (insert, backspace, delete, cursor movement, paste, masking, max length) and focus/click/caret rendering. Add an `OnboardingView` covering welcome, recovery-phrase display and three-word confirmation, phrase recovery, vault passphrase setup when the encrypted fallback is selected, nest URL entry, register/login, working/error states, and the signed-in result. The view is presentational: it emits intents and never performs I/O. Tests cover the editing model, confirmation challenge, and state transitions.
 
 - [ ] **Task 5 — App wiring, docs, and verification.**
