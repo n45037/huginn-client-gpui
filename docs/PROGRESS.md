@@ -29,7 +29,7 @@ Updated: 2026-12-09 by OpenCode (C13 Polish and release)
   - `test(docs): validate guide links, anchors, and spec version`
   - `build: add release profile and platform packaging`
   - `feat(release): add hardening docs, update policy, and version cli`
-  - the final C13 hand-off commit
+  - `docs: complete C13 polish and release hand-off`
 
 ### What works
 
