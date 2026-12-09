@@ -27,7 +27,7 @@ use std::{
 };
 
 use reqwest::{
-    header::{HeaderMap, ACCEPT, RETRY_AFTER},
+    header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, RETRY_AFTER},
     Response, StatusCode,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -41,11 +41,15 @@ use crate::{
             ChallengeRequest, ChallengeResponse, LogoutRequest, RefreshRequest, RegisterRequest,
             RegistrationProfile, TokenPair, VerifyRequest,
         },
+        chat::{
+            ChannelListResponse, Message, MessageCreateRequest, MessageListResponse, MessageQuery,
+            MessageUpdateRequest, RoomListResponse,
+        },
         well_known::WellKnown,
     },
     validation::{
-        is_challenge, is_error_code, is_request_id, is_secure_or_loopback,
-        is_secure_websocket_or_loopback,
+        is_challenge, is_channel_id, is_error_code, is_message_id, is_request_id,
+        is_secure_or_loopback, is_secure_websocket_or_loopback,
     },
     version::{negotiate, NegotiatedVersions},
 };
@@ -254,6 +258,152 @@ impl NestClient {
         Ok(tokens)
     }
 
+    /// Lists every visible room, following cursors.
+    pub async fn list_rooms(
+        &self,
+        access_token: &str,
+    ) -> Result<Vec<crate::protocol::Room>, ApiError> {
+        let authorization = bearer(access_token)?;
+        let mut rooms = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..100 {
+            let mut url = self.endpoint("nest/rooms")?;
+            {
+                let mut query = url.query_pairs_mut();
+                query.append_pair("limit", "100");
+                if let Some(cursor) = &cursor {
+                    query.append_pair("cursor", cursor);
+                }
+            }
+            let page: RoomListResponse = self.get_json_authed(url, &authorization).await?;
+            page.validate()?;
+            rooms.extend(page.items);
+            match page.page.next {
+                Some(next) if page.page.has_more && Some(&next) != cursor.as_ref() => {
+                    cursor = Some(next);
+                }
+                _ => break,
+            }
+        }
+        Ok(rooms)
+    }
+
+    /// Lists every channel visible to the authenticated member, following
+    /// cursors.
+    pub async fn list_channels(
+        &self,
+        access_token: &str,
+    ) -> Result<Vec<crate::protocol::Channel>, ApiError> {
+        let authorization = bearer(access_token)?;
+        let mut channels = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..100 {
+            let mut url = self.endpoint("nest/channels")?;
+            {
+                let mut query = url.query_pairs_mut();
+                query.append_pair("limit", "100");
+                if let Some(cursor) = &cursor {
+                    query.append_pair("cursor", cursor);
+                }
+            }
+            let page: ChannelListResponse = self.get_json_authed(url, &authorization).await?;
+            page.validate()?;
+            channels.extend(page.items);
+            match page.page.next {
+                Some(next) if page.page.has_more && Some(&next) != cursor.as_ref() => {
+                    cursor = Some(next);
+                }
+                _ => break,
+            }
+        }
+        Ok(channels)
+    }
+
+    /// Lists one page of channel messages.
+    pub async fn list_messages(
+        &self,
+        access_token: &str,
+        channel_id: &str,
+        query: &MessageQuery,
+    ) -> Result<MessageListResponse, ApiError> {
+        if !is_channel_id(channel_id) {
+            return Err(ApiError::InvalidRequest {
+                reason: "channel ID is invalid".to_owned(),
+            });
+        }
+        query.validate()?;
+        let authorization = bearer(access_token)?;
+        let mut url = self.endpoint(&format!("channels/{channel_id}/messages"))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("limit", &query.limit.to_string());
+            for (name, value) in query.cursor_params() {
+                pairs.append_pair(name, value);
+            }
+        }
+        let page: MessageListResponse = self.get_json_authed(url, &authorization).await?;
+        page.validate()?;
+        Ok(page)
+    }
+
+    /// Creates a message with an idempotency nonce.
+    pub async fn send_message(
+        &self,
+        access_token: &str,
+        channel_id: &str,
+        request: &MessageCreateRequest,
+    ) -> Result<Message, ApiError> {
+        if !is_channel_id(channel_id) {
+            return Err(ApiError::InvalidRequest {
+                reason: "channel ID is invalid".to_owned(),
+            });
+        }
+        request.validate()?;
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint(&format!("channels/{channel_id}/messages"))?;
+        let message: Message = self.post_json_authed(url, &authorization, request).await?;
+        message.validate()?;
+        Ok(message)
+    }
+
+    /// Edits a message's content or embeds.
+    pub async fn edit_message(
+        &self,
+        access_token: &str,
+        channel_id: &str,
+        message_id: &str,
+        request: &MessageUpdateRequest,
+    ) -> Result<Message, ApiError> {
+        if !is_channel_id(channel_id) || !is_message_id(message_id) {
+            return Err(ApiError::InvalidRequest {
+                reason: "channel or message ID is invalid".to_owned(),
+            });
+        }
+        request.validate()?;
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint(&format!("channels/{channel_id}/messages/{message_id}"))?;
+        let message: Message = self.patch_json_authed(url, &authorization, request).await?;
+        message.validate()?;
+        Ok(message)
+    }
+
+    /// Deletes a message. The operation is idempotent.
+    pub async fn delete_message(
+        &self,
+        access_token: &str,
+        channel_id: &str,
+        message_id: &str,
+    ) -> Result<(), ApiError> {
+        if !is_channel_id(channel_id) || !is_message_id(message_id) {
+            return Err(ApiError::InvalidRequest {
+                reason: "channel or message ID is invalid".to_owned(),
+            });
+        }
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint(&format!("channels/{channel_id}/messages/{message_id}"))?;
+        self.delete_authed(url, &authorization).await
+    }
+
     /// Revokes a refresh token. Callers must clear local tokens regardless of
     /// the result.
     pub async fn logout(&self, refresh_token: &str) -> Result<(), ApiError> {
@@ -295,6 +445,81 @@ impl NestClient {
             .map_err(ApiError::Transport)?;
         tracing::debug!(status = response.status().as_u16(), "nest REST response");
         self.decode(response).await
+    }
+
+    async fn get_json_authed<R>(&self, url: Url, authorization: &HeaderValue) -> Result<R, ApiError>
+    where
+        R: DeserializeOwned,
+    {
+        let response = self
+            .http
+            .get(url)
+            .header(ACCEPT, "application/json")
+            .header(AUTHORIZATION, authorization.clone())
+            .send()
+            .await
+            .map_err(ApiError::Transport)?;
+        tracing::debug!(status = response.status().as_u16(), "nest REST response");
+        self.decode(response).await
+    }
+
+    async fn post_json_authed<B, R>(
+        &self,
+        url: Url,
+        authorization: &HeaderValue,
+        body: &B,
+    ) -> Result<R, ApiError>
+    where
+        B: Serialize + ?Sized,
+        R: DeserializeOwned,
+    {
+        let response = self
+            .http
+            .post(url)
+            .header(ACCEPT, "application/json")
+            .header(AUTHORIZATION, authorization.clone())
+            .json(body)
+            .send()
+            .await
+            .map_err(ApiError::Transport)?;
+        tracing::debug!(status = response.status().as_u16(), "nest REST response");
+        self.decode(response).await
+    }
+
+    async fn patch_json_authed<B, R>(
+        &self,
+        url: Url,
+        authorization: &HeaderValue,
+        body: &B,
+    ) -> Result<R, ApiError>
+    where
+        B: Serialize + ?Sized,
+        R: DeserializeOwned,
+    {
+        let response = self
+            .http
+            .patch(url)
+            .header(ACCEPT, "application/json")
+            .header(AUTHORIZATION, authorization.clone())
+            .json(body)
+            .send()
+            .await
+            .map_err(ApiError::Transport)?;
+        tracing::debug!(status = response.status().as_u16(), "nest REST response");
+        self.decode(response).await
+    }
+
+    async fn delete_authed(&self, url: Url, authorization: &HeaderValue) -> Result<(), ApiError> {
+        let response = self
+            .http
+            .delete(url)
+            .header(ACCEPT, "application/json")
+            .header(AUTHORIZATION, authorization.clone())
+            .send()
+            .await
+            .map_err(ApiError::Transport)?;
+        tracing::debug!(status = response.status().as_u16(), "nest REST response");
+        self.expect_success(response).await
     }
 
     async fn decode<R: DeserializeOwned>(&self, response: Response) -> Result<R, ApiError> {
@@ -421,6 +646,17 @@ fn header_retry_after(headers: &HeaderMap) -> Option<u64> {
         .parse::<u64>()
         .ok()
         .map(|seconds| seconds.min(MAX_RETRY_AFTER_SECONDS))
+}
+
+fn bearer(token: &str) -> Result<HeaderValue, ApiError> {
+    if !(16..=4096).contains(&token.len()) {
+        return Err(ApiError::InvalidRequest {
+            reason: "access token has an invalid length".to_owned(),
+        });
+    }
+    HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| ApiError::InvalidRequest {
+        reason: "access token cannot be encoded".to_owned(),
+    })
 }
 
 /// Normalizes a user-entered nest URL to an HTTPS origin.
@@ -560,7 +796,7 @@ mod tests {
     use huginn_identity::Identity;
     use serde_json::json;
     use wiremock::{
-        matchers::{header, method, path},
+        matchers::{header, method, path, query_param, query_param_is_missing},
         Mock, MockServer, ResponseTemplate,
     };
 
@@ -838,6 +1074,318 @@ mod tests {
         client.discover().await.expect("discover");
         let tokens = client.refresh(&"r".repeat(32)).await.expect("refresh");
         assert_eq!(tokens.user.id, USER_ID);
+    }
+
+    fn page_json(next: Option<&str>, has_more: bool) -> Value {
+        json!({"next": next, "prev": null, "has_more": has_more})
+    }
+
+    fn room_json(id: &str, position: u32) -> Value {
+        json!({
+            "id": id,
+            "name": format!("Room {position}"),
+            "position": position,
+            "created_at": "2026-12-09T12:00:00.000Z"
+        })
+    }
+
+    fn channel_json(id: &str, room_id: &str, position: u32) -> Value {
+        json!({
+            "id": id,
+            "room_id": room_id,
+            "type": "text",
+            "name": format!("channel-{position}"),
+            "topic": null,
+            "position": position,
+            "nsfw": false,
+            "slowmode_seconds": 0,
+            "created_at": "2026-12-09T12:00:00.000Z"
+        })
+    }
+
+    fn message_json(id: &str, content: &str) -> Value {
+        json!({
+            "id": id,
+            "channel_id": "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "author": {
+                "id": USER_ID,
+                "display_name": "Ada",
+                "avatar_url": null,
+                "created_at": "2026-12-09T12:00:00.000Z"
+            },
+            "content": content,
+            "embeds": [],
+            "attachments": [],
+            "reactions": [],
+            "mentions": [],
+            "reply_to": null,
+            "mention_everyone": false,
+            "created_at": "2026-12-09T12:00:00.000Z",
+            "edited_at": null
+        })
+    }
+
+    fn chat_token() -> String {
+        "a".repeat(32)
+    }
+
+    #[tokio::test]
+    async fn room_and_channel_lists_follow_cursor_pages() {
+        let server = MockServer::start().await;
+        mock_well_known(&server, &["v1"]).await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/nest/rooms"))
+            .and(query_param_is_missing("cursor"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "items": [room_json("rm_01ARZ3NDEKTSV4RRFFQ69G5FAV", 0)],
+                "page": page_json(Some("room-cursor"), true)
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/nest/rooms"))
+            .and(query_param("cursor", "room-cursor"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "items": [room_json("rm_01ARZ3NDEKTSV4RRFFQ69G5FAW", 1)],
+                "page": page_json(None, false)
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/nest/channels"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "items": [channel_json(
+                    "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                    "rm_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                    0
+                )],
+                "page": page_json(None, false)
+            })))
+            .mount(&server)
+            .await;
+
+        let client = NestClient::new(&server.uri()).expect("client");
+        client.discover().await.expect("discover");
+        let token = chat_token();
+        let rooms = client.list_rooms(&token).await.expect("rooms");
+        assert_eq!(rooms.len(), 2);
+        assert_eq!(rooms[1].position, 1);
+        let channels = client.list_channels(&token).await.expect("channels");
+        assert_eq!(channels.len(), 1);
+        assert_eq!(channels[0].kind, "text");
+
+        let requests = server.received_requests().await.expect("requests");
+        let channels_request = requests
+            .iter()
+            .find(|request| request.url.path() == "/api/v1/nest/channels")
+            .expect("channel request");
+        assert_eq!(
+            channels_request.headers["authorization"],
+            format!("Bearer {token}")
+        );
+    }
+
+    #[tokio::test]
+    async fn message_list_uses_one_cursor_and_bearer_auth() {
+        let server = MockServer::start().await;
+        mock_well_known(&server, &["v1"]).await;
+        Mock::given(method("GET"))
+            .and(path(
+                "/api/v1/channels/chn_01ARZ3NDEKTSV4RRFFQ69G5FAV/messages",
+            ))
+            .and(query_param("limit", "3"))
+            .and(query_param("before", "older-cursor"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "items": [
+                    message_json("msg_01ARZ3NDEKTSV4RRFFQ69G5FAV", "one"),
+                    message_json("msg_01ARZ3NDEKTSV4RRFFQ69G5FAW", "two")
+                ],
+                "page": page_json(Some("older-2"), true)
+            })))
+            .mount(&server)
+            .await;
+
+        let client = NestClient::new(&server.uri()).expect("client");
+        client.discover().await.expect("discover");
+        let token = chat_token();
+        let page = client
+            .list_messages(
+                &token,
+                "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                &MessageQuery::new().with_limit(3).before("older-cursor"),
+            )
+            .await
+            .expect("messages");
+        assert_eq!(page.items.len(), 2);
+        assert_eq!(page.items[1].content, "two");
+        assert_eq!(page.page.next.as_deref(), Some("older-2"));
+
+        let requests = server.received_requests().await.expect("requests");
+        let request = requests
+            .iter()
+            .find(|request| request.url.path().ends_with("/messages"))
+            .expect("message request");
+        assert_eq!(request.headers["authorization"], format!("Bearer {token}"));
+        let query: std::collections::HashMap<_, _> =
+            request.url.query_pairs().into_owned().collect();
+        assert_eq!(query.get("limit").map(String::as_str), Some("3"));
+        assert_eq!(
+            query.get("before").map(String::as_str),
+            Some("older-cursor")
+        );
+        assert!(!query.contains_key("after"));
+        assert!(!query.contains_key("around"));
+    }
+
+    #[tokio::test]
+    async fn message_query_rejects_two_selectors_before_network() {
+        let client = NestClient::new("http://127.0.0.1:9").expect("client");
+        let error = client
+            .list_messages(
+                &chat_token(),
+                "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                &MessageQuery::new().before("a").after("b"),
+            )
+            .await
+            .expect_err("query");
+        assert!(matches!(error, ApiError::InvalidRequest { .. }));
+    }
+
+    #[tokio::test]
+    async fn send_edit_and_delete_use_authenticated_message_routes() {
+        let server = MockServer::start().await;
+        mock_well_known(&server, &["v1"]).await;
+        Mock::given(method("POST"))
+            .and(path(
+                "/api/v1/channels/chn_01ARZ3NDEKTSV4RRFFQ69G5FAV/messages",
+            ))
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .set_body_json(message_json("msg_01ARZ3NDEKTSV4RRFFQ69G5FAV", "sent")),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path(
+                "/api/v1/channels/chn_01ARZ3NDEKTSV4RRFFQ69G5FAV/messages/msg_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(message_json("msg_01ARZ3NDEKTSV4RRFFQ69G5FAV", "edited")),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path(
+                "/api/v1/channels/chn_01ARZ3NDEKTSV4RRFFQ69G5FAV/messages/msg_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            ))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+
+        let client = NestClient::new(&server.uri()).expect("client");
+        client.discover().await.expect("discover");
+        let token = chat_token();
+        let channel = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let message = client
+            .send_message(
+                &token,
+                channel,
+                &MessageCreateRequest::text("nonce-0123456789", "sent"),
+            )
+            .await
+            .expect("send");
+        assert_eq!(message.content, "sent");
+        let edited = client
+            .edit_message(
+                &token,
+                channel,
+                &message.id,
+                &MessageUpdateRequest::content("edited"),
+            )
+            .await
+            .expect("edit");
+        assert_eq!(edited.content, "edited");
+        client
+            .delete_message(&token, channel, &message.id)
+            .await
+            .expect("delete");
+
+        let requests = server.received_requests().await.expect("requests");
+        let send = requests
+            .iter()
+            .find(|request| request.method.as_str() == "POST")
+            .expect("send request");
+        let body: Value = serde_json::from_slice(&send.body).expect("body");
+        assert_eq!(body["nonce"], "nonce-0123456789");
+        assert_eq!(body["content"], "sent");
+        assert_eq!(send.headers["authorization"], format!("Bearer {token}"));
+    }
+
+    #[tokio::test]
+    async fn nonce_conflict_and_malformed_messages_are_typed_errors() {
+        let server = MockServer::start().await;
+        mock_well_known(&server, &["v1"]).await;
+        Mock::given(method("POST"))
+            .and(path(
+                "/api/v1/channels/chn_01ARZ3NDEKTSV4RRFFQ69G5FAV/messages",
+            ))
+            .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+                "error": {
+                    "code": "nonce_conflict",
+                    "message": "nonce reused",
+                    "details": {"message_id": "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+                    "request_id": "req-1"
+                }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(
+                "/api/v1/channels/chn_01ARZ3NDEKTSV4RRFFQ69G5FAV/messages",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "items": [{
+                    "id": "bad",
+                    "channel_id": "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                    "author": {
+                        "id": USER_ID,
+                        "display_name": "Ada",
+                        "avatar_url": null,
+                        "created_at": "2026-12-09T12:00:00.000Z"
+                    },
+                    "content": "bad",
+                    "embeds": [], "attachments": [], "reactions": [], "mentions": [],
+                    "reply_to": null, "mention_everyone": false,
+                    "created_at": "2026-12-09T12:00:00.000Z", "edited_at": null
+                }],
+                "page": page_json(None, false)
+            })))
+            .mount(&server)
+            .await;
+
+        let client = NestClient::new(&server.uri()).expect("client");
+        client.discover().await.expect("discover");
+        let token = chat_token();
+        let error = client
+            .send_message(
+                &token,
+                "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                &MessageCreateRequest::text("nonce-0123456789", "hello"),
+            )
+            .await
+            .expect_err("nonce conflict");
+        assert_eq!(error.code(), Some("nonce_conflict"));
+
+        let error = client
+            .list_messages(
+                &token,
+                "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                &MessageQuery::new(),
+            )
+            .await
+            .expect_err("bad message");
+        assert!(matches!(error, ApiError::Decode(_)));
     }
 
     #[test]

@@ -28,9 +28,11 @@ pub use client::{
 };
 pub use error::ApiError;
 pub use protocol::{
-    spec_version, DispatchPayload, GatewayClientMessage, GatewayMessage, GatewayToken,
-    HeartbeatPayload, HelloPayload, IdentifyPayload, ReadyPayload, RegistrationProfile, Timestamp,
-    UserSummary,
+    spec_version, Attachment, Channel, ChannelListResponse, DispatchPayload, GatewayClientMessage,
+    GatewayMessage, GatewayToken, HeartbeatPayload, HelloPayload, IdentifyPayload, Message,
+    MessageCreateRequest, MessageEmbed, MessageListResponse, MessageQuery, MessageUpdateRequest,
+    PageInfo, ReactionSummary, ReadyPayload, RegistrationProfile, Room, RoomListResponse,
+    Timestamp, UserSummary,
 };
 pub use session::AuthSession;
 pub use version::{

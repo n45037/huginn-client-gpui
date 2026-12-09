@@ -21,12 +21,18 @@
 //! here. Unknown object members are ignored, as v1 requires.
 
 pub mod auth;
+pub mod chat;
 pub mod common;
 pub mod gateway;
 pub mod user;
 pub mod well_known;
 
 pub use auth::{ChallengeResponse, RegistrationProfile, TokenPair};
+pub use chat::{
+    Attachment, Channel, ChannelListResponse, Message, MessageCreateRequest, MessageEmbed,
+    MessageListResponse, MessageQuery, MessageUpdateRequest, PageInfo, ReactionSummary, Room,
+    RoomListResponse,
+};
 pub use common::Timestamp;
 pub use gateway::{
     DispatchPayload, GatewayClientMessage, GatewayMessage, GatewayToken, HeartbeatPayload,

@@ -22,7 +22,7 @@ Normative reminders:
 - [x] **Task 1 — SQLite cache and outbox.**
   Add `huginn-store`: bundled SQLite, migrations, WAL/busy-timeout setup, nests/rooms/channels/messages/read_states/outbox/drafts tables, and typed methods for channel replacement, ordered message upsert/recent/pagination/prune, read-state updates, outbox enqueue/due/attempt/remove, and drafts. Store the canonical message JSON plus indexed channel/time fields. Tests cover migrations, cache reload, ordering, prune boundaries (including a missing boundary), outbox backoff state, drafts, and read states.
 
-- [ ] **Task 2 — Chat API.**
+- [x] **Task 2 — Chat API.**
   Add `huginn-api` room/channel/message/page/embed/attachment/reaction types, validation, and authenticated REST methods for listing rooms and channels (cursor loop), listing messages with one cursor selector, sending with a nonce, editing, and deleting. Tests with `wiremock` cover pagination, bearer auth, cursor queries, create replay/nonce conflict, edit/delete success and errors, and malformed responses.
 
 - [ ] **Task 3 — Chat model and UI.**

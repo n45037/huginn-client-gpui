@@ -44,6 +44,26 @@ pub fn is_user_id(value: &str) -> bool {
     is_entity_id(value, "usr_")
 }
 
+/// Whether `value` is a room ID (`rm_` plus a Crockford ULID).
+pub fn is_room_id(value: &str) -> bool {
+    is_entity_id(value, "rm_")
+}
+
+/// Whether `value` is a channel ID (`chn_` plus a Crockford ULID).
+pub fn is_channel_id(value: &str) -> bool {
+    is_entity_id(value, "chn_")
+}
+
+/// Whether `value` is a message ID (`msg_` plus a Crockford ULID).
+pub fn is_message_id(value: &str) -> bool {
+    is_entity_id(value, "msg_")
+}
+
+/// Whether `value` is an attachment ID (`att_` plus a Crockford ULID).
+pub fn is_attachment_id(value: &str) -> bool {
+    is_entity_id(value, "att_")
+}
+
 /// Whether `value` is unpadded base64url with exactly `length` characters.
 pub fn is_base64url_len(value: &str, length: usize) -> bool {
     value.len() == length && value.bytes().all(is_base64url_byte)
