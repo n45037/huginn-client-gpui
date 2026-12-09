@@ -791,7 +791,7 @@ metadata, feature flags, limits, and the no-common-version screen.
 
 ## 15. Reconnect, offline, and error UX
 
-**Partially implemented (C03–C07).** The reference shell has explicit
+**Partially implemented (C03–C12).** The reference shell has explicit
 connection states — online, connecting, reconnecting, offline, and incompatible
 — with a banner for every non-online state, and separate empty, loading, and
 error content. The gateway reconnects with exponential backoff and resume, and
@@ -804,7 +804,31 @@ connection available when every flock is down, shows per-flock failures next to
 successful search results, and distinguishes `registration_closed`,
 `invalid_invite`, `forbidden`, incompatible versions, and unreachable nests.
 Terminal `4002`/`4010` closes show a session-expired error, but the
-re-authentication screen remains pending (C12).
+re-authentication screen remains pending (C13).
+
+**Settings and notifications.** Settings are local client state, not a wire
+contract. Persist one versioned JSON record in the local `settings` table; the
+config file and environment are startup defaults, and a valid persisted record
+overrides them. Sanitize every loaded record and fall back to config on a
+corrupt or unknown record. Theme changes replace the GPUI theme global; GIF,
+audio, and video values update the services and the voice worker's next-join
+defaults. A live voice session does not hot-swap devices. Never store private
+keys, recovery phrases, or bearer tokens in settings; the GIF provider key is
+an app key under ADR 0003 and must not be logged.
+
+Desktop notifications are optional and client-side. Accept one only when the
+toggle is on, the message was newly created, the author is not the local user,
+and the message is not in the currently selected channel. Flatten and bound the
+body before showing it; never send it to the nest or an analytics service.
+The window title shows the total advisory unread count as `Huginn (N)`; macOS
+also sets a dock badge. A native taskbar/Unity badge is a later platform
+follow-up.
+
+Keyboard access: `Cmd/Ctrl+,` opens settings, Escape closes it, `Cmd/Ctrl+S`
+saves, `Cmd/Ctrl+Shift+R` resets, `Ctrl+Alt+Left/Right` and
+`Cmd/Ctrl+Shift+1…8` move tabs. GPUI 0.2.2 has no platform accessibility tree,
+so controls use labels/tooltips and a keyboard path, but screen-reader
+semantics remain limited.
 
 ## 16. Security requirements
 
@@ -861,6 +885,13 @@ Current mapping:
 | Opus, cpal capture/playback, mixer | `crates/audio/src/{codec,engine}.rs` |
 | WebRTC peer, SDP validation, remote tracks | `crates/rtc/src/session.rs` |
 | Voice REST/media/gateway orchestration | `crates/app/src/voice.rs` |
+| Camera/screen capture, VP8 encode/decode | `crates/media/src/{capture,codec}.rs` |
+| Video stage model, tiles, source picker | `crates/ui/src/video.rs` |
+| Settings model, tabs, shortcut catalog | `crates/ui/src/settings.rs` |
+| Settings pane and keyboard actions | `crates/ui/src/views/shell.rs` |
+| Settings persistence and service apply | `crates/app/src/settings.rs` |
+| Desktop notification policy and queue | `crates/app/src/notifications.rs` |
+| Unread title and macOS dock badge | `crates/ui/src/{shell,platform}.rs` |
 | Discovery and invite state | `crates/ui/src/discovery.rs` |
 | Flock search and join orchestration | `crates/app/src/onboarding.rs` |
 | Gateway frames and token redaction | `crates/api/src/protocol/gateway.rs` |
@@ -873,8 +904,8 @@ Current mapping:
 | GPUI components and onboarding | `crates/ui/src/` |
 | Runtime bridge, app wiring, shell hand-off | `crates/app/src/{services,onboarding}.rs` |
 
-**Pending (C13).** Will extend this map to voice, video, media, settings, and
-packaging. Current crate responsibilities are in
+**Pending (C13).** Will validate the complete map and add packaging, update,
+and release details. Current crate responsibilities are in
 [`docs/architecture.md`](docs/architecture.md).
 
 ## 20. Glossary

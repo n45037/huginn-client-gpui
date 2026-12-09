@@ -1,184 +1,146 @@
 # PROGRESS.md — Huginn Client
 
-Updated: 2026-12-09 by OpenCode (C11 Video)
+Updated: 2026-12-09 by OpenCode (C12 Settings)
 
 ## Hand-off
 
-- **Last session:** 2026-12-09 — completed C11 (camera and screen capture,
-  pure-Rust VP8, video tracks on the existing voice peer, video-stage UI,
-  `[video]` config, REST self-flag orchestration, and docs/ADR 0005).
-- **Current chunk:** C11 — Video and screen share. Status: **complete**.
-- **Next chunk:** C12 — Settings and notifications. `plans/12-settings-notifications.md`
-  does not exist yet; create it from the chunk index in `docs/PLAN.md` before
-  writing C12 code.
-- **Exact next task:** create `plans/12-settings-notifications.md`, then C12
-  task 1. Do not start C12 in this session.
+- **Last session:** 2026-12-09 — completed C12 (settings model and SQLite
+  persistence, settings pane, runtime apply, desktop notifications, unread
+  title/dock badge, keyboard access, docs/ADR 0006).
+- **Current chunk:** C12 — Settings and notifications. Status: **complete**.
+- **Next chunk:** C13 — Polish and release. `plans/13-polish-release.md` does
+  not exist yet; create it from the chunk index in `docs/PLAN.md` before
+  writing C13 code.
+- **Exact next task:** create `plans/13-polish-release.md`, then C13 task 1.
+  Do not start C13 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
-  453 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
-  0. CI has not yet run C11 on Linux/Windows; new cross-platform risk is the
-  `nokhwa`/`xcap` capture backends plus PipeWire/SPA headers on Linux.
+  476 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
+  0. CI has not yet run C12 on Linux/Windows; new cross-platform risk is
+  `notify-rust` (`mac-notification-sys` on macOS, WinRT toast on Windows, zbus
+  on Linux) plus the macOS `objc2` dock-badge dependency.
 - **Smoke test:** `target/debug/huginn-client` stayed alive for six seconds with
   `HUGINN_KEY_STORE=file` and a temporary data directory; no panic in the log.
-  No real camera, screen, TURN server, SFU, or second peer was available.
-- **Git:** main has the C01–C10 history plus these C11 commits:
-  - `feat(media): add camera, screen, and VP8 capture`
-  - `feat(rtc): negotiate camera and screen video tracks`
-  - `feat: add video stage and camera/screen orchestration`
-  - `fix(media): treat an empty camera device as the default`
-  - `docs: complete C11 video hand-off`
-  - `ci: install video capture system dependencies`
-  - `fix(video): drop stale previews and sync self flags`
-  - `fix(media): cap the remote VP8 decoder at 4K`
-  - `fix(video): keep audio when the video config is invalid`
-  - `docs: record the final C11 commits`
-  - `fix(media): accept YUYV or packed RGB camera frames`
+  No live desktop notification, dock badge, screen reader, or OS permission
+  prompt was exercised.
+- **Git:** main has the C01–C11 history plus these C12 commits:
+  - `feat(settings): persist local settings over config defaults`
+  - `feat(settings): add the settings pane and runtime apply`
+  - `feat(notifications): add desktop alerts and unread badge`
+  - `feat(settings): add keyboard access and shortcut catalog`
+  - `docs: complete C12 settings hand-off`
 
 ### What works
 
-- `huginn-media`:
-  - Validated RGBA frames, black-frame and letterbox helpers, fit-within
-    downscaling for previews, and tightly packed I420 conversion.
-  - Camera enumeration/capture through `nokhwa` with the native AVFoundation,
-    Media Foundation, or V4L2 backend and a YUYV/RAWRGB format request.
-  - Screen enumeration and polling capture through `xcap`.
-  - Dedicated named capture thread, target frame rate throttling, local
-    preview frames, and VP8 encode-on-thread with safe cancellation.
-  - Pure-Rust VP8 encoder/decoder wrappers, keyframe requests, rate changes,
-    and `NeedKeyframe` reporting.
-  - Typed `MediaError` with permission/device/invalid-frame/config/encode/
-    decode/capture variants and safe user messages.
-- `huginn-rtc`:
-  - Optional `RtcVideoConfig` with camera and screen bitrates, dimensions,
-    frame rate, and initial flags.
-  - Local camera and screen `TrackLocalStaticSample` VP8 tracks, dynamic
-    add/remove by `set_video_tracks`, and a fresh offer after each change.
-  - Remote `video-<user_id>-<mid>` track parsing, VP8 RTP depacketization,
-    decode to RGBA, 640×360 downscaling for the UI, and rate-limited PLI
-    requests on decode gaps.
-  - `RemoteVideoFrame`, `VideoTrackEnded`, and non-fatal `VideoError` events.
-  - Per-m-line video SDP validation: RTP profile, `a=rtcp-mux`, `a=mid`, and
-    `VP8/90000`; audio-only offers still validate.
-- `huginn-ui`:
-  - Pure `VideoModel` with support gating, camera/screen flags, camera and
-    screen choices, primary-screen selection, source picker, local preview,
-    per-track tiles, frame generations, name refresh, and per-source failure.
-  - `render_image` RGBA→BGRA conversion to GPUI `RenderImage` off the
-    foreground thread.
-  - Video stage in the voice panel with camera/screen toggles, source picker,
-    local preview tile, remote tiles, and explicit idle/starting/live/error
-    states.
-  - Video state is hidden when unsupported and cleared on leave/end.
-- App orchestration:
-  - `[video]` config: camera device, screen source, width, height, fps,
-    camera/screen bitrates, and start-camera/start-screen defaults, with
-    `HUGINN_VIDEO_*` overrides and validation.
-  - Voice worker video lifecycle: device enumeration on join, REST
-    `self_video`/`self_stream` updates before capture, camera/screen capture
-    start/stop, RTC track renegotiation, encoded frame forwarding, local
-    preview and remote frame conversion, and per-source failure isolation.
-  - Video is gated by the discovery `video`/`media` flag and a VP8 entry in
-    `VoiceSession.media.video_codecs`.
-  - A camera or screen failure stops only that source, clears its REST flag,
-    and keeps audio, roster, and the other source alive.
-- Retained from C05–C10: cache/outbox, chat, members/presence/typing, unread,
-  multi-flock discovery/invite flows, attachments, reactions, safe links, GIFs,
-  voice, Opus/cpal, and WebRTC audio.
+- `huginn-ui::settings`:
+  - `SettingsTab` catalog (Account, Audio, Video, Appearance, Notifications,
+    GIF, Shortcuts, About), cycling, and indices.
+  - `SettingsValues` with serde JSON round trips, defaults, sanitization
+    (theme/provider/filter/rating/dimension/bitrate bounds), empty-device
+    normalization, and redacted `Debug` for the provider key.
+  - `SettingsModel` with open/close, tab selection, dirty tracking,
+    Saving/Saved/Error states, reset, device choices, account/about info,
+    stepper adjustments, and a shortcut catalog.
+- Settings pane:
+  - Opened from the sidebar gear or `Cmd/Ctrl+,`; closed by Escape or the Close
+    button; members column hides while it is open.
+  - Account, audio input/output, video camera/screen and numeric defaults,
+    dark/light theme, desktop-notification toggle, GIF provider/key/filter/
+    rating/autoplay, shortcut catalog, and About/log/release surfaces.
+  - Save/Reset/Close with a safe status line; provider key field is masked and
+    synced on open/save/reset.
+  - Keyboard access: `Cmd/Ctrl+S` save, `Cmd/Ctrl+Shift+R` reset,
+    `Ctrl+Alt+Left/Right` tab movement, `Cmd/Ctrl+Shift+1…8` direct tabs.
+- App persistence and apply:
+  - One versioned JSON record under `settings.v1` in the SQLite `settings`
+    table; config file/environment are startup defaults and a valid persisted
+    record overrides them.
+  - Corrupt records fall back to config with a redacted warning; saved values
+    are sanitized before use.
+  - Saving updates services, the GPUI theme global, GIF placeholder/autoplay,
+    and the voice worker's next-join audio/video defaults on Tokio.
+  - `[notifications] desktop` config plus `HUGINN_NOTIFICATIONS_DESKTOP`.
+- Notifications and unread:
+  - Testable notification policy (enabled, created, non-self, inactive
+    channel), 200-character flattened bodies, and a dedicated `notify-rust`
+    queue thread that never blocks the UI or Tokio.
+  - Chat worker emits an `Incoming` update only for created messages in
+    inactive channels and skips the author's own messages for unread.
+  - Total advisory unread appears as `Huginn (N)` in the window title; macOS
+    sets the dock badge with safe `objc2-app-kit` calls.
+- Retained from C05–C11: cache/outbox, chat, members/presence/typing, unread,
+  discovery/invites, attachments, reactions, safe links, GIFs, voice/video,
+  Opus/cpal, and WebRTC.
 
 ### What is broken or stubbed
 
-- **AEC/NS/AGC are still not implemented.** Capture has no acoustic echo
-  canceller, noise suppressor, or automatic gain control. ADR 0004 records the
-  deferral.
-- **Listen-only gating is still missing.** The client cannot compute effective
-  permissions. For video it relies on the nest returning `403` for
-  `self_video`/`self_stream` without `STREAM`; it cannot pre-emptively hide or
-  disable the action. AV `SPEAK`/`STREAM` permission resolution remains a gap.
-- **Server-side STREAM loss does not stop local capture immediately.** The shell
-  applies the cleared `self_video`/`self_stream` flags from `voice.state`, but
-  the worker keeps the capture thread until the next camera/screen toggle,
-  leave, or rejoin. The nest stops forwarding, so this is wasted local work,
-  not a forwarding bug.
-- **Simulcast publishing is not implemented.** C11 sends one RID-less VP8 layer
-  per source. The SFU treats it as full quality and still selects layers and
-  applies REMB for subscribers, but the client does not send the `q`/`h`/`f`
-  encodings. No client subscription message or layer hint exists in v1.
-- No live camera, screen, SFU, TURN, or two-peer test was performed. Coverage is
-  unit tests, codec round trips, SDP/offer tests, config tests, model tests, and
-  a process smoke test.
-- No device hot-plug or mid-session default-device switching. A capture error
-  stops that source; the user retries.
-- Camera capture requests YUYV/RAWRGB. A camera or backend that only exposes
-  MJPEG will fail with a device error rather than falling back to a JPEG
-  decoder.
-- Screen capture polls the monitor at the configured frame rate; a 4K screen at
-  30 fps is CPU-heavy even after letterboxing.
-- No camera/screen settings UI beyond the in-call source picker. Size, fps,
-  bitrates, and start defaults are file/env only.
-- v1 has no camera/screen label per remote track. Tiles show the publisher name
-  only; `self_video`/`self_stream` are declared state, not a track label.
-- Voice self update failures are logged but do not roll back the optimistic
-  mute/deafen UI (video failures do send an authoritative failure update).
-- Voice sessions still end on gateway reconnect and do not auto-rejoin.
-- Unjoined voice channels still have no initial REST roster fetch.
+- **Account settings are read-only.** Sign-out, password recovery, and
+  portable-identity controls are not implemented.
+- **There is no automatic update check.** About links to GitHub releases and
+  says so; no network check or downloader exists.
+- **Windows and Linux have no native badge.** Only the window title shows the
+  unread count; the macOS dock badge is the only OS badge.
+- **GPUI 0.2.2 has no platform accessibility tree.** Controls have labels,
+  tooltips, focus, and keyboard actions, but screen-reader semantics remain
+  limited.
+- **Notifications do not track window focus.** They fire for messages in
+  inactive channels even when the app is focused on another channel. There is
+  no "only when unfocused" toggle.
+- No live desktop notification, dock badge, or OS permission prompt was
+  exercised. Provider/OS behavior may vary by desktop environment and app
+  bundling.
+- **The GIF provider key is stored in the SQLite settings record** as an app
+  key under ADR 0003, not in the keychain. It is redacted from Debug/logs but
+  is plaintext on disk; this is a recorded policy choice.
+- Numeric video settings use steppers; there are no typed width/height/fps/
+  bitrate fields or validation messages.
+- Audio/video device changes apply on the next voice join or capture toggle,
+  not to a live media session.
+- Persisted settings override config/env; there is no "reset to config"
+  action yet.
+- Retained C11 gaps: no AEC/NS/AGC, no effective SPEAK/STREAM permission
+  resolution, no simulcast publishing, server-side STREAM loss does not stop
+  local capture immediately, no camera MJPEG fallback, and no live SFU/TURN/
+  second-peer test.
+- Chat REST calls still do not refresh an access token on `401 token_expired`.
 - Channel/room gateway events are still not applied; the sidebar refreshes only
   on a full resync.
-- Chat REST calls still do not refresh an access token on `401 token_expired`.
 - Resume state is still process-local; gateway resume tokens do not survive
   restart.
 - `RootView` is still the static C01 view and is unused.
-- Settings/auth-recovery UI is still absent.
 
 ### Traps and environment quirks
 
-- **Video is gated twice.** The effective discovery `video` flag (absent means
-  inherit `media`) and a VP8 entry in `VoiceSession.media.video_codecs` must
-  both be true. Do not add tracks or set `self_video`/`self_stream` otherwise.
-- **REST before tracks.** Set `self_video`/`self_stream` through `PATCH /voice`
-  before starting capture or adding a track. A `403` means `STREAM` is missing;
-  stop that source and keep audio.
-- **`RtcEvent::VideoError` is non-fatal.** It means track add/remove or
-  renegotiation failed; do not route it through the fatal peer-error path.
-- **Camera and screen are separate m-lines.** A second video m-line is a second
-  SFU source. Do not merge them.
-- **No source metadata in v1.** Track IDs are `video-<user_id>-<mid>`. The mid
-  is opaque; do not infer camera vs screen from it.
-- **RID-less is valid.** Do not synthesize simulcast RIDs or fake layers. One
-  track without a RID is full quality to the SFU.
-- **VP8 frame boundaries use the RTP marker bit.** The depacketizer strips the
-  VP8 payload descriptor; append payloads until marker, then decode. A new
-  frame start flushes a partial buffer.
-- **PLI requests are rate-limited to one per second per track.** Decode gaps
-  and corrupt frames request a keyframe; do not flood the publisher.
-- **Capture runs on a std thread.** Never call `huginn_media::start_capture`,
-  enumerate devices, or encode on the GPUI foreground thread.
-- **`VideoCapture::stop` waits up to two seconds** for the device thread, then
-  detaches. A stuck driver must not block the worker forever.
-- **`RenderImage` is BGRA.** `huginn_ui::video::render_image` swaps RGBA before
-  constructing the image. Remote frames are converted on the worker, not the
-  foreground.
-- **Remote frames are downscaled to 640×360** before they reach the UI. Do not
-  send full decoded frames through the update channel.
-- **Camera failure must not end audio.** `fail_camera`/`fail_screen` stop one
-  source; `fail` is for a generic video failure.
-- **The first offer may be audio-only.** Join creates an audio offer; a default
-  camera/screen start then adds tracks and creates a second offer. Do not
-  assume one offer per join.
-- **`nokhwa` needs a native backend feature.** The crate is built with
-  `input-native`; Linux CI needs the V4L2 headers/toolchain, and macOS may
-  prompt for camera permission during enumeration.
-- **`xcap` on Linux needs PipeWire/SPA headers** (`libpipewire-0.3-dev`,
-  `libspa-0.2-dev`); the CI workflow installs them. Wayland capture needs a
-  portal/PipeWire session.
-- **VP8 codec crates ship a BSD notice.** Do not drop `THIRD_PARTY_NOTICES.md`
-  or the dependency `NOTICE` from release artifacts.
-- **GPUI `debug_bounds` accumulates in 0.2.2.** Assert state or use a fresh
-  window; do not assert a selector disappeared.
+- **`settings.v1` is the only settings key.** Bump the key/schema if the shape
+  changes incompatibly; do not scatter new keys without a migration story.
+- **`SettingsValues::Debug` redacts the provider key.** Do not derive Debug
+  again or log the raw struct. The app's settings save path must not log values.
+- **Persisted settings win over config and env.** This is intentional for
+  user-edited preferences; tests cover the precedence.
+- **Sanitize before and after load/save.** A corrupt record must never fail
+  startup or reach a service unvalidated.
+- **The notifier queue is a dedicated thread.** Never call `notify-rust` on the
+  GPUI or Tokio worker.
+- **Notification policy is a second guard.** The chat worker filters created,
+  inactive-channel, non-self messages; the policy re-checks enabled/created/
+  non-self/active-channel. Keep both.
+- **`ChatUpdate::Incoming` is not applied to the shell.** The gateway update
+  loop consumes it for notifications and the UI match arm is a no-op.
+- **The unread title is set during render.** Do not set it from background
+  tasks; compare against the cached title to avoid a platform call every frame.
+- **The macOS dock badge must run on the main thread.** `MainThreadMarker::new`
+  makes the safe path explicit; other platforms are a no-op.
+- **`Cmd/Ctrl+S` only saves when settings is open.** The action handler checks
+  the pane; the same applies to tab actions.
+- **Escape order is settings, lightbox, GIF picker, reaction picker.**
+- **The provider key input is an entity.** Sync it after configure/save/reset;
+  do not read it from a stale model.
+- **`notify-rust` platform risk.** macOS uses `mac-notification-sys`, Windows
+  uses WinRT toast, Linux uses zbus/D-Bus. CI has not run C12 yet.
 - **GPUI is pinned to `=0.2.2`.** Keep `runtime_shaders`.
-- **The workspace forbids unsafe code.** Do not add raw capture/codec shims that
-  need `unsafe`; use the safe APIs.
-- **CI needs cmake and ALSA.** The Linux job installs cmake,
-  `libasound2-dev`, PipeWire/SPA, and (for codec builds) clang.
-- `cargo fmt --all -- --check` must pass; the Makefile runs it before clippy.
+- **The workspace forbids unsafe code.** Use safe `objc2` bindings; no raw
+  `msg_send!`.
+- **`cargo fmt --all -- --check` must pass**; the Makefile runs it before
+  clippy.
 - macOS terminal runs report future-incompat warnings from `block`,
   `proc-macro-error2`, and older ecosystem crates; they do not fail the build.
 
@@ -191,53 +153,48 @@ make lint
 make check
 make sync-spec
 HUGINN_KEY_STORE=file HUGINN_DATA_DIR=/tmp/huginn-data cargo run -p huginn-client
-HUGINN_VIDEO_CAMERA=<device-id> HUGINN_VIDEO_START_CAMERA=true cargo run -p huginn-client
-HUGINN_VIDEO_SCREEN=<source-id> HUGINN_VIDEO_START_SCREEN=true cargo run -p huginn-client
-cargo test -p huginn-media
-cargo test -p huginn-rtc
-cargo test -p huginn-ui video
-cargo test -p huginn-client
-cargo test -p huginn-media codec::tests
-cargo test -p huginn-rtc peer_offers_camera_and_screen_video_tracks
-cargo test -p huginn-ui video_stage_renders_tiles_and_emits_video_intents
+HUGINN_NOTIFICATIONS_DESKTOP=false cargo run -p huginn-client
+cargo test -p huginn-ui settings
+cargo test -p huginn-ui settings_pane_opens_navigates_and_saves
+cargo test -p huginn-ui settings_shortcut_opens_and_escape_closes
+cargo test -p huginn-client settings::
+cargo test -p huginn-client notifications::
+cargo test -p huginn-client chat::tests::unread
 ```
 
 ### Open questions and gaps
 
-- Which audio-processing stack should provide AEC/NS/AGC:
-  `webrtc-audio-processing`, `sonora`, or a custom pipeline? Needs real-device
-  measurement and an ADR.
-- How should the client learn `SPEAK`/`STREAM` permission? Add effective
-  permission resolution or a session hint before claiming listen-only support.
-- Should C12 or a later chunk add simulcast publishing with `q`/`h`/`f`, or is
-  single-layer enough for release? The SFU already selects subscriber layers.
-- Should camera/screen device switching be exposed in C12 settings, or remain
-  in the in-call source picker?
-- Should device hot-plug/default switching be handled before release?
-- Should screen capture use platform frame callbacks instead of polling?
-- Should the camera fall back to MJPEG when YUYV is unavailable?
+- Should account sign-out/recovery land in C13 or a later security chunk?
+- Should Windows/Linux native unread badges use a tray icon, a taskbar adapter,
+  or only the title?
+- Should notifications add an "only when unfocused" policy? GPUI 0.2.2 has no
+  window-activation observer; a foreground polling task would be needed.
+- Should the GIF provider key move to the keychain despite ADR 0003 calling it
+  an app key?
+- Should numeric video settings become text fields with validation?
+- Should live audio/video device changes restart the media path immediately?
+- Should persisted settings have a "reset to config" action?
+- How should automatic updates and signing work across the three platforms?
+- Which audio-processing stack should provide AEC/NS/AGC?
+- How should the client learn `SPEAK`/`STREAM` permission?
+- Should C13 or a later chunk add simulcast publishing?
 - Should voice auto-rejoin after gateway reconnect?
 - Should self mute/deafen roll back on a failed REST update?
-- Should the jitter buffer prefill 2–3 frames and run Opus PLC on sequence gaps?
-- Should ICE restart or TURN credential refresh be exposed before release?
-- Where should channel/room gateway events be applied? The sidebar sync still
-  has no owner.
-- Should chat REST calls refresh an access token on `401 token_expired` inside
-  the worker, or should C12 own all re-auth?
+- Should the jitter buffer prefill and run Opus PLC on gaps?
+- Where should channel/room gateway events be applied?
 - Where should cross-restart gateway resume state live?
-- CI has not yet run C11 on Linux and Windows; xcap/nokhwa/PipeWire are the
-  main build risks.
-- No unresolved protocol gaps. Video uses the pinned media policy, separate
-  m-lines, `VOICE_SIGNAL`, and the declared self flags; no source metadata,
-  simulcast requirement, or new opcode was invented.
+- CI has not yet run C11 or C12 on Linux/Windows; xcap/nokhwa/PipeWire and
+  notify-rust are the main build risks.
+- No unresolved protocol gaps. Settings and notifications are local-only and
+  do not add wire behavior.
 
 ## Current state
 
 | Item | State |
 |---|---|
-| Git repository | `main`, C01–C11 commits, origin configured |
+| Git repository | `main`, C01–C12 commits, origin configured |
 | Cargo workspace | complete, 10 crates plus the vendored `xattr` shim |
-| App window | onboarding → discovery → shell → chat + members + voice + video |
+| App window | onboarding → discovery → shell → chat + members + voice + video + settings |
 | Identity / recovery phrase | implemented and tested |
 | Keychain / encrypted fallback | implemented; real-keychain test ignored |
 | Nest discovery / version negotiation | implemented and tested |
@@ -246,7 +203,7 @@ cargo test -p huginn-ui video_stage_renders_tiles_and_emits_video_intents
 | Auth / token refresh | login/register/refresh tested; gateway pre-connect refresh |
 | Shell navigation | implemented; channel IDs and live room/channel lists |
 | Gateway lifecycle | handshake, heartbeat, dispatch order, resume, backoff |
-| SQLite cache | schema v2: rooms, channels, messages, members, roles, read states, unread counts, outbox, drafts, settings |
+| SQLite cache | schema v2 plus local settings JSON |
 | Chat UI | virtualized timeline, grouping, composer, edit/delete, unread divider |
 | Outbox / optimistic sends | implemented; retries while gateway is online |
 | Gateway application | message/room/member/reaction/prune/voice events, presence, typing; ack after application |
@@ -257,9 +214,11 @@ cargo test -p huginn-ui video_stage_renders_tiles_and_emits_video_intents
 | GIFs | Klipy default, Giphy fallback, picker search/trending, embeds, autoplay setting |
 | Voice | REST lifecycle, VOICE_SIGNAL, roster/self-state UI, cpal+Opus, webrtc 0.21 peer; AEC/listen-only gaps |
 | Video / screen share | camera/screen capture, pure-Rust VP8, tracks, tiles, source picker, per-source failure; no simulcast/live test |
-| Settings UI | not started |
-| CI | C05–C11 runs pending |
-| Next chunk | C12 — Settings and notifications |
+| Settings | persisted pane for account/audio/video/appearance/notifications/GIF/shortcuts/about; account read-only |
+| Notifications | native desktop queue + policy, unread title, macOS dock badge; no Windows/Linux badge |
+| Accessibility | keyboard actions and labels; no GPUI accessibility tree |
+| CI | C05–C12 runs pending |
+| Next chunk | C13 — Polish and release |
 
 ## Session log
 
@@ -429,3 +388,26 @@ cargo test -p huginn-ui video_stage_renders_tiles_and_emits_video_intents
   logged no panic. No live camera, screen, SFU, TURN, or second peer was
   available; simulcast publishing, AEC/NS/AGC, and effective permission gating
   remain gaps; CI result pending.
+
+### 2026-12-09 — C12 Settings and notifications
+- Created `plans/12-settings-notifications.md` from the chunk index.
+- Added the pure settings model, `SettingsValues` serde/sanitization/redacted
+  debug, tab catalog, dirty/saving states, device/account/about data, and
+  shortcut catalog.
+- Added versioned SQLite settings persistence over config/env defaults, service
+  and voice-worker apply, theme switching, GIF provider/autoplay updates, and
+  audio/video next-join defaults.
+- Added the settings pane with Account, Audio, Video, Appearance,
+  Notifications, GIF, Shortcuts, and About; Save/Reset/Close; device choices;
+  theme/GIF controls; and read-only build/path info.
+- Added native desktop notifications with a non-blocking queue and a testable
+  created/non-self/inactive-channel policy, total unread in the window title,
+  and a macOS dock badge via safe `objc2` calls.
+- Added settings and notification keybinds, Escape close, save/reset/tab
+  shortcuts, a shortcut catalog, API-key focus, and the GPUI accessibility
+  limitation note.
+- Added ADR 0006, guide/architecture/security/README/PLAN updates.
+- `make check` green; 476 tests, 1 ignored. Process smoke test stayed alive and
+  logged no panic. No live desktop notification, dock badge, screen reader, or
+  OS permission prompt was exercised; Windows/Linux native badges and account
+  sign-out remain gaps; CI result pending.

@@ -1,6 +1,6 @@
 # C12 — Settings and notifications
 
-Status: in progress
+Status: complete
 Goal: add a persisted settings surface (account, audio, video, appearance, notifications, GIF, shortcuts, about), native desktop notifications with an unread badge, keyboard/accessibility improvements, and the supporting runtime plumbing.
 Prerequisites: C11 complete and `make check` green.
 Read first: `AGENTS.md`, `docs/PLAN.md`, this file, `docs/PROGRESS.md`, `docs/architecture.md`, `docs/security.md`, `CLIENT_GUIDE.md` §12, §15, `docs/adr/0003-gif-provider.md`, `docs/adr/0004-voice-audio.md`, and `docs/adr/0005-video.md`.
@@ -31,7 +31,7 @@ Normative reminders:
 - [x] **Task 4 — Keybinds and accessibility.**
   Add `Cmd/Ctrl+,` to open settings, extend Escape to close the pane, add settings-tab keyboard shortcuts, and publish a shortcut catalog in the settings UI. Add focus/tab stops to settings controls, accessible labels/tooltips, and a clear keyboard path through the pane. Record the GPUI 0.2.2 screen-reader limitation. Tests cover the new actions, tab selection, close behavior, and focusable controls.
 
-- [ ] **Task 5 — Docs and verification.**
+- [x] **Task 5 — Docs and verification.**
   Update `CLIENT_GUIDE.md` §15/§17, `docs/PLAN.md`, `docs/architecture.md`, `docs/security.md`, ADR 0006 (settings persistence and notification policy), README, and `docs/PROGRESS.md`. Run `make check`, a process smoke test, and record any platform notification, accessibility, or live-device gaps. Stop before C13.
 
 ## Acceptance criteria
@@ -46,7 +46,23 @@ Normative reminders:
 
 ## Verification
 
-- Filled at hand-off.
+- `make check` — green locally on macOS arm64; 476 tests, 1 ignored.
+- `cargo test -p huginn-ui settings` — settings model defaults, JSON round
+  trips, sanitization, tab cycling, dirty/reset, steppers, GIF cycles,
+  shortcut catalog, and provider-key redaction.
+- `cargo test -p huginn-ui settings_pane` / `settings_shortcut` — pane render,
+  tab selection, save intent, Escape close, and keyboard actions.
+- `cargo test -p huginn-client settings::` — config mapping, store round trip,
+  corrupt-record fallback, sanitization, persisted-over-config precedence, and
+  service config conversion.
+- `cargo test -p huginn-client notifications::` — policy, disabled queue,
+  bounded/flattened body, and enabled queue acceptance.
+- Process smoke test with `HUGINN_KEY_STORE=file` and a temporary data
+  directory. The process stayed alive for six seconds and logged no panic.
+- No live desktop notification, macOS dock badge, screen reader, or OS
+  permission prompt was exercised. Windows/Linux native badges, account
+  sign-out, typed numeric settings fields, and a true update check remain
+  recorded gaps.
 
 ## Stop rule
 

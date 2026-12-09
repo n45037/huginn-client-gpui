@@ -1,6 +1,6 @@
 # PLAN.md — Huginn Client
 
-Status: C11 complete; C12 next
+Status: C12 complete; C13 next
 Updated: 2026-12-09
 Repository: `huginn-client`
 
@@ -304,7 +304,7 @@ Maintenance:
 | C09 GIF picker and provider integration | complete | `plans/09-gif-picker.md` |
 | C10 Voice | complete | `plans/10-voice.md` |
 | C11 Video and screen share | complete | `plans/11-video.md` |
-| C12 Settings and notifications | not started | `plans/12-settings-notifications.md` |
+| C12 Settings and notifications | complete | `plans/12-settings-notifications.md` |
 | C13 Polish and release | not started | `plans/13-polish-release.md` |
 
 Each chunk has 3–5 tasks and must fit in one session. See `AGENTS.md` for the stop rule.
@@ -346,6 +346,8 @@ Create ADRs in `docs/adr/` for:
 - Voice audio pipeline and AEC choice — `docs/adr/0004-voice-audio.md` (AEC
   deferred by the ADR).
 - Video capture, VP8, and single-layer publishing — `docs/adr/0005-video.md`.
+- Settings persistence, notifications, and accessibility —
+  `docs/adr/0006-settings-notifications.md`.
 - GIF provider default and key policy — `docs/adr/0003-gif-provider.md`.
 - Packaging and update strategy.
 
@@ -405,7 +407,15 @@ Create ADRs in `docs/adr/` for:
   `[video]` configuration, REST `self_video`/`self_stream` orchestration, and
   per-source permission/device failure isolation. Simulcast publishing remains
   a recorded follow-up.
+- C12 is complete: a pure settings model, versioned SQLite persistence over
+  config defaults, a settings pane for account/audio/video/appearance/
+  notifications/GIF/shortcuts/about, runtime theme/GIF/audio/video apply,
+  native desktop notifications with a bounded policy, total unread in the
+  window title plus a macOS dock badge, and keyboard access/keybind catalog.
+  Screen-reader semantics, Windows/Linux native badges, and account sign-out
+  remain follow-ups.
 - `make check` is green locally on macOS arm64. CI is green on macOS, Linux,
-  and Windows for C04; C05–C11 CI results are pending at hand-off.
-- Settings UI, notification support, and release packaging do not exist yet.
-- Next: create `plans/12-settings-notifications.md` from this index and start C12.
+  and Windows for C04; C05–C12 CI results are pending at hand-off.
+- Packaging, release hardening, and the full `CLIENT_GUIDE.md` validation do
+  not exist yet.
+- Next: create `plans/13-polish-release.md` from this index and start C13.

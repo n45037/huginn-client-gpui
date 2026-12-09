@@ -1,12 +1,13 @@
 # Architecture
 
-Status: C11. The crate boundaries and runtime rules below are stable. Identity,
+Status: C12. The crate boundaries and runtime rules below are stable. Identity,
 secure storage, nest and flock discovery, authentication, onboarding, the
 community shell, the gateway client, the SQLite cache, text chat, members,
 roles, presence, typing, advisory unread badges, multi-flock search,
 invite-code joins, attachments, reactions, private image previews, safe
 external links, client-side GIF search/embeds, WebRTC voice, camera capture,
-screen share, and video rendering are implemented; settings UI is not.
+screen share, video rendering, local settings, desktop notifications, and an
+unread title/dock badge are implemented; release packaging is not.
 
 ## Goals
 
@@ -231,6 +232,35 @@ audio, and tears video down on leave, move, gateway loss, or fatal signaling.
 `huginn-ui::video` owns the stage model, device choices, source picker, local
 preview, and remote tiles; `views::shell` renders them with GPUI
 `RenderImage` values prepared off the foreground thread.
+
+## Settings and notifications
+
+`huginn-ui::settings` is a pure model of local preferences: appearance, audio
+and video devices, notification toggle, GIF provider/key, shortcut catalog, and
+read-only account/about data. The settings pane lives in `views::shell` beside
+the chat and voice panes and is opened from the sidebar gear or
+`Cmd/Ctrl+,`. It performs no I/O.
+
+`crates/app/src/settings.rs` persists one versioned JSON record in the SQLite
+`settings` table. The config file and environment are startup defaults; a valid
+persisted record overrides them, and corrupt records fall back safely. Saving
+updates the services, the GPUI theme global, and the voice worker's next-join
+defaults on Tokio, then marshals the result back to the shell. The GIF provider
+key is an app key under ADR 0003 and is never logged. Audio/video device changes
+apply on the next join or capture toggle, not to a live session.
+
+`crates/app/src/notifications.rs` owns a testable notification policy and a
+dedicated `notify-rust` queue thread. Only newly created, non-self messages in
+inactive channels notify when the user toggle is on. Bodies are flattened and
+bounded; nothing is sent to the nest or an analytics service. The shell sums
+advisory unread counts into the window title, and `huginn-ui::platform` sets a
+macOS dock badge with safe `objc2` calls. Windows/Linux native badges remain a
+follow-up.
+
+Keyboard access is part of the shell: open/close/save/reset and tab actions are
+bound in `bind_shell_keys`, and the shortcut catalog is shown in Settings.
+GPUI 0.2.2 has no platform accessibility tree, so labels, tooltips, focus, and
+keyboard paths are provided while screen-reader semantics remain limited.
 
 ## Data flow
 

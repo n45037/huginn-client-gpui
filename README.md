@@ -10,15 +10,16 @@ implements that contract; it does not define it.
 
 ## Status
 
-C11 (Video and screen share) is complete. The repository builds a Cargo
+C12 (Settings and notifications) is complete. The repository builds a Cargo
 workspace and provides Ed25519 identities, a 24-word BIP39 recovery phrase,
 keychain and encrypted-file storage, nest and flock discovery, version
 negotiation, challenge-response login/registration, token storage and refresh,
 the gateway client, a SQLite cache with an offline outbox, chat, members,
 presence, typing, attachments, reactions, safe links, client-side GIF search
 with Klipy (default) and Giphy (fallback), WebRTC voice with Opus
-capture/playback, and camera/screen video with pure-Rust VP8 encode/decode.
-Settings, packaging, and release hardening are later chunks.
+capture/playback, camera/screen video with pure-Rust VP8 encode/decode, a
+persisted settings pane, desktop notifications, and an unread title/dock badge.
+Packaging and release hardening are the remaining chunk.
 
 The OS keychain is the default secret store. Set `security.key_store = "file"`
 in the config or `HUGINN_KEY_STORE=file` to use the Argon2id +
@@ -62,7 +63,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 The client reads `config.toml` from the platform configuration directory
 resolved by the `directories` crate (`HUGINN_CONFIG` overrides the path). Every
-key has a default, so the file is optional.
+key has a default, so the file is optional. Preferences saved from the in-app
+Settings pane are stored in the local SQLite cache and override the config/env
+defaults on the next start; corrupt saved settings fall back to the config.
 
 ```toml
 [logging]
@@ -94,6 +97,9 @@ camera_bitrate_bps = 1500000
 screen_bitrate_bps = 2500000
 start_camera = false    # never capture without an explicit default
 start_screen = false
+
+[notifications]
+desktop = true          # native alerts for inactive-channel messages
 ```
 
 Environment overrides:
@@ -124,6 +130,7 @@ Environment overrides:
 | `HUGINN_VIDEO_SCREEN_BITRATE` | Overrides `video.screen_bitrate_bps` |
 | `HUGINN_VIDEO_START_CAMERA` | Overrides `video.start_camera` |
 | `HUGINN_VIDEO_START_SCREEN` | Overrides `video.start_screen` |
+| `HUGINN_NOTIFICATIONS_DESKTOP` | Overrides `notifications.desktop` |
 
 Logs go to stderr. The crash log records the panic location, panic message,
 client version, and a timestamp; it does not dump the environment or

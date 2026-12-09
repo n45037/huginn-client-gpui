@@ -120,6 +120,27 @@ and the recovery phrase loses the identity.
   track. Server mute/deafen and permission changes are enforced by the nest.
 - Device loss ends the local media path cleanly; do not spin on reconnects.
 
+## Settings and notifications
+
+- Settings live only in the local SQLite `settings` table and service memory.
+  The config file/environment are startup defaults; a persisted record may
+  override them. Sanitize every loaded record and ignore corrupt records.
+- Never persist private keys, recovery phrases, access tokens, refresh tokens,
+  passwords, or message contents in settings. The GIF provider key is an app
+  key under ADR 0003; it may be stored locally but must be redacted from
+  `Debug`, logs, crash reports, and user-visible diagnostics.
+- Saving settings must not log the values. Provider keys and message text are
+  sensitive even when they are not account secrets.
+- Desktop notifications may show an author name and message text on the user's
+  desktop. They are optional, fire only for newly created non-self messages in
+  inactive channels, and never go to the nest or an analytics service. Do not
+  log accepted notification bodies.
+- The window title and dock badge contain only a count and the app name; no
+  channel, author, or message text.
+- Keyboard and accessibility code must not weaken focus, Escape, or save-path
+  behavior. GPUI 0.2.2 has no platform accessibility tree; record that
+  limitation instead of claiming screen-reader support.
+
 ## Logging and crash reports
 
 - Logs go to stderr through `tracing`.
