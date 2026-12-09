@@ -356,8 +356,6 @@ fn start_gif_search(
         });
         return;
     };
-    let client = GifClient::new(provider, config.api_key)
-        .with_filters(Some(config.content_filter), Some(config.rating));
     let request = match tab {
         GifTab::Search => GifRequest::search(query),
         GifTab::Trending => GifRequest::trending(),
@@ -371,7 +369,11 @@ fn start_gif_search(
 
     cx.spawn(async move |_this, cx| {
         let result = runtime
-            .spawn(async move { client.fetch(&request).await })
+            .spawn(async move {
+                let client = GifClient::new(provider, config.api_key)
+                    .with_filters(Some(config.content_filter), Some(config.rating));
+                client.fetch(&request).await
+            })
             .await;
         let _ = weak.update(cx, |view, cx| match result {
             Ok(Ok(page)) => {
