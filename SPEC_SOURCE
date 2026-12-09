@@ -1,0 +1,5 @@
+spec_version: 1.0.0-rc.2
+source_repository: huginn-protocol
+source_tag: spec-v1.0.0-rc.2
+source_commit: 115a3c7beb450ed2e337eef34184afe90f4171d5
+manifest_sha256: f58f136f7768613de5a270ee012cf51714d40c39804e05d4781bc9271a571f20

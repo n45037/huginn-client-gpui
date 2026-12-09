@@ -42,8 +42,9 @@ use crate::{
             RegistrationProfile, TokenPair, VerifyRequest,
         },
         chat::{
-            Attachment, ChannelListResponse, Message, MessageCreateRequest, MessageListResponse,
-            MessageQuery, MessageUpdateRequest, RoomListResponse,
+            Attachment, Channel, ChannelCreateRequest, ChannelListResponse, ChannelUpdateRequest,
+            Message, MessageCreateRequest, MessageListResponse, MessageQuery, MessageUpdateRequest,
+            Room, RoomCreateRequest, RoomListResponse, RoomUpdateRequest,
         },
         member::{MemberListResponse, RoleListResponse},
         voice::{
@@ -53,7 +54,7 @@ use crate::{
         well_known::WellKnown,
     },
     validation::{
-        is_challenge, is_channel_id, is_error_code, is_message_id, is_request_id,
+        is_challenge, is_channel_id, is_error_code, is_message_id, is_request_id, is_room_id,
         is_secure_or_loopback, is_secure_websocket_or_loopback,
     },
     version::{negotiate, NegotiatedVersions},
@@ -331,6 +332,108 @@ impl NestClient {
             }
         }
         Ok(channels)
+    }
+
+    /// Creates a room. Requires `MANAGE_CHANNELS` on the nest.
+    pub async fn create_room(
+        &self,
+        access_token: &str,
+        request: RoomCreateRequest,
+    ) -> Result<crate::protocol::Room, ApiError> {
+        request.validate()?;
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint("nest/rooms")?;
+        let room: Room = self.post_json_authed(url, &authorization, &request).await?;
+        room.validate()?;
+        Ok(room)
+    }
+
+    /// Updates a room. Requires `MANAGE_CHANNELS` on the nest.
+    pub async fn update_room(
+        &self,
+        access_token: &str,
+        room_id: &str,
+        request: RoomUpdateRequest,
+    ) -> Result<crate::protocol::Room, ApiError> {
+        if !is_room_id(room_id) {
+            return Err(ApiError::Decode("room_id is invalid".to_owned()));
+        }
+        request.validate()?;
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint(&format!("nest/rooms/{room_id}"))?;
+        let room: Room = self
+            .patch_json_authed(url, &authorization, &request)
+            .await?;
+        room.validate()?;
+        Ok(room)
+    }
+
+    /// Deletes a room. Requires `MANAGE_CHANNELS` and no remaining channels.
+    pub async fn delete_room(&self, access_token: &str, room_id: &str) -> Result<(), ApiError> {
+        if !is_room_id(room_id) {
+            return Err(ApiError::Decode("room_id is invalid".to_owned()));
+        }
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint(&format!("nest/rooms/{room_id}"))?;
+        self.delete_authed(url, &authorization).await
+    }
+
+    /// Creates a channel. Requires `MANAGE_CHANNELS` on the nest.
+    pub async fn create_channel(
+        &self,
+        access_token: &str,
+        request: ChannelCreateRequest,
+    ) -> Result<crate::protocol::Channel, ApiError> {
+        request.validate()?;
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint("nest/channels")?;
+        let channel: Channel = self.post_json_authed(url, &authorization, &request).await?;
+        channel.validate()?;
+        Ok(channel)
+    }
+
+    /// Updates a channel. Requires `MANAGE_CHANNELS` on the nest.
+    pub async fn update_channel(
+        &self,
+        access_token: &str,
+        channel_id: &str,
+        request: ChannelUpdateRequest,
+    ) -> Result<crate::protocol::Channel, ApiError> {
+        if !is_channel_id(channel_id) {
+            return Err(ApiError::Decode("channel_id is invalid".to_owned()));
+        }
+        request.validate()?;
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint(&format!("nest/channels/{channel_id}"))?;
+        let channel: Channel = self
+            .patch_json_authed(url, &authorization, &request)
+            .await?;
+        channel.validate()?;
+        Ok(channel)
+    }
+
+    /// Deletes a channel. Requires `MANAGE_CHANNELS` on the nest.
+    pub async fn delete_channel(
+        &self,
+        access_token: &str,
+        channel_id: &str,
+    ) -> Result<(), ApiError> {
+        if !is_channel_id(channel_id) {
+            return Err(ApiError::Decode("channel_id is invalid".to_owned()));
+        }
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint(&format!("nest/channels/{channel_id}"))?;
+        self.delete_authed(url, &authorization).await
+    }
+
+    /// Publishes a typing indicator. The endpoint returns no body.
+    pub async fn send_typing(&self, access_token: &str, channel_id: &str) -> Result<(), ApiError> {
+        if !is_channel_id(channel_id) {
+            return Err(ApiError::Decode("channel_id is invalid".to_owned()));
+        }
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint(&format!("channels/{channel_id}/typing"))?;
+        self.method_authed(Method::POST, url, &authorization).await
     }
 
     /// Lists every nest member, following cursors.
@@ -1604,6 +1707,132 @@ mod tests {
             channels_request.headers["authorization"],
             format!("Bearer {token}")
         );
+    }
+
+    #[tokio::test]
+    async fn room_channel_crud_and_typing_use_authenticated_routes() {
+        let server = MockServer::start().await;
+        mock_well_known(&server, &["v1"]).await;
+        let room_id = "rm_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let channel_id = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        Mock::given(method("POST"))
+            .and(path("/api/v1/nest/rooms"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(room_json(room_id, 0)))
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path(format!("/api/v1/nest/rooms/{room_id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": room_id,
+                "name": "Renamed",
+                "position": 0,
+                "created_at": "2026-12-09T12:00:00.000Z"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path(format!("/api/v1/nest/rooms/{room_id}")))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/nest/channels"))
+            .respond_with(
+                ResponseTemplate::new(201).set_body_json(channel_json(channel_id, room_id, 0)),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path(format!("/api/v1/nest/channels/{channel_id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": channel_id,
+                "room_id": room_id,
+                "type": "text",
+                "name": "renamed",
+                "topic": null,
+                "position": 0,
+                "nsfw": false,
+                "slowmode_seconds": 0,
+                "created_at": "2026-12-09T12:00:00.000Z"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path(format!("/api/v1/nest/channels/{channel_id}")))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(format!("/api/v1/channels/{channel_id}/typing")))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+
+        let client = NestClient::new(&server.uri()).expect("client");
+        client.discover().await.expect("discover");
+        let token = chat_token();
+        let room = client
+            .create_room(&token, RoomCreateRequest::new("General"))
+            .await
+            .expect("create room");
+        assert_eq!(room.id, room_id);
+        let updated = client
+            .update_room(
+                &token,
+                room_id,
+                RoomUpdateRequest {
+                    name: Some("Renamed".to_owned()),
+                    position: None,
+                },
+            )
+            .await
+            .expect("update room");
+        assert_eq!(updated.name, "Renamed");
+        client
+            .delete_room(&token, room_id)
+            .await
+            .expect("delete room");
+        let channel = client
+            .create_channel(&token, ChannelCreateRequest::text(room_id, "general"))
+            .await
+            .expect("create channel");
+        assert_eq!(channel.id, channel_id);
+        let updated = client
+            .update_channel(
+                &token,
+                channel_id,
+                ChannelUpdateRequest {
+                    name: Some("renamed".to_owned()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("update channel");
+        assert_eq!(updated.name, "renamed");
+        client
+            .delete_channel(&token, channel_id)
+            .await
+            .expect("delete channel");
+        client
+            .send_typing(&token, channel_id)
+            .await
+            .expect("typing");
+
+        let requests = server.received_requests().await.expect("requests");
+        for path in [
+            "/api/v1/nest/rooms",
+            "/api/v1/nest/channels",
+            "/api/v1/channels/chn_01ARZ3NDEKTSV4RRFFQ69G5FAV/typing",
+        ] {
+            assert!(
+                requests.iter().any(|request| request.url.path() == path),
+                "missing {path}"
+            );
+        }
+        assert!(requests.iter().all(|request| {
+            request.url.path().starts_with("/.well-known/")
+                || request.headers["authorization"] == format!("Bearer {token}")
+        }));
     }
 
     #[tokio::test]

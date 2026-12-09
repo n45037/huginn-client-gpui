@@ -25,13 +25,14 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration as StdDuration,
+    time::{Duration as StdDuration, Instant},
 };
 
 use huginn_api::{
-    Attachment, Channel, GatewayToken, Member, MemberRemoveEvent, Message, MessageCreateRequest,
-    MessageEmbed, MessageQuery, MessageUpdateRequest, NestClient, PresenceUpdateEvent,
-    ReactionEvent, Role, RoleDeleteEvent, Room, Timestamp, TypingStartEvent, VoiceSpeakingEvent,
+    Attachment, Channel, ChannelCreateRequest, ChannelUpdateRequest, GatewayToken, Member,
+    MemberRemoveEvent, Message, MessageCreateRequest, MessageEmbed, MessageQuery,
+    MessageUpdateRequest, NestClient, PresenceUpdateEvent, ReactionEvent, Role, RoleDeleteEvent,
+    Room, RoomCreateRequest, RoomUpdateRequest, Timestamp, TypingStartEvent, VoiceSpeakingEvent,
     VoiceState,
 };
 use huginn_gateway::GatewayHandle;
@@ -133,6 +134,49 @@ pub enum ChatCommand {
         /// Opaque cursor.
         before: String,
     },
+    /// Publish a typing indicator.
+    SendTyping {
+        /// Channel ID.
+        channel_id: String,
+    },
+    /// Create a room.
+    CreateRoom {
+        /// Display name.
+        name: String,
+    },
+    /// Rename a room.
+    UpdateRoom {
+        /// Room ID.
+        room_id: String,
+        /// Replacement display name.
+        name: String,
+    },
+    /// Delete a room.
+    DeleteRoom {
+        /// Room ID.
+        room_id: String,
+    },
+    /// Create a channel.
+    CreateChannel {
+        /// Owning room.
+        room_id: String,
+        /// Open channel type.
+        kind: String,
+        /// Display name.
+        name: String,
+    },
+    /// Rename a channel.
+    UpdateChannel {
+        /// Channel ID.
+        channel_id: String,
+        /// Replacement display name.
+        name: String,
+    },
+    /// Delete a channel.
+    DeleteChannel {
+        /// Channel ID.
+        channel_id: String,
+    },
     /// Persist a read state.
     MarkRead {
         /// Channel ID.
@@ -210,6 +254,14 @@ pub enum ChatUpdate {
         nest: NestEntry,
         /// First text channel to load.
         open: Option<String>,
+    },
+    /// Rooms or channels changed; refresh the sidebar without resetting the
+    /// active timeline unless it disappeared.
+    Structure {
+        /// Nest tree for the shell sidebar.
+        nest: NestEntry,
+        /// First text channel to open when the active one is gone.
+        first_text: Option<String>,
     },
     /// A channel timeline was loaded.
     Opened {
@@ -430,6 +482,7 @@ async fn run(
         members_loaded: false,
         typing: TypingState::default(),
         last_typing: None,
+        last_typing_sent: None,
         uploads: HashMap::new(),
         previews: HashSet::new(),
     };
@@ -483,6 +536,23 @@ async fn run(
                     }
                     Some(ChatCommand::MarkRead { channel_id, message_id }) => {
                         worker.mark_read(&channel_id, &message_id).await;
+                    }
+                    Some(ChatCommand::SendTyping { channel_id }) => {
+                        worker.send_typing(&channel_id).await;
+                    }
+                    Some(ChatCommand::CreateRoom { name }) => worker.create_room(name).await,
+                    Some(ChatCommand::UpdateRoom { room_id, name }) => {
+                        worker.update_room(room_id, name).await
+                    }
+                    Some(ChatCommand::DeleteRoom { room_id }) => worker.delete_room(room_id).await,
+                    Some(ChatCommand::CreateChannel { room_id, kind, name }) => {
+                        worker.create_channel(room_id, kind, name).await
+                    }
+                    Some(ChatCommand::UpdateChannel { channel_id, name }) => {
+                        worker.update_channel(channel_id, name).await
+                    }
+                    Some(ChatCommand::DeleteChannel { channel_id }) => {
+                        worker.delete_channel(channel_id).await
                     }
                     Some(ChatCommand::UploadAttachment {
                         upload_id,
@@ -540,6 +610,7 @@ struct Worker {
     members_loaded: bool,
     typing: TypingState,
     last_typing: Option<(String, Vec<String>)>,
+    last_typing_sent: Option<(String, Instant)>,
     uploads: HashMap<String, tokio::task::JoinHandle<()>>,
     previews: HashSet<String>,
 }
@@ -737,7 +808,7 @@ impl Worker {
             .map(|channel| channel.channel_id))
     }
 
-    async fn hydrate_channels(&mut self) -> Result<Option<String>, String> {
+    async fn load_channels(&mut self) -> Result<(NestEntry, Option<String>), String> {
         let rooms = self
             .bootstrap
             .client
@@ -767,16 +838,150 @@ impl Worker {
         let unread_store = self.store.clone();
         let unread = store_call(unread_store, move |store| store.unread_counts(&nest)).await?;
         let nest = build_nest(&self.bootstrap, &rooms, &channels, &unread);
-        let open = channels
+        let first_text = channels
             .iter()
             .filter(|channel| channel.kind == "text")
             .min_by_key(|channel| (channel.room_id.clone(), channel.position))
             .map(|channel| channel.id.clone());
+        Ok((nest, first_text))
+    }
+
+    async fn hydrate_channels(&mut self) -> Result<Option<String>, String> {
+        let (nest, first_text) = self.load_channels().await?;
         self.emit_update(ChatUpdate::Channels {
             nest,
-            open: open.clone(),
+            open: first_text.clone(),
         });
-        Ok(open)
+        Ok(first_text)
+    }
+
+    async fn refresh_structure(&mut self) {
+        match self.load_channels().await {
+            Ok((nest, first_text)) => self.emit_update(ChatUpdate::Structure { nest, first_text }),
+            Err(error) => self.error(self.active_channel.clone(), error),
+        }
+    }
+
+    async fn send_typing(&mut self, channel_id: &str) {
+        if self.active_channel.as_deref() != Some(channel_id) {
+            return;
+        }
+        let now = Instant::now();
+        if let Some((last_channel, last)) = &self.last_typing_sent {
+            if last_channel == channel_id && now.duration_since(*last) < StdDuration::from_secs(3) {
+                return;
+            }
+        }
+        self.last_typing_sent = Some((channel_id.to_owned(), now));
+        if let Err(error) = self
+            .bootstrap
+            .client
+            .send_typing(self.bootstrap.access_token.as_str(), channel_id)
+            .await
+        {
+            tracing::debug!(%error, "typing indicator was not delivered");
+        }
+    }
+
+    async fn create_room(&mut self, name: String) {
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        match self
+            .bootstrap
+            .client
+            .create_room(
+                self.bootstrap.access_token.as_str(),
+                RoomCreateRequest::new(name),
+            )
+            .await
+        {
+            Ok(_) => self.refresh_structure().await,
+            Err(error) => self.error(None, error.user_message()),
+        }
+    }
+
+    async fn update_room(&mut self, room_id: String, name: String) {
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        let request = RoomUpdateRequest {
+            name: Some(name),
+            position: None,
+        };
+        match self
+            .bootstrap
+            .client
+            .update_room(self.bootstrap.access_token.as_str(), &room_id, request)
+            .await
+        {
+            Ok(_) => self.refresh_structure().await,
+            Err(error) => self.error(None, error.user_message()),
+        }
+    }
+
+    async fn delete_room(&mut self, room_id: String) {
+        match self
+            .bootstrap
+            .client
+            .delete_room(self.bootstrap.access_token.as_str(), &room_id)
+            .await
+        {
+            Ok(()) => self.refresh_structure().await,
+            Err(error) => self.error(None, error.user_message()),
+        }
+    }
+
+    async fn create_channel(&mut self, room_id: String, kind: String, name: String) {
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        let mut request = ChannelCreateRequest::text(room_id, name);
+        request.kind = kind;
+        match self
+            .bootstrap
+            .client
+            .create_channel(self.bootstrap.access_token.as_str(), request)
+            .await
+        {
+            Ok(_) => self.refresh_structure().await,
+            Err(error) => self.error(None, error.user_message()),
+        }
+    }
+
+    async fn update_channel(&mut self, channel_id: String, name: String) {
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        let request = ChannelUpdateRequest {
+            name: Some(name),
+            ..Default::default()
+        };
+        match self
+            .bootstrap
+            .client
+            .update_channel(self.bootstrap.access_token.as_str(), &channel_id, request)
+            .await
+        {
+            Ok(_) => self.refresh_structure().await,
+            Err(error) => self.error(None, error.user_message()),
+        }
+    }
+
+    async fn delete_channel(&mut self, channel_id: String) {
+        match self
+            .bootstrap
+            .client
+            .delete_channel(self.bootstrap.access_token.as_str(), &channel_id)
+            .await
+        {
+            Ok(()) => self.refresh_structure().await,
+            Err(error) => self.error(None, error.user_message()),
+        }
     }
 
     async fn open_channel(&mut self, channel_id: &str, load_remote: bool) -> Result<(), String> {
@@ -1090,6 +1295,11 @@ impl Worker {
             "reaction.remove" => self.apply_reaction_event(data, false).await,
             "voice.state" => self.apply_voice_state_event(data),
             "voice.speaking" => self.apply_voice_speaking_event(data),
+            "room.create" | "room.update" | "room.delete" | "channel.create" | "channel.update"
+            | "channel.delete" => {
+                self.refresh_structure().await;
+                Ok(())
+            }
             _ => Ok(()),
         };
         match result {

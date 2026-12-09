@@ -32,9 +32,10 @@ pub mod well_known;
 
 pub use auth::{ChallengeResponse, RegistrationProfile, TokenPair};
 pub use chat::{
-    Attachment, Channel, ChannelListResponse, Message, MessageCreateRequest, MessageEmbed,
-    MessageListResponse, MessageQuery, MessageUpdateRequest, PageInfo, ReactionEvent,
-    ReactionSummary, Room, RoomListResponse,
+    Attachment, Channel, ChannelCreateRequest, ChannelListResponse, ChannelUpdateRequest, Message,
+    MessageCreateRequest, MessageEmbed, MessageListResponse, MessageQuery, MessageUpdateRequest,
+    PageInfo, ReactionEvent, ReactionSummary, Room, RoomCreateRequest, RoomListResponse,
+    RoomUpdateRequest,
 };
 pub use common::Timestamp;
 pub use flock::{

@@ -140,6 +140,192 @@ impl Channel {
     }
 }
 
+/// Request body for `POST /api/v1/nest/rooms`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomCreateRequest {
+    /// Display name.
+    pub name: String,
+    /// Optional display position.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<u32>,
+}
+
+impl RoomCreateRequest {
+    /// Builds a create request with no explicit position.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            position: None,
+        }
+    }
+
+    /// Rejects an empty or oversized name and an out-of-range position.
+    pub fn validate(&self) -> Result<(), ApiError> {
+        validate_room_name(&self.name)?;
+        if self.position.is_some_and(|position| position > 1000) {
+            return Err(ApiError::Decode("room.position is invalid".to_owned()));
+        }
+        Ok(())
+    }
+}
+
+/// Request body for `PATCH /api/v1/nest/rooms/{room_id}`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomUpdateRequest {
+    /// Replacement display name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Replacement display position.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<u32>,
+}
+
+impl RoomUpdateRequest {
+    /// Rejects an empty request, bad names, or an out-of-range position.
+    pub fn validate(&self) -> Result<(), ApiError> {
+        if self.name.is_none() && self.position.is_none() {
+            return Err(ApiError::Decode(
+                "room update requires at least one field".to_owned(),
+            ));
+        }
+        if let Some(name) = &self.name {
+            validate_room_name(name)?;
+        }
+        if self.position.is_some_and(|position| position > 1000) {
+            return Err(ApiError::Decode("room.position is invalid".to_owned()));
+        }
+        Ok(())
+    }
+}
+
+/// Request body for `POST /api/v1/nest/channels`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelCreateRequest {
+    /// Owning room.
+    pub room_id: String,
+    /// Open channel type.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Display name.
+    pub name: String,
+    /// Optional topic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    /// Optional display position.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<u32>,
+    /// Optional age-restricted flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nsfw: Option<bool>,
+    /// Optional slowmode delay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slowmode_seconds: Option<u32>,
+}
+
+impl ChannelCreateRequest {
+    /// Builds a minimal text-channel create request.
+    pub fn text(room_id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            room_id: room_id.into(),
+            kind: "text".to_owned(),
+            name: name.into(),
+            topic: None,
+            position: None,
+            nsfw: None,
+            slowmode_seconds: None,
+        }
+    }
+
+    /// Rejects malformed IDs, unknown names, and out-of-range values.
+    pub fn validate(&self) -> Result<(), ApiError> {
+        if !is_room_id(&self.room_id) {
+            return Err(ApiError::Decode("channel.room_id is invalid".to_owned()));
+        }
+        if !is_channel_kind(&self.kind) {
+            return Err(ApiError::Decode("channel.type is invalid".to_owned()));
+        }
+        validate_channel_name(&self.name)?;
+        validate_channel_options(self.topic.as_deref(), self.position, self.slowmode_seconds)
+    }
+}
+
+/// Request body for `PATCH /api/v1/nest/channels/{channel_id}`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelUpdateRequest {
+    /// Replacement display name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Replacement topic; `Some(None)` clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<Option<String>>,
+    /// Replacement display position.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<u32>,
+    /// Replacement age-restricted flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nsfw: Option<bool>,
+    /// Replacement slowmode delay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slowmode_seconds: Option<u32>,
+}
+
+impl ChannelUpdateRequest {
+    /// Rejects an empty request and out-of-range values.
+    pub fn validate(&self) -> Result<(), ApiError> {
+        if self.name.is_none()
+            && self.topic.is_none()
+            && self.position.is_none()
+            && self.nsfw.is_none()
+            && self.slowmode_seconds.is_none()
+        {
+            return Err(ApiError::Decode(
+                "channel update requires at least one field".to_owned(),
+            ));
+        }
+        if let Some(name) = &self.name {
+            validate_channel_name(name)?;
+        }
+        validate_channel_options(
+            self.topic.as_ref().and_then(|topic| topic.as_deref()),
+            self.position,
+            self.slowmode_seconds,
+        )
+    }
+}
+
+fn validate_room_name(name: &str) -> Result<(), ApiError> {
+    if !(1..=100).contains(&name.chars().count()) {
+        return Err(ApiError::Decode("room.name is invalid".to_owned()));
+    }
+    Ok(())
+}
+
+fn validate_channel_name(name: &str) -> Result<(), ApiError> {
+    if !(1..=100).contains(&name.chars().count()) {
+        return Err(ApiError::Decode("channel.name is invalid".to_owned()));
+    }
+    Ok(())
+}
+
+fn validate_channel_options(
+    topic: Option<&str>,
+    position: Option<u32>,
+    slowmode_seconds: Option<u32>,
+) -> Result<(), ApiError> {
+    if topic.is_some_and(|topic| topic.chars().count() > 1024) {
+        return Err(ApiError::Decode("channel.topic is too long".to_owned()));
+    }
+    if position.is_some_and(|position| position > 1000) {
+        return Err(ApiError::Decode("channel.position is invalid".to_owned()));
+    }
+    if slowmode_seconds.is_some_and(|seconds| seconds > 21_600) {
+        return Err(ApiError::Decode(
+            "channel.slowmode_seconds is invalid".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// A message embed. v1 defines `gif`; unknown types are ignored by older
 /// clients.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

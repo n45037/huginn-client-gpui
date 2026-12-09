@@ -208,9 +208,11 @@ pub struct TextInput {
     placeholder: SharedString,
     masked: bool,
     on_submit: Option<SubmitHandler>,
+    on_change: Option<ChangeHandler>,
 }
 
 type SubmitHandler = Box<dyn Fn(&str, &mut Window, &mut App) -> bool + 'static>;
+type ChangeHandler = Box<dyn Fn(&str, &mut Window, &mut App) + 'static>;
 
 impl TextInput {
     /// Creates an empty input with a placeholder.
@@ -221,6 +223,7 @@ impl TextInput {
             placeholder: placeholder.into(),
             masked: false,
             on_submit: None,
+            on_change: None,
         }
     }
 
@@ -235,6 +238,19 @@ impl TextInput {
     ) -> Self {
         self.on_submit = Some(Box::new(handler));
         self
+    }
+
+    /// Calls the handler after user edits change the value. Programmatic
+    /// `set_value` and `clear` do not call it.
+    pub fn on_change(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Box::new(handler));
+        self
+    }
+
+    fn changed(&self, window: &mut Window, cx: &mut App) {
+        if let Some(handler) = &self.on_change {
+            handler(self.buffer.value(), window, cx);
+        }
     }
 
     /// Limits the number of characters.
@@ -308,6 +324,7 @@ impl TextInput {
             if keystroke.key.eq_ignore_ascii_case("v") {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                     self.buffer.insert(&text);
+                    self.changed(window, cx);
                     cx.notify();
                 }
             }
@@ -353,6 +370,7 @@ impl TextInput {
                 }
             }
         }
+        self.changed(window, cx);
         cx.notify();
     }
 }

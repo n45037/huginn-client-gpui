@@ -1,6 +1,6 @@
 # PLAN.md — Huginn Client
 
-Status: C13 complete; first public release pending
+Status: C14 integration feedback complete; first public release pending
 Updated: 2026-12-09
 Repository: `huginn-client`
 
@@ -306,6 +306,7 @@ Maintenance:
 | C11 Video and screen share | complete | `plans/11-video.md` |
 | C12 Settings and notifications | complete | `plans/12-settings-notifications.md` |
 | C13 Polish and release | complete | `plans/13-polish-release.md` |
+| C14 Integration feedback | complete | `plans/14-integration-feedback.md` |
 
 Each chunk has 3–5 tasks and must fit in one session. See `AGENTS.md` for the stop rule.
 
@@ -432,4 +433,4 @@ Create ADRs in `docs/adr/` for:
 - Release artifacts are unsigned and not notarized. Windows and Linux packaging
   paths are defined but were not executed locally; no release tag has been cut.
 - Next: review the final tree and cut `v0.1.0` following
-  [`release.md`](release.md). No C14 file is planned.
+  [`release.md`](release.md).

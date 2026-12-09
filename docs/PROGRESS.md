@@ -1,218 +1,101 @@
 # PROGRESS.md — Huginn Client
 
-Updated: 2026-12-09 by OpenCode (interface refresh after C13)
+Updated: 2026-12-09 by OpenCode (C14 integration feedback)
 
 ## Hand-off
 
-- **Last session:** 2026-12-09 — post-C13 interface polish: new palette and
-  layered surfaces, branded onboarding, shell chrome, composer, member cards,
-  settings tabs, wrapping chat text, and hover-revealed reaction actions.
-- **Current chunk:** C13 — Polish and release. Status: **complete**. The
-  interface refresh is a bounded follow-up, not a new chunk.
-- **Next chunk:** none planned. Do not create a C14 file from this hand-off.
-- **Exact next task:** review the refreshed interface and cut `v0.1.0` following
-  [`release.md`](release.md), or plan follow-up work explicitly. No release tag
-  or GitHub release was published in this session.
-- **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
-  489 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip); doc tests are
-  0. `make docs-check` passes with 6 integration tests. CI has not yet run
-  C05–C13 on Linux/Windows; the main cross-platform risks remain `notify-rust`,
-  `objc2`, `xcap`, `nokhwa`, and the release PowerShell path.
-- **Smoke tests:** the debug client stayed alive on the onboarding screen and
-  was captured with `screencapture`; a temporary local preview window (since
-  deleted) was used to inspect the shell in dark and light modes with messages,
-  members, roles, unread badges, and settings open. No panic was seen. The
-  refreshed UI was not exercised against a live gateway in this session.
-- **Git:** main has the C01–C13 history plus the interface-refresh commit(s)
-  from this session. No release tag was cut.
+- **Last session:** 2026-12-09 — completed C14 integration feedback.
+- **Current chunk:** C14 — Integration feedback. **Status: complete.**
+- **Next chunk:** none planned. Do not create a C15 file from this hand-off.
+- **Exact next task:** review the C14 UI against a live nest RC.2 build, then
+  cut `v0.1.0` following [`release.md`](release.md). No release tag or GitHub
+  release was published in this session.
+- **Build/test:** `make check` is green locally on macOS arm64. `make docs-check`
+  is green with 6 integration tests. The workspace includes the RC.2 snapshot,
+  room/channel CRUD tests, the Server settings tab, typing sends, and structure
+  event handling. CI has still not run C05–C14 on Linux/Windows; the main
+  cross-platform risks remain `notify-rust`, `objc2`, `xcap`, `nokhwa`, and the
+  release PowerShell path.
+- **Smoke tests:** no live nest/gateway/UI smoke was performed in this session.
+  The new Server tab and typing path are covered by unit/widget tests, not a
+  real socket.
+- **Git:** main has C01–C14 history. No release tag was cut.
 
 ### What works
 
-- **Interface refresh (post-C13).** The theme now has layered depth and an
-  indigo/violet accent with `elevated`, `accent_alt`, and `accent_soft` tokens.
-  Onboarding is a branded 600 px card with a gradient mark, primary/secondary
-  action hierarchy, and version/AGPL footer. The shell refresh covers the nest
-  rail accent bar, sidebar identity header and user card, channel-header glyph
-  tile, raised composer, member/profile cards, settings tabs, empty-state
-  ornaments, and a 1180×760 default window. Chat text is 16 px, wraps correctly,
-  and reaction-add controls appear only on message hover. Both palettes pass the
-  existing WCAG contrast tests.
-- **C13 guide and checks.** `CLIENT_GUIDE.md` is complete for the pinned
-  `1.0.0-rc.1` snapshot: all 21 sections are filled, including quickstart,
-  system/trust boundaries, REST, permissions, version negotiation, security,
-  MVP walkthrough, local nest/flock testing, map, glossary, and AI usage.
-  `crates/app/tests/docs.rs` checks relative links, heading anchors, the 21
-  sections, pending markers, `SPEC_VERSION`, `spec/SPEC_VERSION`, and
-  `spec/manifest.json`. `make docs-check` and CI run it.
-- **C13 packaging.** `[profile.release]` enables thin LTO, one codegen unit, and
-  stripped symbols. `scripts/package.sh` builds `Huginn.app` + zip on macOS and
-  a tar.gz on Linux; `scripts/package.ps1` builds a Windows zip. Every package
-  carries `README.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`; the scripts
-  write a local `SHA256SUMS`. `.github/workflows/release.yml` is tag-driven,
-  verifies the tag/version and spec version, runs the workspace tests,
-  packages on all three platforms, and publishes one combined `SHA256SUMS`.
-- **C13 CLI and policy.** `--version` prints the client and protocol versions;
-  `--help` prints usage; both exit before configuration, keychain, SQLite, or
-  GPUI. Unknown or repeated arguments fail with a safe message. `SECURITY.md`,
-  `CHANGELOG.md`, `docs/release.md`, and ADR 0007 record unsigned artifacts,
-  manual updates, checksum verification, and rollback.
-- **Retained C01–C12:** identity/recovery/keychain/vault, discovery and
-  multi-flock search, invite joins, auth/refresh, gateway handshake/heartbeat/
-  resume/backoff, SQLite cache and outbox, text chat, members/roles/presence/
-  typing, unread, attachments, reactions, safe links, GIFs, voice/video,
-  Opus/cpal, WebRTC, persisted settings, notifications, and the unread
-  title/macOS dock badge.
-- Local macOS verification: release package built, `plutil` passed,
-  `shasum -a 256 -c SHA256SUMS` passed, packaged `--version` printed the
-  expected client and protocol versions, and the debug app stayed alive for six
-  seconds with no panic.
+- **RC.2 adoption.** `make sync-spec` vendors the complete
+  `1.0.0-rc.2` snapshot. The sync script now writes `SPEC_SOURCE` with the
+  source tag, commit, and manifest SHA-256
+  `f58f136f7768613de5a270ee012cf51714d40c39804e05d4781bc9271a571f20`.
+  CI has a separate `protocol contract` job pinned to
+  `spec-v1.0.0-rc.2`.
+- **Room/channel API.** `huginn-api` has typed `RoomCreateRequest`,
+  `RoomUpdateRequest`, `ChannelCreateRequest`, and `ChannelUpdateRequest`
+  values with validation. `NestClient` exposes authenticated create, update,
+  and delete methods for rooms and channels, plus `send_typing`. Wiremock tests
+  cover all routes and bearer headers.
+- **Server settings tab.** The settings pane now has a Server tab that lists
+  the selected nest's rooms and channels, creates rooms, creates text or voice
+  channels, renames rooms/channels from the input fields, and deletes rooms or
+  channels. All work is emitted as `ShellIntent` values and executed by the
+  Tokio chat worker; the GPUI thread never performs I/O.
+- **Structure events.** The chat worker applies `room.create`, `room.update`,
+  `room.delete`, `channel.create`, `channel.update`, and `channel.delete` by
+  reloading rooms/channels and emitting `ChatUpdate::Structure`. The shell
+  updates the sidebar and keeps the active timeline unless that channel
+  disappeared.
+- **Typing sends.** Composer edits call `TextInput::on_change`, which emits
+  `ShellIntent::SendTyping`; the worker throttles to one request per three
+  seconds per channel and ignores delivery failures. Incoming `typing.start`
+  display is unchanged.
+- **Docs.** `CLIENT_GUIDE.md` documents RC.2, room/channel CRUD, and the typing
+  trigger. README, architecture, PLAN, and CHANGELOG are updated.
 
 ### What is broken or stubbed
 
-- **No release has been tagged or published.** The tree is release-ready, but
-  `v0.1.0` still needs a human review and tag push. `CHANGELOG.md` has an
-  `Unreleased` section, not a versioned release section.
-- **CI has not run C05–C13 on Linux/Windows.** Only local macOS arm64 is
-  verified; Windows/Linux packaging scripts are defined but were not executed
-  locally. The new `notify-rust`, `xcap`, `nokhwa`, `objc2`, and PowerShell
-  paths are the main build risks.
-- **Artifacts are unsigned and not notarized.** macOS Gatekeeper and Windows
-  SmartScreen may warn. There is no Developer ID, hardened runtime,
-  Authenticode, Linux package signature, installer, or app-store build.
-- **There is no automatic updater.** This is a deliberate policy: About links
-  to GitHub releases and says updates are manual. No network check, download,
-  or remote execution path exists.
-- **Windows and Linux have no native badge.** Only the window title shows the
-  unread count; the macOS dock badge is the only OS badge.
-- **Account settings are read-only.** Sign-out, password recovery, and
-  portable-identity controls are not implemented.
-- **GPUI 0.2.2 has no platform accessibility tree.** Controls have labels,
-  tooltips, focus, and keyboard actions, but screen-reader semantics remain
-  limited.
-- **The interface refresh has no visual regression tests.** It was verified with
-  local screenshots of onboarding, the dark/light shell, and settings. Animations
-  and CSS-style group-hover transitions are unavailable in GPUI 0.2.2, so hover
-  states are immediate. The macOS titlebar keeps the system appearance in light
-  mode; the window content switches to the light palette. Settings content is
-  still mostly plain field rows, and channel/voice empty states use the new
-  ornament but no illustrations.
-- **Notifications do not track window focus.** They fire for messages in
-  inactive channels even when the app is focused on another channel. There is
-  no "only when unfocused" toggle.
-- No live desktop notification, dock badge, screen reader, signing, or OS
-  permission prompt was exercised. Provider/OS behavior may vary by desktop
-  environment and app bundling.
-- **The GIF provider key is stored in the SQLite settings record** as an app
-  key under ADR 0003, not in the keychain. It is redacted from Debug/logs but
-  is plaintext on disk; this is a recorded policy choice.
-- Numeric video settings use steppers; there are no typed width/height/fps/
-  bitrate fields or validation messages.
-- Audio/video device changes apply on the next voice join or capture toggle,
-  not to a live media session.
-- Persisted settings override config/env; there is no "reset to config"
-  action yet.
-- The docs check validates relative files, local anchors, guide sections, and
-  the pinned version. It does not make network requests or check external URL
-  liveness; it deliberately skips `spec/` and the workspace `target/`.
-- Retained C11 gaps: no AEC/NS/AGC, no effective SPEAK/STREAM permission
-  resolution, no simulcast publishing, server-side STREAM loss does not stop
-  local capture immediately, no camera MJPEG fallback, and no live SFU/TURN/
-  second-peer test.
-- Chat REST calls still do not refresh an access token on `401 token_expired`.
-- Channel/room gateway events are still not applied; the sidebar refreshes only
-  on a full resync.
-- Resume state is still process-local; gateway resume tokens do not survive
-  restart.
-- `RootView` is still the static C01 view and is unused.
+- **No live end-to-end run.** The Server tab, typing, and structure refresh were
+  not exercised against a running nest RC.2 or a real gateway in this session.
+- **Chat REST 401 refresh remains.** Chat REST calls still do not transparently
+  refresh an expired access token; the gateway refresh path is separate.
+- **Room/channel UI is partial.** The Server tab does not expose position
+  reordering, channel topics, NSFW, or slowmode. Those fields are supported by
+  the API and documented, but not editable in the UI yet.
+- **No permission pre-resolution.** The Server tab is shown to every signed-in
+  member; unauthorized edits fail with the nest's `403`/`404`. The UI does not
+  compute effective `MANAGE_CHANNELS` locally.
+- **Resume state is process-local.** Gateway resume tokens still do not survive
+  an app restart.
+- **No release tag or signing.** Artifacts remain unsigned and updates manual.
+- Existing C11–C13 gaps remain: no AEC/NS/AGC, no simulcast publishing, no
+  Windows/Linux native unread badge, read-only account settings, and no GPUI
+  accessibility tree.
 
 ### Traps and environment quirks
 
-- **Theme tokens are part of the contract of every component.** If you add a
-  color/token, update both `Theme::dark()` and `Theme::light()`, and keep the
-  contrast tests green. `accent_soft` is translucent by design; do not replace
-  it with a solid color or selected rows lose the layered look.
-- **GPUI gradients need `linear_color_stop`.** `linear_gradient(angle, a, b)`
-  accepts `LinearColorStop`, not raw `Rgba`; wrap both colors with
-  `linear_color_stop(color, 0.0/1.0)`. The brand mark and onboarding background
-  use this.
-- **Chat message segments are full-width flex items.** Text and link segments
-  use `w_full().min_w_0()` so long messages wrap inside the virtual list; a
-  link therefore starts on its own line. Do not remove the `w_full()` from the
-  row element or the list will measure max-content and clip messages.
-- **Reaction-add visibility is view state.** `ShellView::hovered_message` is set
-  by `on_hover` on each message row and cleared on channel switch; the add
-  control reserves space and fades in with `opacity`. GPUI 0.2.2 has no
-  `group_hover`, so do not try to express this with CSS-style selectors.
-- **The default window is 1180×760 with a 720×520 minimum.** The onboarding card
-  is 600 px wide. Shell layout breakpoints are unchanged; tests still assert the
-  56/64/72 px rail and 190/220/240 px sidebar widths.
+- **`SPEC_SOURCE` is generated by `scripts/sync-spec.sh`.** Do not hand-edit
+  it; rerun `make sync-spec` after a new protocol tag.
+- **The protocol contract CI job is pinned to an exact tag.** Update the
+  workflow ref together with the snapshot.
+- **`ChatUpdate::Structure` is not `Channels`.** `Channels` opens the first
+  text channel and is for initial load; `Structure` preserves the active
+  timeline and only falls back when the active channel disappeared.
+- **Room/channel mutations require MANAGE_CHANNELS.** The client does not
+  pre-resolve it; show the server error.
+- **Typing is throttled in the worker, not the view.** Keep the three-second
+  guard; the server also rate-limits and returns `429`.
+- **`TextInput::on_change` runs only for user edits**, not `set_value` or
+  `clear`; programmatic clears do not emit typing.
+- **Server tab inputs are shared.** Room rename/create both read the room-name
+  input; channel rename/create both read the channel-name input. Clear them
+  after emitting to avoid accidental repeats.
 - **`make check` is the gate.** Visual-only edits still need fmt, clippy, tests,
-  and the build; `cargo fmt --all` first.
-- **A release tag must match `[workspace.package].version`.** The workflow
-  refuses `v0.1.0` when `Cargo.toml` says another version. Do not rewrite the
-  tag or force-push a published tag.
-- **Pushing a `v*` tag publishes.** The release workflow creates a GitHub
-  release. Do not push a tag until the final review is done; this session did
-  not tag or publish.
-- **`spec/` is untouched by C13.** `SPEC_VERSION`, `spec/SPEC_VERSION`, and
-  `spec/manifest.json` must agree. Use `make sync-spec`; never hand-edit the
-  vendored snapshot.
-- **The docs check is a Rust test.** It scans root `*.md`, `docs/**/*.md`, and
-  `plans/*.md`; it skips `spec/` and `target/`. New relative links and heading
-  anchors must resolve. It checks GitHub-style slugs; punctuation in a heading
-  changes the TOC anchor (this is why §10 was fixed).
-- **External URL liveness is not checked.** The docs test makes no network
-  requests. Do not turn CI into a flaky web crawler.
-- **`--version`/`--help` must stay before `run_app`.** They deliberately do not
-  load config, open SQLite, touch the keychain, or start GPUI. Moving them into
-  the app path breaks the pre-GPUI smoke test.
-- **The package scripts and workflow duplicate the version readers.** The
-  shell `awk`, PowerShell parser, and workflow `awk` all read
-  `[workspace.package].version`; keep them in sync if the manifest layout
-  changes.
-- **`dist/` is ignored.** Local archives and checksums are not committed.
-  The mac `.app` is assembled locally; the zip is the artifact.
-- **Packages are unsigned.** Do not add signing secrets, certificates, or
-  notarization claims without a new ADR and protected CI configuration.
-- **`docs/adr/0005-video.md` links to the published nest documentation.** Do
-  not restore a sibling-checkout path like `../../../nest/docs/video.md`; CI
-  does not have the other repository.
-- **`settings.v1` is the only settings key.** Bump the key/schema if the shape
-  changes incompatibly; do not scatter new keys without a migration story.
-- **`SettingsValues::Debug` redacts the provider key.** Do not derive Debug
-  again or log the raw struct. The app's settings save path must not log values.
-- **Persisted settings win over config and env.** This is intentional for
-  user-edited preferences; tests cover the precedence.
-- **Sanitize before and after load/save.** A corrupt record must never fail
-  startup or reach a service unvalidated.
-- **The notifier queue is a dedicated thread.** Never call `notify-rust` on the
-  GPUI or Tokio worker.
-- **Notification policy is a second guard.** The chat worker filters created,
-  inactive-channel, non-self messages; the policy re-checks enabled/created/
-  non-self/active-channel. Keep both.
-- **`ChatUpdate::Incoming` is not applied to the shell.** The gateway update
-  loop consumes it for notifications and the UI match arm is a no-op.
-- **The unread title is set during render.** Do not set it from background
-  tasks; compare against the cached title to avoid a platform call every frame.
-- **The macOS dock badge must run on the main thread.** `MainThreadMarker::new`
-  makes the safe path explicit; other platforms are a no-op.
-- **`Cmd/Ctrl+S` only saves when settings is open.** The action handler checks
-  the pane; the same applies to tab actions.
-- **Escape order is settings, lightbox, GIF picker, reaction picker.**
-- **The provider key input is an entity.** Sync it after configure/save/reset;
-  do not read it from a stale model.
-- **`notify-rust` platform risk.** macOS uses `mac-notification-sys`, Windows
-  uses WinRT toast, Linux uses zbus/D-Bus. CI has not run C12/C13 yet.
-- **GPUI is pinned to `=0.2.2`.** Keep `runtime_shaders`.
-- **The workspace forbids unsafe code.** Use safe `objc2` bindings; no raw
-  `msg_send!`.
-- **`cargo fmt --all -- --check` must pass**; the Makefile runs it before
-  clippy.
-- macOS terminal runs report future-incompat warnings from `block`,
-  `proc-macro-error2`, and older ecosystem crates; they do not fail the build.
-- The local `make package` release build takes a few minutes from cold and
-  writes ~9.5 MB mac zip (`~21 MB` binary stripped inside). Leave `dist/` out
-  of commits.
+  and build.
+- **`spec/` is untouched by C14 except through `make sync-spec`.** Never hand-
+  edit the vendored snapshot.
+- **`docs-check` validates links, anchors, sections, and versions.** New guide
+  links must resolve.
+- **No live provider or OS-keychain request was made.** The ignored keychain
+  test remains manual.
 
 ### Commands
 
@@ -225,99 +108,70 @@ make docs-check
 make package
 make sync-spec
 
-cargo run -p huginn-client -- --version
-cargo run -p huginn-client -- --help
+cargo test -p huginn-api room_channel_crud
+cargo test -p huginn-ui server_settings_create_and_delete_emit_intents
 cargo test -p huginn-client --test docs
-cargo test -p huginn-client cli::
-cargo test -p huginn-ui settings
-cargo test -p huginn-client settings::
-cargo test -p huginn-client notifications::
-cargo test -p huginn-client chat::tests::unread
-
-HUGINN_KEY_STORE=file HUGINN_DATA_DIR=/tmp/huginn-data cargo run -p huginn-client
-HUGINN_NOTIFICATIONS_DESKTOP=false cargo run -p huginn-client
-
-# Local macOS package smoke test
-./scripts/package.sh
-(cd dist && shasum -a 256 -c SHA256SUMS)
-dist/Huginn.app/Contents/MacOS/huginn-client --version
-
-# Release (only after final review; do not run casually)
-git tag -a v0.1.0 -m "Huginn Client 0.1.0"
-git push origin main
-git push origin v0.1.0
 ```
 
 ### Open questions and gaps
 
-- When should the first `v0.1.0` tag be cut, and who reviews the final tree?
-- Should code signing/notarization be funded before the first public release,
-  or is an unsigned build with published checksums acceptable?
-- Should an updater ever exist? It needs a new ADR, signature verification,
-  rollback, and a trust model; it is deliberately absent now.
-- Should Windows/Linux native unread badges use a tray icon, a taskbar adapter,
-  or only the title?
-- Should notifications add an "only when unfocused" policy? GPUI 0.2.2 has no
-  window-activation observer; a foreground polling task would be needed.
-- Should account sign-out/recovery land in a later security chunk?
-- Should the GIF provider key move to the keychain despite ADR 0003 calling it
-  an app key?
-- Should numeric video settings become text fields with validation?
-- Should live audio/video device changes restart the media path immediately?
-- Should persisted settings have a "reset to config" action?
-- Which audio-processing stack should provide AEC/NS/AGC?
-- How should the client learn `SPEAK`/`STREAM` permission?
-- Should a later chunk add simulcast publishing?
-- Should voice auto-rejoin after gateway reconnect?
-- Should self mute/deafen roll back on a failed REST update?
-- Should the jitter buffer prefill and run Opus PLC on gaps?
-- Where should channel/room gateway events be applied?
-- Where should cross-restart gateway resume state live?
-- CI has not yet run C05–C13 on Linux/Windows; xcap/nokhwa/PipeWire,
-  notify-rust, objc2, and the PowerShell packaging path are the main build
-  risks.
-- No unresolved protocol gaps. C13 changes are local-only and add no wire
-  behavior.
+- Review C14 against a disposable nest RC.2 before tagging `v0.1.0`.
+- Should the Server tab hide when the member lacks `MANAGE_CHANNELS`, or show
+  the server's 403? A local permission resolver would improve the UX.
+- Should reordering, topics, NSFW, and slowmode become editable in the Server
+  tab?
+- Should chat REST retry once after a token refresh? The gateway already
+  refreshes before connecting, but long sessions can outlive the access token.
+- Should resume state persist across restarts?
+- CI still needs C05–C14 on Linux and Windows.
+- `member.remove` remains defined but unproduced by the nest; the client handles
+  it if a future removal flow emits it.
 
 ## Current state
 
 | Item | State |
 |---|---|
-| Git repository | `main`, C01–C13 commits, origin configured; no release tag |
-| Cargo workspace | complete, 10 crates plus the vendored `xattr` shim |
+| Git repository | `main`, C01–C14 commits; no release tag |
+| Protocol snapshot | `1.0.0-rc.2`, `SPEC_SOURCE` recorded |
+| Cargo workspace | complete, 10 crates plus `vendor/xattr` |
 | App window | 1180×760 default, 720×520 minimum; onboarding → shell |
-| Interface polish | layered palette, branded onboarding, shell/composer/member/settings refresh; light + dark |
-| Identity / recovery phrase | implemented and tested |
-| Keychain / encrypted fallback | implemented; real-keychain test ignored |
-| Nest discovery / version negotiation | implemented and tested |
-| Flock discovery / multi-flock search | implemented; first page per flock |
-| Invite-code join | implemented; no invite URL format in v1 |
+| Identity / recovery / keychain | implemented and tested |
+| Discovery / flocks / invites | implemented |
 | Auth / token refresh | login/register/refresh tested; gateway pre-connect refresh |
-| Shell navigation | implemented; channel IDs and live room/channel lists |
+| Shell navigation | implemented; rooms/channels and live structure refresh |
 | Gateway lifecycle | handshake, heartbeat, dispatch order, resume, backoff |
 | SQLite cache | schema v2 plus local settings JSON |
-| Chat UI | virtualized timeline, grouping, composer, edit/delete, unread divider |
-| Outbox / optimistic sends | implemented; retries while gateway is online |
-| Gateway application | message/room/member/reaction/prune/voice events, presence, typing; ack after application |
-| Members / presence / typing | implemented: grouped list, role colors, profile card, typing expiry, unread badges |
-| Attachments | uploads with progress/cancel, drop/paste, previews, lightbox, file cards/save |
+| Chat UI | virtualized timeline, composer, edit/delete, unread divider |
+| Room/channel management | Server settings tab: create, rename, delete rooms and channels |
+| Room/channel events | `room.*`/`channel.*` refresh the sidebar, preserving the active timeline |
+| Typing | incoming display plus throttled `POST /channels/{id}/typing` |
+| Members / presence | grouped list, role colors, profile card, presence dots |
+| Attachments | uploads with progress/cancel, previews, lightbox, file cards |
 | Reactions | pills, quick picker, REST toggles, gateway events |
 | Links | https-only external open |
-| GIFs | Klipy default, Giphy fallback, picker search/trending, embeds, autoplay setting |
-| Voice | REST lifecycle, VOICE_SIGNAL, roster/self-state UI, cpal+Opus, webrtc 0.21 peer; AEC/listen-only gaps |
-| Video / screen share | camera/screen capture, pure-Rust VP8, tracks, tiles, source picker, per-source failure; no simulcast/live test |
-| Settings | persisted pane for account/audio/video/appearance/notifications/GIF/shortcuts/about; account read-only |
-| Notifications | native desktop queue + policy, unread title, macOS dock badge; no Windows/Linux badge |
+| GIFs | Klipy default, Giphy fallback, picker, embeds, autoplay setting |
+| Voice / video | REST lifecycle, `VOICE_SIGNAL`, cpal+Opus, VP8 camera/screen |
+| Settings | persisted pane; Account, Audio, Video, Server, Appearance, Notifications, GIF, Shortcuts, About |
+| Notifications | native desktop queue + policy, unread title, macOS dock badge |
 | Accessibility | keyboard actions and labels; no GPUI accessibility tree |
-| CLI | `--version`/`--help` exit before GPUI; unknown args fail safely |
-| Documentation | 21-section guide complete; docs check covers links, anchors, sections, pending markers, and spec version |
-| Packaging | release profile; macOS `.app` zip, Linux tar.gz, Windows zip scripts; local SHA-256 |
-| Release workflow | tag-driven; tag/version + spec checks, workspace tests, cross-platform packages, combined checksums |
-| Signing / updates | unsigned and not notarized; manual GitHub downloads only, no updater |
-| CI | C05–C13 runs pending |
-| Next work | review and cut `v0.1.0`; no next chunk planned |
+| Packaging | macOS `.app` zip, Linux tar.gz, Windows zip; unsigned |
+| CI | local green; protocol contract job added; Linux/Windows C05–C14 pending |
+| Next work | live review, then `v0.1.0` |
 
 ## Session log
+
+### 2026-12-09 — C14 integration feedback
+- Vendored protocol `1.0.0-rc.2`; updated `SPEC_SOURCE`, current docs, and the
+  CI protocol-contract job.
+- Added validated room/channel create/update/delete request types and
+  authenticated client methods plus `send_typing`; added wiremock coverage.
+- Added the Server settings tab with create, rename, and delete for rooms and
+  channels.
+- Added throttled composer typing sends and `room.*`/`channel.*` structure
+  refresh via `ChatUpdate::Structure`.
+- Updated `CLIENT_GUIDE.md`, README, architecture, PLAN, and CHANGELOG.
+- Verified `make check` and `make docs-check`.
+- No live nest/gateway smoke was performed; no release tag was cut.
 
 ### 2026-12-08 — bootstrap docs
 - Wrote `AGENTS.md`, `docs/PLAN.md`, `docs/PROGRESS.md`, and

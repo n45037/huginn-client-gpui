@@ -37,6 +37,8 @@ pub enum SettingsTab {
     Audio,
     /// Camera, screen, and capture defaults.
     Video,
+    /// Rooms and channels on the current nest.
+    Server,
     /// Color scheme.
     Appearance,
     /// Desktop notifications.
@@ -51,10 +53,11 @@ pub enum SettingsTab {
 
 impl SettingsTab {
     /// Every tab in display order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Account,
         Self::Audio,
         Self::Video,
+        Self::Server,
         Self::Appearance,
         Self::Notifications,
         Self::Gif,
@@ -68,6 +71,7 @@ impl SettingsTab {
             Self::Account => "Account",
             Self::Audio => "Audio",
             Self::Video => "Video",
+            Self::Server => "Server",
             Self::Appearance => "Appearance",
             Self::Notifications => "Notifications",
             Self::Gif => "GIF",

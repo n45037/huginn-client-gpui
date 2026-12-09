@@ -81,4 +81,20 @@ rm -rf "$target_dir"
 mv "$staging_dir" "$target_dir"
 printf '%s\n' "$version" > "$root_dir/SPEC_VERSION"
 
+if command -v sha256sum >/dev/null 2>&1; then
+    manifest_hash=$(sha256sum "$target_dir/manifest.json" | awk '{print $1}')
+else
+    manifest_hash=$(shasum -a 256 "$target_dir/manifest.json" | awk '{print $1}')
+fi
+tag=$(git -C "$source_dir/../.." describe --tags --exact-match HEAD 2>/dev/null || true)
+commit=$(git -C "$source_dir/../.." rev-parse HEAD 2>/dev/null || true)
+cat > "$root_dir/SPEC_SOURCE" <<EOF
+spec_version: $version
+source_repository: huginn-protocol
+source_tag: ${tag:-unknown}
+source_commit: ${commit:-unknown}
+manifest_sha256: $manifest_hash
+EOF
+
 echo "sync-spec: vendored huginn-protocol $version into spec/"
+echo "sync-spec: manifest sha256 $manifest_hash"

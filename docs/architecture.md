@@ -129,14 +129,16 @@ The GPUI chat view keeps a virtualized bottom-aligned list, a five-minute
 author-grouping rule, pending/failed rows, an unread divider, and a single-line
 composer. The member column groups online, unknown, and offline members, uses
 the highest-position role color for names, and opens a profile card on click.
-Typing indicators are advisory and disappear at `expires_at`; v1 has no
-client-to-server typing message. The view performs no I/O and never sees an
-access token.
+Typing indicators are advisory and disappear at `expires_at`; composer edits
+send a throttled `POST /channels/{id}/typing` through the chat worker. The view
+performs no I/O and never sees an access token.
 
 The chat worker also hydrates members and roles cache-first, refetches them on a
 fresh `READY`, and applies member/role mutations, `presence.update`, and
 `typing.start` before acknowledging the sequence. A full resync clears presence,
-typing, and advisory unread counts. Unread counts increment only for channels
+typing, and advisory unread counts. `room.*` and `channel.*` events refresh the
+sidebar without resetting the active timeline unless that channel disappeared.
+Unread counts increment only for channels
 that are not currently active and clear when a channel opens or is marked read.
 
 ## Attachments and reactions
@@ -238,9 +240,11 @@ preview, and remote tiles; `views::shell` renders them with GPUI
 ## Settings and notifications
 
 `huginn-ui::settings` is a pure model of local preferences: appearance, audio
-and video devices, notification toggle, GIF provider/key, shortcut catalog, and
-read-only account/about data. The settings pane lives in `views::shell` beside
-the chat and voice panes and is opened from the sidebar gear or
+and video devices, notification toggle, GIF provider/key, shortcut catalog,
+read-only account/about data, and a Server tab for room/channel create, rename,
+and delete. The Server tab emits intents; the chat worker performs the REST
+mutation and refreshes the sidebar. The settings pane lives in `views::shell`
+beside the chat and voice panes and is opened from the sidebar gear or
 `Cmd/Ctrl+,`. It performs no I/O.
 
 `crates/app/src/settings.rs` persists one versioned JSON record in the SQLite

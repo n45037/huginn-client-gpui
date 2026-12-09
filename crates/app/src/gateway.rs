@@ -516,6 +516,19 @@ fn apply_chat_update(view: &mut ShellView, update: ChatUpdate, cx: &mut gpui::Co
                 view.begin_chat_channel(channel_id, cx);
             }
         }
+        ChatUpdate::Structure { nest, first_text } => {
+            let current = view.chat().channel_id().map(str::to_owned);
+            let still_exists = current
+                .as_deref()
+                .is_some_and(|channel_id| nest.channels().any(|channel| channel.id == channel_id));
+            view.set_nests(vec![nest], cx);
+            if !still_exists {
+                if let Some(channel_id) = first_text {
+                    view.select_channel_by_id(&channel_id, cx);
+                    view.begin_chat_channel(channel_id, cx);
+                }
+            }
+        }
         ChatUpdate::Opened {
             channel_id,
             messages,
@@ -725,6 +738,27 @@ fn chat_command(intent: ShellIntent) -> Option<ChatCommand> {
             attachment_ids,
             embeds: embeds.iter().map(chat::protocol_embed).collect(),
         }),
+        ShellIntent::SendTyping { channel_id } => Some(ChatCommand::SendTyping { channel_id }),
+        ShellIntent::CreateRoom { name } => Some(ChatCommand::CreateRoom { name }),
+        ShellIntent::UpdateRoom { room_id, name } => {
+            Some(ChatCommand::UpdateRoom { room_id, name })
+        }
+        ShellIntent::DeleteRoom { room_id } => Some(ChatCommand::DeleteRoom { room_id }),
+        ShellIntent::CreateChannel {
+            room_id,
+            kind,
+            name,
+        } => Some(ChatCommand::CreateChannel {
+            room_id,
+            kind,
+            name,
+        }),
+        ShellIntent::UpdateChannel { channel_id, name } => {
+            Some(ChatCommand::UpdateChannel { channel_id, name })
+        }
+        ShellIntent::DeleteChannel { channel_id } => {
+            Some(ChatCommand::DeleteChannel { channel_id })
+        }
         ShellIntent::GifSearch { .. }
         | ShellIntent::JoinVoice { .. }
         | ShellIntent::LeaveVoice { .. }

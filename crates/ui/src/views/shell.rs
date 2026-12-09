@@ -118,6 +118,49 @@ pub enum ShellIntent {
         /// Selected screen source ID.
         screen_source: Option<u32>,
     },
+    /// Publish a typing indicator for the active channel.
+    SendTyping {
+        /// Channel ID.
+        channel_id: String,
+    },
+    /// Create a room on the current nest.
+    CreateRoom {
+        /// Display name.
+        name: String,
+    },
+    /// Rename a room.
+    UpdateRoom {
+        /// Room ID.
+        room_id: String,
+        /// Replacement display name.
+        name: String,
+    },
+    /// Delete a room.
+    DeleteRoom {
+        /// Room ID.
+        room_id: String,
+    },
+    /// Create a channel in a room.
+    CreateChannel {
+        /// Owning room.
+        room_id: String,
+        /// Open channel type: text, voice, or video.
+        kind: String,
+        /// Display name.
+        name: String,
+    },
+    /// Rename a channel.
+    UpdateChannel {
+        /// Channel ID.
+        channel_id: String,
+        /// Replacement display name.
+        name: String,
+    },
+    /// Delete a channel.
+    DeleteChannel {
+        /// Channel ID.
+        channel_id: String,
+    },
     /// Persist and apply the settings pane values.
     SaveSettings(Box<SettingsValues>),
     /// Enumerate audio and video devices for the settings pane.
@@ -310,6 +353,8 @@ pub struct ShellView {
     video: VideoModel,
     settings: SettingsModel,
     settings_api_key: gpui::Entity<TextInput>,
+    room_name_input: gpui::Entity<TextInput>,
+    channel_name_input: gpui::Entity<TextInput>,
     selected_member: Option<String>,
     hovered_message: Option<String>,
     typing: HashMap<String, Vec<String>>,
@@ -327,12 +372,25 @@ impl ShellView {
     /// Builds a shell from explicit navigation state.
     pub fn new(state: ShellState, cx: &mut Context<Self>) -> Self {
         let this = cx.weak_entity();
+        let typing_this = cx.weak_entity();
         let composer = cx.new(|cx| {
             TextInput::new("Message", cx)
                 .max_chars(4000)
                 .on_submit(move |text, window, cx| {
                     this.update(cx, |view, cx| view.submit_composer(text, window, cx))
                         .unwrap_or(false)
+                })
+                .on_change(move |text, window, cx| {
+                    if text.trim().is_empty() {
+                        return;
+                    }
+                    typing_this
+                        .update(cx, |view, cx| {
+                            if let Some(channel_id) = view.chat.channel_id().map(str::to_owned) {
+                                view.emit(ShellIntent::SendTyping { channel_id }, window, cx);
+                            }
+                        })
+                        .ok();
                 })
         });
         let gif_this = cx.weak_entity();
@@ -350,6 +408,8 @@ impl ShellView {
                 .max_chars(256)
                 .masked()
         });
+        let room_name_input = cx.new(|cx| TextInput::new("New room name", cx).max_chars(100));
+        let channel_name_input = cx.new(|cx| TextInput::new("New channel name", cx).max_chars(100));
         Self {
             state,
             focus_handle: cx.focus_handle(),
@@ -363,6 +423,8 @@ impl ShellView {
                 AboutInfo::default(),
             ),
             settings_api_key,
+            room_name_input,
+            channel_name_input,
             selected_member: None,
             hovered_message: None,
             typing: HashMap::new(),
@@ -1541,6 +1603,92 @@ impl ShellView {
     ) {
         self.chat.set_attachment_preview(attachment_id, &path);
         cx.notify();
+    }
+
+    /// Creates a room from the Server settings tab input.
+    pub fn create_room_from_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.room_name_input.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        self.room_name_input.update(cx, |input, cx| input.clear(cx));
+        self.emit(ShellIntent::CreateRoom { name }, window, cx);
+    }
+
+    /// Creates a channel in one room from the Server settings tab input.
+    pub fn create_channel_from_input(
+        &mut self,
+        room_id: String,
+        kind: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self.channel_name_input.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        self.channel_name_input
+            .update(cx, |input, cx| input.clear(cx));
+        self.emit(
+            ShellIntent::CreateChannel {
+                room_id,
+                kind: kind.to_owned(),
+                name,
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Renames a room from the Server settings tab input.
+    pub fn rename_room_from_input(
+        &mut self,
+        room_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self.room_name_input.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        self.room_name_input.update(cx, |input, cx| input.clear(cx));
+        self.emit(ShellIntent::UpdateRoom { room_id, name }, window, cx);
+    }
+
+    /// Renames a channel from the Server settings tab input.
+    pub fn rename_channel_from_input(
+        &mut self,
+        channel_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self.channel_name_input.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        self.channel_name_input
+            .update(cx, |input, cx| input.clear(cx));
+        self.emit(ShellIntent::UpdateChannel { channel_id, name }, window, cx);
+    }
+
+    /// Deletes a room from the Server settings tab.
+    pub fn delete_room_from_settings(
+        &mut self,
+        room_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.emit(ShellIntent::DeleteRoom { room_id }, window, cx);
+    }
+
+    /// Deletes a channel from the Server settings tab.
+    pub fn delete_channel_from_settings(
+        &mut self,
+        channel_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.emit(ShellIntent::DeleteChannel { channel_id }, window, cx);
     }
 
     /// Shows a short composer-adjacent attachment status.
@@ -3006,6 +3154,206 @@ impl ShellView {
                             }),
                         ),
                 );
+            }
+            SettingsTab::Server => {
+                content = content
+                    .child(Self::settings_field(
+                        theme,
+                        "Nest",
+                        self.state
+                            .selected_nest()
+                            .map(|nest| nest.name.clone())
+                            .unwrap_or_else(|| "No nest".to_owned()),
+                    ))
+                    .child(Self::settings_note(
+                        theme,
+                        "Room and channel changes require MANAGE_CHANNELS on the nest. The server rejects unauthorized edits.",
+                    ))
+                    .child(self.room_name_input.clone());
+                let add_room = cx.weak_entity();
+                content = content.child(
+                    Button::new("Create room")
+                        .variant(crate::components::button::ButtonVariant::Primary)
+                        .on_click(move |_, window, cx| {
+                            add_room
+                                .update(cx, |view, cx| view.create_room_from_input(window, cx))
+                                .ok();
+                        }),
+                );
+                content = content.child(self.channel_name_input.clone());
+                content = content.child(Self::settings_note(
+                    theme,
+                    "Type a channel name, then use a room's Add text or Add voice button.",
+                ));
+
+                if let Some(nest) = self.state.selected_nest() {
+                    let rooms = nest.rooms.clone();
+                    for room in rooms {
+                        let room_id = room.id.clone();
+                        let mut row = div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .p_2()
+                            .rounded_md()
+                            .bg(theme.background)
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(room.name.clone()),
+                            );
+                        let add_text = cx.weak_entity();
+                        let text_room = room_id.clone();
+                        let add_voice = cx.weak_entity();
+                        let voice_room = room_id.clone();
+                        let rename_room = cx.weak_entity();
+                        let rename_room_id = room_id.clone();
+                        let remove_room = cx.weak_entity();
+                        let delete_room = room_id.clone();
+                        row = row.child(
+                            div()
+                                .flex()
+                                .gap_1()
+                                .child(
+                                    Button::new("Add text")
+                                        .variant(
+                                            crate::components::button::ButtonVariant::Secondary,
+                                        )
+                                        .on_click(move |_, window, cx| {
+                                            add_text
+                                                .update(cx, |view, cx| {
+                                                    view.create_channel_from_input(
+                                                        text_room.clone(),
+                                                        "text",
+                                                        window,
+                                                        cx,
+                                                    )
+                                                })
+                                                .ok();
+                                        }),
+                                )
+                                .child(
+                                    Button::new("Add voice")
+                                        .variant(
+                                            crate::components::button::ButtonVariant::Secondary,
+                                        )
+                                        .on_click(move |_, window, cx| {
+                                            add_voice
+                                                .update(cx, |view, cx| {
+                                                    view.create_channel_from_input(
+                                                        voice_room.clone(),
+                                                        "voice",
+                                                        window,
+                                                        cx,
+                                                    )
+                                                })
+                                                .ok();
+                                        }),
+                                )
+                                .child(
+                                    Button::new("Rename")
+                                        .variant(
+                                            crate::components::button::ButtonVariant::Secondary,
+                                        )
+                                        .on_click(move |_, window, cx| {
+                                            rename_room
+                                                .update(cx, |view, cx| {
+                                                    view.rename_room_from_input(
+                                                        rename_room_id.clone(),
+                                                        window,
+                                                        cx,
+                                                    )
+                                                })
+                                                .ok();
+                                        }),
+                                )
+                                .child(
+                                    Button::new("Delete room")
+                                        .variant(
+                                            crate::components::button::ButtonVariant::Secondary,
+                                        )
+                                        .on_click(move |_, window, cx| {
+                                            remove_room
+                                                .update(cx, |view, cx| {
+                                                    view.delete_room_from_settings(
+                                                        delete_room.clone(),
+                                                        window,
+                                                        cx,
+                                                    )
+                                                })
+                                                .ok();
+                                        }),
+                                ),
+                        );
+                        content = content.child(row);
+                        for channel in room.channels {
+                            let channel_id = channel.id.clone();
+                            let rename_channel = cx.weak_entity();
+                            let rename_channel_id = channel_id.clone();
+                            let remove_channel = cx.weak_entity();
+                            let delete_channel = channel_id.clone();
+                            content = content.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .pl_4()
+                                    .pr_2()
+                                    .py_1()
+                                    .child(div().text_sm().text_color(theme.text_muted).child(
+                                        format!(
+                                            "{} {}  ·  {}",
+                                            channel.kind.glyph(),
+                                            channel.name,
+                                            channel.kind.label()
+                                        ),
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap_1()
+                                            .child(
+                                                Button::new("Rename")
+                                                    .variant(
+                                                        crate::components::button::ButtonVariant::Secondary,
+                                                    )
+                                                    .on_click(move |_, window, cx| {
+                                                        rename_channel
+                                                            .update(cx, |view, cx| {
+                                                                view.rename_channel_from_input(
+                                                                    rename_channel_id.clone(),
+                                                                    window,
+                                                                    cx,
+                                                                )
+                                                            })
+                                                            .ok();
+                                                    }),
+                                            )
+                                            .child(
+                                                Button::new("Delete")
+                                                    .variant(
+                                                        crate::components::button::ButtonVariant::Secondary,
+                                                    )
+                                                    .on_click(move |_, window, cx| {
+                                                        remove_channel
+                                                            .update(cx, |view, cx| {
+                                                                view.delete_channel_from_settings(
+                                                                    delete_channel.clone(),
+                                                                    window,
+                                                                    cx,
+                                                                )
+                                                            })
+                                                            .ok();
+                                                    }),
+                                            ),
+                                    ),
+                            );
+                        }
+                    }
+                }
             }
             SettingsTab::Appearance => {
                 let dark_this = cx.weak_entity();
@@ -6635,6 +6983,55 @@ mod tests {
         assert!(cx.debug_bounds("huginn-gif-picker").is_some());
         cx.simulate_keystrokes("escape");
         assert!(!view.read_with(cx, |view, _| view.chat().gif().is_open()));
+    }
+
+    #[gpui::test]
+    fn server_settings_create_and_delete_emit_intents(cx: &mut gpui::TestAppContext) {
+        let intents = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = intents.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = ShellView::new(chat_state(), cx);
+            let captured = captured.clone();
+            view.set_intent_handler(move |intent, _, _| {
+                captured.lock().expect("intents").push(intent);
+            });
+            view
+        });
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.open_settings(window, cx);
+            view.select_settings_tab(SettingsTab::Server, cx);
+            view.room_name_input
+                .update(cx, |input, cx| input.set_value("New room", cx));
+            view.create_room_from_input(window, cx);
+            view.channel_name_input
+                .update(cx, |input, cx| input.set_value("new-channel", cx));
+            view.create_channel_from_input(
+                "rm_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned(),
+                "text",
+                window,
+                cx,
+            );
+            view.delete_room_from_settings("rm_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned(), window, cx);
+            view.delete_channel_from_settings(
+                "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned(),
+                window,
+                cx,
+            );
+        });
+        let captured = intents.lock().expect("intents");
+        assert!(captured.iter().any(
+            |intent| matches!(intent, ShellIntent::CreateRoom { name } if name == "New room")
+        ));
+        assert!(captured.iter().any(|intent| matches!(
+            intent,
+            ShellIntent::CreateChannel { kind, name, .. } if kind == "text" && name == "new-channel"
+        )));
+        assert!(captured
+            .iter()
+            .any(|intent| matches!(intent, ShellIntent::DeleteRoom { .. })));
+        assert!(captured
+            .iter()
+            .any(|intent| matches!(intent, ShellIntent::DeleteChannel { .. })));
     }
 
     #[gpui::test]

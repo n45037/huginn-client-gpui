@@ -1,6 +1,6 @@
 # Huginn Client Implementation Guide
 
-Status: complete for the pinned `1.0.0-rc.1` snapshot. Identity, secure storage,
+Status: complete for the pinned `1.0.0-rc.2` snapshot. Identity, secure storage,
 authentication, onboarding, discovery, the gateway, chat, members, attachments,
 reactions, GIF embeds, voice/video signaling, settings, packaging, and testing
 are documented. The guide is a required deliverable: it must stay accurate
@@ -631,9 +631,34 @@ presence for authorization.
 
 `typing.start` is advisory and channel-scoped. Remove the indicator at
 `expires_at`, ignore a replayed event whose expiry has passed, and never treat
-typing as proof that a message will arrive. v1 has no client-to-server typing
-message and no read-state endpoint: display typing events and keep read state
-locally. Unread badges are therefore advisory and may reset on a full resync.
+typing as proof that a message will arrive. Send
+`POST /api/v1/channels/{channel_id}/typing` with no body and a bearer token
+while the composer is active; the endpoint returns `204`, requires
+`VIEW_CHANNEL` and `SEND_MESSAGES`, and is rate-limited per member and channel.
+Throttle to at most one request every few seconds and treat `429` as advisory.
+There is no read-state endpoint: keep read state locally. Unread badges are
+therefore advisory and may reset on a full resync.
+
+**Rooms and channels.** A room groups channels; a channel is `text`, `voice`,
+or `video`, and unknown kinds are preserved. `GET /api/v1/nest/rooms` and
+`GET /api/v1/nest/channels` are cursor-paged and bearer-authenticated. A member
+with `MANAGE_CHANNELS` or `ADMINISTRATOR` can also create, update, and delete:
+
+- `POST /api/v1/nest/rooms` with `{name, position?}`.
+- `PATCH /api/v1/nest/rooms/{room_id}` with at least one of `name` or
+  `position`.
+- `DELETE /api/v1/nest/rooms/{room_id}`; `409 conflict` while channels remain.
+- `POST /api/v1/nest/channels` with `{room_id, type, name, topic?, position?,
+  nsfw?, slowmode_seconds?}`.
+- `PATCH /api/v1/nest/channels/{channel_id}` with at least one mutable field;
+  `topic: null` clears it.
+- `DELETE /api/v1/nest/channels/{channel_id}`.
+
+Apply `room.create`, `room.update`, `room.delete`, `channel.create`,
+`channel.update`, and `channel.delete` to the sidebar. A `room.delete` removes
+the room and all of its channels. Refresh or refetch when an event references an
+unknown room or channel; do not invent local structure. `member.remove` is
+defined but has no server producer yet.
 
 **Common mistakes.**
 
@@ -977,7 +1002,7 @@ set after a role, member, or channel event; refetch state or let the nest decide
 
 - The **spec version** is `MAJOR.MINOR.PATCH` with an optional prerelease
   suffix. `SPEC_VERSION` is authoritative, and a client vendors an exact
-  snapshot. `1.0.0-rc.1` is a release candidate: a client should pin it exactly
+  snapshot. `1.0.0-rc.2` is a release candidate: a client should pin it exactly
   and must not assume the stable compatibility promise of `1.0.0`.
 - The **REST API version** is a path segment such as `v1`. `api.versions` lists
   the supported path versions, highest first. v1 is additive-only.
@@ -1420,7 +1445,7 @@ responsibilities remain documented in
 
 | Term | Meaning |
 |---|---|
-| **Spec version** | `MAJOR.MINOR.PATCH[-prerelease]` of the pinned `huginn-protocol` snapshot, recorded in `SPEC_VERSION`. `1.0.0-rc.1` is a release candidate. |
+| **Spec version** | `MAJOR.MINOR.PATCH[-prerelease]` of the pinned `huginn-protocol` snapshot, recorded in `SPEC_VERSION`. `1.0.0-rc.2` is a release candidate. |
 | **API version** | REST path version such as `v1` in `api.versions`; the path version is part of the contract. |
 | **Gateway version** | Positive integer string such as `1` in `gateway.versions`, negotiated in `HELLO`/`IDENTIFY`. |
 | **Nest** | A self-hosted community server. Authoritative for its accounts, channels, messages, permissions, moderation, retention, and media. |
@@ -1447,7 +1472,7 @@ responsibilities remain documented in
 | **Embed** | Structured message metadata. v1 defines `type: "gif"`; unknown embed types are stored and ignored by the view. |
 | **GIF provider** | The client-side API that supplies GIF search results (Klipy default, Giphy fallback). The nest never proxies provider media. |
 | **Reaction** | An exact UTF-8 emoji summary with a count and the current user's `me` state. |
-| **Typing** | Advisory `typing.start` event with an expiry. There is no client-to-server typing message in v1. |
+| **Typing** | Advisory `typing.start` event with an expiry, triggered by `POST /api/v1/channels/{channel_id}/typing`. |
 | **Presence** | Advisory `online`/`idle`/`dnd`/`offline` state. Unknown values are preserved; presence never authorizes. |
 | **Permission bit** | One bit in a decimal-string 64-bit field. Effective permissions are resolved by the nest; the client may mirror them for UI gating only. |
 | **Voice session** | A REST-created session bound to one user, one gateway connection, and one voice/video channel. Not resumed after a gateway reconnect. |

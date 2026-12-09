@@ -10,15 +10,17 @@ implements that contract; it does not define it.
 
 ## Status
 
-C13 (Polish and release) is complete. The repository builds a Cargo workspace
-and provides Ed25519 identities, a 24-word BIP39 recovery phrase, keychain and
-encrypted-file storage, nest and flock discovery, version negotiation,
-challenge-response login/registration, token storage and refresh, the gateway
-client, a SQLite cache with an offline outbox, chat, members, presence, typing,
-attachments, reactions, safe links, client-side GIF search with Klipy (default)
-and Giphy (fallback), WebRTC voice with Opus capture/playback, camera/screen
-video with pure-Rust VP8 encode/decode, a persisted settings pane, desktop
-notifications, and an unread title/dock badge. The third-party client guide is
+C14 (Integration feedback) is complete against protocol `1.0.0-rc.2`. The
+repository builds a Cargo workspace and provides Ed25519 identities, a 24-word
+BIP39 recovery phrase, keychain and encrypted-file storage, nest and flock
+discovery, version negotiation, challenge-response login/registration, token
+storage and refresh, the gateway client, a SQLite cache with an offline outbox,
+chat, members, presence, typing sends and display, room/channel management in
+the Server settings tab, room/channel event application, attachments,
+reactions, safe links, client-side GIF search with Klipy (default) and Giphy
+(fallback), WebRTC voice with Opus capture/playback, camera/screen video with
+pure-Rust VP8 encode/decode, a persisted settings pane, desktop notifications,
+and an unread title/dock badge. The third-party client guide is
 complete, documentation links and the pinned protocol version are checked in
 CI, and tag-driven packaging produces unsigned macOS, Linux, and Windows
 archives with SHA-256 checksums. Updates are manual. See
