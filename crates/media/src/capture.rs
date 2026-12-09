@@ -288,7 +288,7 @@ fn run_camera(
             FrameFormat::YUYV,
             config.fps,
         )),
-        &[FrameFormat::YUYV],
+        &[FrameFormat::YUYV, FrameFormat::RAWRGB],
     );
     let mut camera = Camera::new(CameraIndex::Index(index), requested).map_err(map_nokhwa)?;
     camera.open_stream().map_err(map_nokhwa)?;

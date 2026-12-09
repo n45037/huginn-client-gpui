@@ -37,7 +37,7 @@ Updated: 2026-12-09 by OpenCode (C11 Video)
   - Validated RGBA frames, black-frame and letterbox helpers, fit-within
     downscaling for previews, and tightly packed I420 conversion.
   - Camera enumeration/capture through `nokhwa` with the native AVFoundation,
-    Media Foundation, or V4L2 backend and a YUYV format request.
+    Media Foundation, or V4L2 backend and a YUYV/RAWRGB format request.
   - Screen enumeration and polling capture through `xcap`.
   - Dedicated named capture thread, target frame rate throttling, local
     preview frames, and VP8 encode-on-thread with safe cancellation.
@@ -105,8 +105,9 @@ Updated: 2026-12-09 by OpenCode (C11 Video)
   a process smoke test.
 - No device hot-plug or mid-session default-device switching. A capture error
   stops that source; the user retries.
-- Camera capture requests YUYV. A camera or backend that only exposes MJPEG
-  will fail with a device error rather than falling back to a JPEG decoder.
+- Camera capture requests YUYV/RAWRGB. A camera or backend that only exposes
+  MJPEG will fail with a device error rather than falling back to a JPEG
+  decoder.
 - Screen capture polls the monitor at the configured frame rate; a 4K screen at
   30 fps is CPU-heavy even after letterboxing.
 - No camera/screen settings UI beyond the in-call source picker. Size, fps,

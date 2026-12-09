@@ -26,7 +26,8 @@ webview.
   pure-Rust `vp8-encoder` and `vp8-decoder` crates. No native codec build,
   bundled libvpx, or transcoding is added.
 - **Capture.** Cameras are enumerated and captured through `nokhwa` with the
-  native AVFoundation, Media Foundation, or V4L2 backend and the YUYV format.
+  native AVFoundation, Media Foundation, or V4L2 backend with YUYV/RAWRGB
+  formats.
   Screens are enumerated and captured through `xcap` by polling the selected
   monitor at the configured frame rate. Both run on a dedicated capture thread;
   frames are validated, letterboxed to the configured size (default 1280×720),
