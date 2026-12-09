@@ -113,7 +113,7 @@ pub struct DeviceChoice {
 }
 
 /// Settings values persisted by the app.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SettingsValues {
     /// Color scheme.
@@ -182,6 +182,34 @@ impl Default for SettingsValues {
             gif_rating: "pg-13".to_owned(),
             gif_autoplay: true,
         }
+    }
+}
+
+impl std::fmt::Debug for SettingsValues {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SettingsValues")
+            .field("theme", &self.theme)
+            .field("desktop_notifications", &self.desktop_notifications)
+            .field("input_device", &self.input_device)
+            .field("output_device", &self.output_device)
+            .field("self_mute", &self.self_mute)
+            .field("self_deaf", &self.self_deaf)
+            .field("camera_device", &self.camera_device)
+            .field("screen_source", &self.screen_source)
+            .field("video_width", &self.video_width)
+            .field("video_height", &self.video_height)
+            .field("video_fps", &self.video_fps)
+            .field("camera_bitrate_bps", &self.camera_bitrate_bps)
+            .field("screen_bitrate_bps", &self.screen_bitrate_bps)
+            .field("start_camera", &self.start_camera)
+            .field("start_screen", &self.start_screen)
+            .field("gif_provider", &self.gif_provider)
+            .field("gif_api_key", &"<redacted>")
+            .field("gif_content_filter", &self.gif_content_filter)
+            .field("gif_rating", &self.gif_rating)
+            .field("gif_autoplay", &self.gif_autoplay)
+            .finish()
     }
 }
 
@@ -691,6 +719,17 @@ mod tests {
         assert_eq!(values.gif_rating, "pg-13");
         assert!(values.input_device.is_none());
         assert_eq!(values.gif_api_key, "key");
+    }
+
+    #[test]
+    fn debug_redacts_the_provider_key() {
+        let values = SettingsValues {
+            gif_api_key: "super-secret-key".to_owned(),
+            ..values()
+        };
+        let debug = format!("{values:?}");
+        assert!(!debug.contains("super-secret-key"));
+        assert!(debug.contains("<redacted>"));
     }
 
     #[test]

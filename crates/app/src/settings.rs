@@ -177,6 +177,23 @@ mod tests {
     }
 
     #[test]
+    fn persisted_values_override_the_config_file() {
+        let (_directory, store) = store();
+        let mut config = Config::default();
+        config.ui.theme = "light".to_owned();
+        config.gif.autoplay = false;
+        let values = SettingsValues {
+            theme: ThemeMode::Dark,
+            gif_autoplay: true,
+            ..SettingsValues::default()
+        };
+        save(&store, &values).expect("save");
+        let loaded = load(&store, &config);
+        assert_eq!(loaded.theme, ThemeMode::Dark);
+        assert!(loaded.gif_autoplay);
+    }
+
+    #[test]
     fn corrupt_records_fall_back_to_config() {
         let (_directory, store) = store();
         store

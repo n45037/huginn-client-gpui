@@ -5514,10 +5514,16 @@ impl Render for ShellView {
             .on_action(
                 cx.listener(|view, _: &OpenSettings, window, cx| view.open_settings(window, cx)),
             )
-            .on_action(cx.listener(|view, _: &NextSettingsTab, _, cx| view.next_settings_tab(cx)))
-            .on_action(
-                cx.listener(|view, _: &PreviousSettingsTab, _, cx| view.previous_settings_tab(cx)),
-            )
+            .on_action(cx.listener(|view, _: &NextSettingsTab, _, cx| {
+                if view.settings.is_open() {
+                    view.next_settings_tab(cx);
+                }
+            }))
+            .on_action(cx.listener(|view, _: &PreviousSettingsTab, _, cx| {
+                if view.settings.is_open() {
+                    view.previous_settings_tab(cx);
+                }
+            }))
             .on_action(cx.listener(|view, _: &SaveSettings, window, cx| {
                 if view.settings.is_open() {
                     view.save_settings(window, cx);
