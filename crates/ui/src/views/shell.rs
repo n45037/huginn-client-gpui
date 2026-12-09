@@ -32,7 +32,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use crate::{
     chat::{
         new_nonce, split_links, ChatAttachment, ChatEmbed, ChatMessage, ChatState, ChatStatus,
-        GifTab, MessageSegment, PendingAttachment, UploadState,
+        GifStatus, GifTab, MessageSegment, PendingAttachment, UploadState,
     },
     components::{
         avatar::{Avatar, AvatarSize},
@@ -202,6 +202,11 @@ const QUICK_EMOJIS: [&str; 8] = ["👍", "❤️", "😂", "🎉", "😮", "😢
 #[action(namespace = huginn_shell, no_json)]
 pub struct PasteImage;
 
+/// Closes the topmost overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
+#[action(namespace = huginn_shell, no_json)]
+pub struct DismissOverlay;
+
 /// Installs the shell keyboard shortcuts.
 ///
 /// The app calls this once at startup. Tests call it before simulating keys.
@@ -214,6 +219,7 @@ pub fn bind_shell_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-m", ToggleMembers, None),
         KeyBinding::new("cmd-shift-v", PasteImage, None),
         KeyBinding::new("ctrl-shift-v", PasteImage, None),
+        KeyBinding::new("escape", DismissOverlay, None),
     ]);
 }
 
@@ -227,6 +233,8 @@ pub struct ShellView {
     typing: HashMap<String, Vec<String>>,
     attachment_note: Option<SharedString>,
     composer: gpui::Entity<TextInput>,
+    gif_search: gpui::Entity<TextInput>,
+    gif_autoplay: bool,
     chat_list: ListState,
     on_intent: Option<IntentHandler>,
 }
@@ -243,6 +251,16 @@ impl ShellView {
                         .unwrap_or(false)
                 })
         });
+        let gif_this = cx.weak_entity();
+        let gif_search = cx.new(|cx| {
+            TextInput::new("Search KLIPY", cx)
+                .max_chars(100)
+                .on_submit(move |text, window, cx| {
+                    gif_this
+                        .update(cx, |view, cx| view.search_gifs(text, window, cx))
+                        .unwrap_or(false)
+                })
+        });
         Self {
             state,
             focus_handle: cx.focus_handle(),
@@ -252,9 +270,150 @@ impl ShellView {
             typing: HashMap::new(),
             attachment_note: None,
             composer,
+            gif_search,
+            gif_autoplay: true,
             chat_list: ListState::new(0, ListAlignment::Bottom, px(400.0)),
             on_intent: None,
         }
+    }
+
+    /// Enables or disables automatic message GIF loading.
+    pub fn set_gif_autoplay(&mut self, autoplay: bool) {
+        self.gif_autoplay = autoplay;
+    }
+
+    /// Updates the provider-specific search placeholder.
+    pub fn set_gif_search_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.gif_search
+            .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+    }
+
+    /// Opens the GIF picker and requests the trending feed.
+    pub fn open_gif_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chat.editing().is_some() {
+            return;
+        }
+        self.chat.begin_gif_load(GifTab::Trending, "");
+        self.gif_search.update(cx, |input, cx| input.clear(cx));
+        self.gif_search.update(cx, |input, _cx| input.focus(window));
+        self.emit(
+            ShellIntent::GifSearch {
+                tab: GifTab::Trending,
+                query: String::new(),
+                cursor: None,
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Closes the GIF picker.
+    pub fn close_gif_picker(&mut self, cx: &mut Context<Self>) {
+        self.chat.close_gif_picker();
+        cx.notify();
+    }
+
+    /// Runs a GIF search, or the trending feed for an empty query.
+    pub fn search_gifs(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let query = query.trim().to_owned();
+        let tab = if query.is_empty() {
+            GifTab::Trending
+        } else {
+            GifTab::Search
+        };
+        self.chat.begin_gif_load(tab, query.clone());
+        self.emit(
+            ShellIntent::GifSearch {
+                tab,
+                query,
+                cursor: None,
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+        true
+    }
+
+    /// Loads the next GIF page, when the provider returned a cursor.
+    pub fn load_more_gifs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(cursor) = self.chat.gif().next().map(str::to_owned) else {
+            return;
+        };
+        let tab = self.chat.gif().tab();
+        let query = self.chat.gif().query().to_owned();
+        self.chat.begin_gif_more();
+        self.emit(
+            ShellIntent::GifSearch {
+                tab,
+                query,
+                cursor: Some(cursor),
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Applies a provider page to the picker.
+    pub fn apply_gif_results(
+        &mut self,
+        items: Vec<crate::chat::GifItem>,
+        next: Option<String>,
+        attribution: String,
+        append: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.chat
+            .apply_gif_results(items, next, attribution, append);
+        cx.notify();
+    }
+
+    /// Applies a provider error to the picker.
+    pub fn fail_gif_results(&mut self, message: String, cx: &mut Context<Self>) {
+        self.chat.fail_gif_load(message);
+        cx.notify();
+    }
+
+    /// Selects a GIF for the next message.
+    pub fn select_gif(&mut self, item: crate::chat::GifItem, cx: &mut Context<Self>) {
+        self.chat.select_gif(item);
+        self.gif_search.update(cx, |input, cx| input.clear(cx));
+        cx.notify();
+    }
+
+    /// Clears the selected GIF chip.
+    pub fn clear_selected_gif(&mut self, cx: &mut Context<Self>) {
+        self.chat.clear_selected_gif();
+        cx.notify();
+    }
+
+    /// Reveals one non-autoplay GIF embed.
+    pub fn reveal_gif(&mut self, message_id: &str, index: usize, cx: &mut Context<Self>) {
+        self.chat.reveal_gif(message_id, index);
+        cx.notify();
+    }
+
+    /// Closes the topmost overlay.
+    pub fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
+        if self.chat.lightbox().is_some() {
+            self.chat.close_lightbox();
+        } else if self.chat.gif().is_open() {
+            self.chat.close_gif_picker();
+        } else {
+            self.chat.close_reaction_picker();
+        }
+        cx.notify();
     }
 
     /// Builds a shell for a signed-in session with no hydrated channels yet.
@@ -1427,18 +1586,20 @@ impl ShellView {
             if let Some(typing) = self.render_typing(theme) {
                 container = container.child(typing);
             }
-            return container
-                .child(
-                    Self::centered_message(
-                        theme,
-                        "No messages yet",
-                        "Start the conversation in this channel.",
-                        false,
-                    )
-                    .id("huginn-chat-empty")
-                    .debug_selector(|| "huginn-chat-empty".to_owned()),
+            let mut empty = container.child(
+                Self::centered_message(
+                    theme,
+                    "No messages yet",
+                    "Start the conversation in this channel.",
+                    false,
                 )
-                .child(self.render_composer(theme, cx));
+                .id("huginn-chat-empty")
+                .debug_selector(|| "huginn-chat-empty".to_owned()),
+            );
+            if self.chat.gif().is_open() {
+                empty = empty.child(self.render_gif_picker(theme, cx));
+            }
+            return empty.child(self.render_composer(theme, cx));
         }
 
         let rows = self.chat.rows();
@@ -1447,6 +1608,8 @@ impl ShellView {
         let channel_id = self.chat.channel_id().unwrap_or_default().to_owned();
         let picker_target = self.chat.reaction_target().map(str::to_owned);
         let list_theme = *theme;
+        let gif_autoplay = self.gif_autoplay;
+        let revealed_gifs = self.chat.revealed_gifs().to_vec();
         let list_element = list(list_state, move |index, _window, _cx| {
             let Some(row) = rows.get(index).cloned() else {
                 return div().into_any_element();
@@ -1494,6 +1657,15 @@ impl ShellView {
                 &message,
                 &list_theme,
             ));
+            if !message.embeds.is_empty() {
+                body = body.child(Self::render_message_embeds(
+                    this.clone(),
+                    &message,
+                    &list_theme,
+                    gif_autoplay,
+                    &revealed_gifs,
+                ));
+            }
             if !message.attachments.is_empty() {
                 body = body.child(Self::render_message_attachments(
                     this.clone(),
@@ -1614,12 +1786,18 @@ impl ShellView {
             }
         });
 
-        container
+        let container = container
             .child(list_element.flex_1().min_h_0())
             .when_some(self.render_typing(theme), |container, typing| {
                 container.child(typing)
-            })
-            .child(self.render_composer(theme, cx))
+            });
+        if self.chat.gif().is_open() {
+            container
+                .child(self.render_gif_picker(theme, cx))
+                .child(self.render_composer(theme, cx))
+        } else {
+            container.child(self.render_composer(theme, cx))
+        }
     }
 
     fn render_typing(&self, theme: &Theme) -> Option<gpui::AnyElement> {
@@ -1674,6 +1852,114 @@ impl ShellView {
             }
         }
         content
+    }
+
+    fn render_message_embeds(
+        this: gpui::WeakEntity<Self>,
+        message: &ChatMessage,
+        theme: &Theme,
+        autoplay: bool,
+        revealed: &[String],
+    ) -> Div {
+        let mut column = div().flex().flex_col().gap_2().pt_1();
+        for (index, embed) in message.embeds.iter().enumerate() {
+            if !embed.is_gif() || !embed.has_safe_media() {
+                continue;
+            }
+            let is_revealed = revealed
+                .iter()
+                .any(|key| key == &format!("{}:{index}", message.id));
+            let title = embed.title.clone().unwrap_or_else(|| "GIF".to_owned());
+            let attribution = embed.provider_label().unwrap_or("GIF").to_owned();
+            if autoplay || is_revealed {
+                let fallback_color = theme.text_muted;
+                column = column.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "huginn-gif-embed-{}-{index}",
+                            message.id
+                        )))
+                        .debug_selector(|| "huginn-gif-embed".to_owned())
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .max_w(px(320.0))
+                        .child(
+                            img(embed.url.clone())
+                                .max_w(px(320.0))
+                                .max_h(px(240.0))
+                                .object_fit(ObjectFit::Contain)
+                                .rounded_md()
+                                .with_fallback(move || {
+                                    div()
+                                        .text_xs()
+                                        .text_color(fallback_color)
+                                        .child("This GIF could not be loaded.")
+                                        .into_any_element()
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.text_muted)
+                                .child(format!("{title} · {attribution}")),
+                        ),
+                );
+                continue;
+            }
+
+            let this = this.clone();
+            let message_id = message.id.clone();
+            let attribution_color = theme.text_muted;
+            column = column.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "huginn-gif-placeholder-{}-{index}",
+                        message.id
+                    )))
+                    .debug_selector(|| "huginn-gif-placeholder".to_owned())
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .max_w(px(320.0))
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.surface)
+                    .child(div().text_lg().child("GIF"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(theme.text)
+                                    .truncate()
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(attribution_color)
+                                    .child("External GIF hidden while autoplay is off."),
+                            ),
+                    )
+                    .child(
+                        Button::new("Load")
+                            .variant(crate::components::button::ButtonVariant::Secondary)
+                            .on_click(move |_, _, cx| {
+                                let message_id = message_id.clone();
+                                this.update(cx, |view, cx| view.reveal_gif(&message_id, index, cx))
+                                    .ok();
+                            }),
+                    ),
+            );
+        }
+        column
     }
 
     fn render_message_attachments(
@@ -2079,6 +2365,332 @@ impl ShellView {
             .into_any_element()
     }
 
+    fn render_gif_picker(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.weak_entity();
+        let search_input = self.gif_search.clone();
+        let search_this = this.clone();
+        let close_for_x = this.clone();
+        let trending_this = this.clone();
+        let mut panel = div()
+            .id("huginn-gif-picker")
+            .debug_selector(|| "huginn-gif-picker".to_owned())
+            .flex()
+            .flex_col()
+            .gap_2()
+            .flex_shrink_0()
+            .max_h(px(320.0))
+            .border_t_1()
+            .border_color(theme.border)
+            .bg(theme.surface)
+            .p_2();
+
+        panel = panel.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(self.gif_search.clone()))
+                .child(
+                    Button::new("Search")
+                        .variant(crate::components::button::ButtonVariant::Secondary)
+                        .on_click(move |_, window, cx| {
+                            let value = search_input.read(cx).value().to_owned();
+                            search_this
+                                .update(cx, |view, cx| {
+                                    view.search_gifs(&value, window, cx);
+                                })
+                                .ok();
+                        }),
+                )
+                .child(
+                    div()
+                        .id("huginn-gif-close")
+                        .debug_selector(|| "huginn-gif-close".to_owned())
+                        .cursor_pointer()
+                        .px_2()
+                        .text_color(theme.text_muted)
+                        .child("×")
+                        .on_click(move |_, _, cx| {
+                            close_for_x
+                                .update(cx, |view, cx| view.close_gif_picker(cx))
+                                .ok();
+                        }),
+                ),
+        );
+
+        let tab = self.chat.gif().tab();
+        let search_input_for_tab = self.gif_search.clone();
+        panel = panel.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .id("huginn-gif-tab-trending")
+                        .debug_selector(|| "huginn-gif-tab".to_owned())
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(if tab == GifTab::Trending {
+                            theme.accent
+                        } else {
+                            theme.text_muted
+                        })
+                        .child("Trending")
+                        .on_click(move |_, window, cx| {
+                            trending_this
+                                .update(cx, |view, cx| {
+                                    view.search_gifs("", window, cx);
+                                })
+                                .ok();
+                        }),
+                )
+                .child(
+                    div()
+                        .id("huginn-gif-tab-search")
+                        .debug_selector(|| "huginn-gif-tab".to_owned())
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(if tab == GifTab::Search {
+                            theme.accent
+                        } else {
+                            theme.text_muted
+                        })
+                        .child("Search")
+                        .on_click(move |_, window, cx| {
+                            search_input_for_tab.update(cx, |input, _cx| {
+                                input.focus(window);
+                            });
+                        }),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child("GIFs load from the provider and reveal your IP."),
+                ),
+        );
+
+        match self.chat.gif().status() {
+            GifStatus::Idle | GifStatus::Loading => {
+                panel = panel.child(
+                    div()
+                        .id("huginn-gif-loading")
+                        .debug_selector(|| "huginn-gif-loading".to_owned())
+                        .py_2()
+                        .text_sm()
+                        .text_color(theme.text_muted)
+                        .child("Loading GIFs…"),
+                );
+            }
+            GifStatus::Error { message } => {
+                let retry_this = this.clone();
+                let retry_query = self.chat.gif().query().to_owned();
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .py_2()
+                        .child(
+                            div()
+                                .id("huginn-gif-error")
+                                .debug_selector(|| "huginn-gif-error".to_owned())
+                                .flex_1()
+                                .text_sm()
+                                .text_color(theme.danger)
+                                .child(message.clone()),
+                        )
+                        .child(
+                            Button::new("Retry")
+                                .variant(crate::components::button::ButtonVariant::Secondary)
+                                .on_click(move |_, window, cx| {
+                                    let query = retry_query.clone();
+                                    retry_this
+                                        .update(cx, |view, cx| {
+                                            view.search_gifs(&query, window, cx);
+                                        })
+                                        .ok();
+                                }),
+                        ),
+                );
+            }
+            GifStatus::Ready if self.chat.gif().items().is_empty() => {
+                panel = panel.child(
+                    div()
+                        .id("huginn-gif-empty")
+                        .debug_selector(|| "huginn-gif-empty".to_owned())
+                        .py_2()
+                        .text_sm()
+                        .text_color(theme.text_muted)
+                        .child("No GIFs found."),
+                );
+            }
+            GifStatus::Ready => {
+                let mut grid = div()
+                    .id("huginn-gif-results")
+                    .debug_selector(|| "huginn-gif-results".to_owned())
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .max_h(px(210.0))
+                    .overflow_y_scroll();
+                for (index, item) in self.chat.gif().items().iter().enumerate() {
+                    let item_for_click = item.clone();
+                    let select_this = this.clone();
+                    let fallback_color = theme.text_muted;
+                    let label = item.title.clone().unwrap_or_else(|| "GIF".to_owned());
+                    grid = grid.child(
+                        div()
+                            .id(SharedString::from(format!("huginn-gif-result-{index}")))
+                            .debug_selector(|| "huginn-gif-result".to_owned())
+                            .w(px(150.0))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .p_1()
+                            .rounded_md()
+                            .bg(theme.content)
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .h(px(96.0))
+                                    .w_full()
+                                    .overflow_hidden()
+                                    .rounded_md()
+                                    .child(
+                                        img(item.preview_url.clone())
+                                            .size_full()
+                                            .object_fit(ObjectFit::Cover)
+                                            .with_fallback(move || {
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(fallback_color)
+                                                    .child("Preview unavailable")
+                                                    .into_any_element()
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.text_muted)
+                                    .truncate()
+                                    .child(label),
+                            )
+                            .on_click(move |_, _, cx| {
+                                let item = item_for_click.clone();
+                                select_this
+                                    .update(cx, |view, cx| view.select_gif(item, cx))
+                                    .ok();
+                            }),
+                    );
+                }
+                panel = panel.child(grid);
+            }
+        }
+
+        let mut footer = div().flex().items_center().gap_2();
+        if let Some(attribution) = self.chat.gif().attribution() {
+            footer = footer.child(
+                div()
+                    .id("huginn-gif-attribution")
+                    .debug_selector(|| "huginn-gif-attribution".to_owned())
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child(attribution.to_owned()),
+            );
+        }
+        footer = footer.child(div().flex_1());
+        if self.chat.gif().next().is_some() {
+            let more_this = this.clone();
+            footer = footer.child(
+                Button::new("Load more")
+                    .variant(crate::components::button::ButtonVariant::Secondary)
+                    .on_click(move |_, window, cx| {
+                        more_this
+                            .update(cx, |view, cx| view.load_more_gifs(window, cx))
+                            .ok();
+                    }),
+            );
+        }
+        panel.child(footer)
+    }
+
+    fn render_selected_gif_chip(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let Some(item) = self.chat.selected_gif().cloned() else {
+            return div().into_any_element();
+        };
+        let this = cx.weak_entity();
+        let fallback_color = theme.text_muted;
+        let label = item.title.clone().unwrap_or_else(|| "GIF".to_owned());
+        div()
+            .id("huginn-gif-selected")
+            .debug_selector(|| "huginn-gif-selected".to_owned())
+            .flex()
+            .items_center()
+            .gap_2()
+            .max_w(px(320.0))
+            .p_1()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface)
+            .child(
+                div()
+                    .w(px(64.0))
+                    .h(px(48.0))
+                    .overflow_hidden()
+                    .rounded_sm()
+                    .child(
+                        img(item.preview_url.clone())
+                            .size_full()
+                            .object_fit(ObjectFit::Cover)
+                            .with_fallback(move || {
+                                div()
+                                    .text_xs()
+                                    .text_color(fallback_color)
+                                    .child("GIF")
+                                    .into_any_element()
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.text)
+                            .truncate()
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .child("Ready to send"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("huginn-gif-selected-remove")
+                    .debug_selector(|| "huginn-gif-selected-remove".to_owned())
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child("×")
+                    .on_click(move |_, _, cx| {
+                        this.update(cx, |view, cx| view.clear_selected_gif(cx)).ok();
+                    }),
+            )
+            .into_any_element()
+    }
+
     fn render_composer(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let editing = self.chat.editing().map(str::to_owned);
         let mut composer = div()
@@ -2120,6 +2732,10 @@ impl ShellView {
             );
         }
 
+        if self.chat.selected_gif().is_some() {
+            composer = composer.child(self.render_selected_gif_chip(theme, cx));
+        }
+
         if !self.chat.uploads().is_empty() {
             let this = cx.weak_entity();
             let mut uploads = div()
@@ -2155,21 +2771,33 @@ impl ShellView {
         let send_label = if editing.is_some() { "Save" } else { "Send" };
         let this = cx.weak_entity();
         let input = self.composer.clone();
+        let mut actions = div()
+            .flex()
+            .items_end()
+            .gap_2()
+            .child(div().flex_1().min_w_0().child(self.composer.clone()));
+        if editing.is_none() {
+            let gif_this = this.clone();
+            actions = actions.child(
+                Button::new("GIF")
+                    .variant(crate::components::button::ButtonVariant::Secondary)
+                    .on_click(move |_, window, cx| {
+                        gif_this
+                            .update(cx, |view, cx| view.open_gif_picker(window, cx))
+                            .ok();
+                    }),
+            );
+        }
         composer.child(
-            div()
-                .flex()
-                .items_end()
-                .gap_2()
-                .child(div().flex_1().min_w_0().child(self.composer.clone()))
-                .child(Button::new(send_label).on_click(move |_, window, cx| {
-                    let value = input.read(cx).value().to_owned();
-                    this.update(cx, |view, cx| {
-                        if view.submit_composer(&value, window, cx) {
-                            view.composer.update(cx, |input, cx| input.clear(cx));
-                        }
-                    })
-                    .ok();
-                })),
+            actions.child(Button::new(send_label).on_click(move |_, window, cx| {
+                let value = input.read(cx).value().to_owned();
+                this.update(cx, |view, cx| {
+                    if view.submit_composer(&value, window, cx) {
+                        view.composer.update(cx, |input, cx| input.clear(cx));
+                    }
+                })
+                .ok();
+            })),
         )
     }
 
@@ -2624,6 +3252,7 @@ impl Render for ShellView {
                 view.emit_selected_channel(window, cx);
             }))
             .on_action(cx.listener(|view, _: &ToggleMembers, _, cx| view.toggle_members(cx)))
+            .on_action(cx.listener(|view, _: &DismissOverlay, _, cx| view.dismiss_overlay(cx)))
             .on_action(cx.listener(|view, _: &PasteImage, window, cx| view.paste_image(window, cx)))
             .on_drop::<ExternalPaths>(cx.listener(|view, paths: &ExternalPaths, window, cx| {
                 view.upload_paths(paths.paths(), window, cx)
@@ -3356,5 +3985,198 @@ mod tests {
         let (_view, cx) = cx.add_window_view(|_, cx| ShellView::new(empty, cx));
         redraw(cx);
         assert!(cx.debug_bounds("huginn-empty-no-channels").is_some());
+    }
+
+    fn view_gif_item() -> crate::chat::GifItem {
+        crate::chat::GifItem {
+            provider: "klipy".to_owned(),
+            provider_id: "gif-1".to_owned(),
+            title: Some("Excited".to_owned()),
+            url: "https://static.klipy.test/full.gif".to_owned(),
+            preview_url: "https://static.klipy.test/preview.jpg".to_owned(),
+            width: 320,
+            height: 180,
+            rating: None,
+        }
+    }
+
+    fn view_gif_embed() -> ChatEmbed {
+        ChatEmbed::gif(&view_gif_item())
+    }
+
+    #[gpui::test]
+    fn gif_picker_searches_selects_and_sends_an_embed(cx: &mut gpui::TestAppContext) {
+        let intents = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = intents.clone();
+        let channel = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = ShellView::new(chat_state(), cx);
+            let captured = captured.clone();
+            view.set_intent_handler(move |intent, _, _| {
+                captured.lock().expect("intents").push(intent);
+            });
+            view
+        });
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.begin_chat_channel(channel, cx);
+            view.set_chat_history(Vec::new(), false, None, cx);
+        });
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.open_gif_picker(window, cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-gif-picker").is_some());
+        assert!(intents
+            .lock()
+            .expect("intents")
+            .iter()
+            .any(|intent| matches!(
+                intent,
+                ShellIntent::GifSearch { tab: GifTab::Trending, query, cursor: None }
+                    if query.is_empty()
+            )));
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.apply_gif_results(
+                vec![view_gif_item()],
+                Some("2".to_owned()),
+                "Powered by KLIPY".to_owned(),
+                false,
+                cx,
+            );
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-gif-result").is_some());
+        assert!(cx.debug_bounds("huginn-gif-attribution").is_some());
+        assert!(intents
+            .lock()
+            .expect("intents")
+            .iter()
+            .all(|intent| !matches!(intent, ShellIntent::SendMessage { .. })));
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.select_gif(view_gif_item(), cx);
+        });
+        redraw(cx);
+        assert!(!view.read_with(cx, |view, _| view.chat().gif().is_open()));
+        assert!(cx.debug_bounds("huginn-gif-selected").is_some());
+
+        cx.update_window_entity(&view, |view, window, cx| {
+            assert!(view.submit_composer("", window, cx));
+        });
+        let intents = intents.lock().expect("intents");
+        assert!(intents.iter().any(|intent| matches!(
+            intent,
+            ShellIntent::SendMessage { content, embeds, .. }
+                if content.is_empty()
+                    && embeds.len() == 1
+                    && embeds[0].kind == "gif"
+                    && embeds[0].provider.as_deref() == Some("klipy")
+        )));
+        assert!(view.read_with(cx, |view, _| view.chat().selected_gif().is_none()));
+        assert_eq!(
+            view.read_with(cx, |view, _| view
+                .chat()
+                .messages()
+                .last()
+                .map(|message| message.embeds.len())),
+            Some(1)
+        );
+    }
+
+    #[gpui::test]
+    fn gif_embeds_honor_autoplay_and_reveal(cx: &mut gpui::TestAppContext) {
+        let channel = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let (view, cx) = cx.add_window_view(|_, cx| ShellView::new(chat_state(), cx));
+        let mut message = chat_message(
+            "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "",
+        );
+        message.embeds = vec![view_gif_embed()];
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.set_gif_autoplay(false);
+            view.begin_chat_channel(channel, cx);
+            view.set_chat_history(vec![message.clone()], false, None, cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-gif-placeholder").is_some());
+        assert!(!view.read_with(cx, |view, _| view
+            .chat()
+            .is_gif_revealed("msg_01ARZ3NDEKTSV4RRFFQ69G5FAV", 0)));
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.reveal_gif("msg_01ARZ3NDEKTSV4RRFFQ69G5FAV", 0, cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-gif-embed").is_some());
+        assert!(view.read_with(cx, |view, _| view
+            .chat()
+            .is_gif_revealed("msg_01ARZ3NDEKTSV4RRFFQ69G5FAV", 0)));
+
+        let (_view, cx) = cx.add_window_view(|_, cx| ShellView::new(chat_state(), cx));
+        let mut message = chat_message(
+            "msg_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "",
+        );
+        message.embeds = vec![view_gif_embed()];
+        cx.update_window_entity(&_view, |view, _window, cx| {
+            view.begin_chat_channel(channel, cx);
+            view.set_chat_history(vec![message], false, None, cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-gif-embed").is_some());
+    }
+
+    #[gpui::test]
+    fn unknown_embeds_are_ignored(cx: &mut gpui::TestAppContext) {
+        let channel = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let (view, cx) = cx.add_window_view(|_, cx| ShellView::new(chat_state(), cx));
+        let mut message = chat_message(
+            "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "poll",
+        );
+        message.embeds = vec![ChatEmbed {
+            kind: "poll".to_owned(),
+            provider: None,
+            provider_id: None,
+            url: "https://example.test/poll".to_owned(),
+            preview_url: None,
+            width: None,
+            height: None,
+            title: Some("Poll".to_owned()),
+            rating: None,
+        }];
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.begin_chat_channel(channel, cx);
+            view.set_chat_history(vec![message], false, None, cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-gif-embed").is_none());
+        assert!(cx.debug_bounds("huginn-gif-placeholder").is_none());
+    }
+
+    #[gpui::test]
+    fn escape_closes_the_gif_picker(cx: &mut gpui::TestAppContext) {
+        cx.update(bind_shell_keys);
+        let (view, cx) = cx.add_window_view(|_, cx| ShellView::new(chat_state(), cx));
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.begin_chat_channel("chn_01ARZ3NDEKTSV4RRFFQ69G5FAV", cx);
+            view.set_chat_history(Vec::new(), false, None, cx);
+        });
+        redraw(cx);
+        cx.update(|window, cx| {
+            let focus = view.read(cx).focus_handle().clone();
+            window.focus(&focus);
+        });
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.open_gif_picker(window, cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-gif-picker").is_some());
+        cx.simulate_keystrokes("escape");
+        assert!(!view.read_with(cx, |view, _| view.chat().gif().is_open()));
     }
 }

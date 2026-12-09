@@ -25,7 +25,7 @@ Normative reminders:
 - [x] **Task 2 — Embeds and picker model.**
   Carry `Vec<ChatEmbed>` on `ChatMessage` and add a pure `GifPickerState` to `ChatState`: open/close, tab (trending/search), query, loading/ready/error/empty status, items, next cursor, provider attribution, selected GIF chip, and per-message "revealed" state for non-autoplay. Add a pure `ChatEmbed::gif` constructor and a `GifItem` view type. Extend `ShellIntent::SendMessage` with embeds and gate sends on content, attachments, or a selected GIF. Tests cover picker transitions, selection/clearing, embed construction, send gating, and reveal state.
 
-- [ ] **Task 3 — GIF picker and embed UI.**
+- [x] **Task 3 — GIF picker and embed UI.**
   Add a composer GIF button that opens a picker panel with a `Search KLIPY` input, Trending/Search tabs, a responsive thumbnail grid, loading/error/empty states, attribution, and a selected-GIF chip. Render `gif` embeds under message content: autoplay with `img(url)` when enabled, otherwise a titled placeholder with a Load button. Unknown embed types are ignored, images have an aspect-ratio cap and fallback, and the picker closes on select or Escape/×. Tests cover opening, search intent, result rendering, selection, selected chip, embed rendering, autoplay placeholder/reveal, and unknown embed types.
 
 - [ ] **Task 4 — App configuration and provider orchestration.**

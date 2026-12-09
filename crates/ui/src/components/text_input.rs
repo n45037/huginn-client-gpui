@@ -265,6 +265,16 @@ impl TextInput {
         &self.buffer
     }
 
+    /// Replaces the placeholder text.
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
     /// Replaces the value and moves the caret to the end.
     pub fn set_value(&mut self, value: impl Into<String>, cx: &mut Context<Self>) {
         self.buffer.set_value(value);

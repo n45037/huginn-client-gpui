@@ -278,6 +278,19 @@ impl GifPickerState {
         self.attribution = None;
     }
 
+    /// Starts loading the next page without clearing the visible results.
+    pub fn begin_page(&mut self) {
+        self.status = GifStatus::Loading;
+        self.next = None;
+    }
+
+    /// Marks a pagination request while keeping the current page visible.
+    pub fn begin_more(&mut self) {
+        self.open = true;
+        self.status = GifStatus::Loading;
+        self.next = None;
+    }
+
     /// Applies one provider page.
     pub fn apply_results(
         &mut self,
@@ -897,6 +910,16 @@ impl ChatState {
         self.gif.begin_load(tab, query);
     }
 
+    /// Starts loading the next GIF page without clearing the visible results.
+    pub fn begin_gif_page(&mut self) {
+        self.gif.begin_page();
+    }
+
+    /// Requests the next page without clearing the current results.
+    pub fn begin_gif_more(&mut self) {
+        self.gif.begin_more();
+    }
+
     /// Applies a provider page.
     pub fn apply_gif_results(
         &mut self,
@@ -940,6 +963,11 @@ impl ChatState {
             || self.gif.selected().is_some()
     }
 
+    /// Revealed GIF keys in `message_id:index` form.
+    pub fn revealed_gifs(&self) -> &[String] {
+        &self.revealed_gifs
+    }
+
     /// Whether a GIF embed has been explicitly revealed in a message.
     pub fn is_gif_revealed(&self, message_id: &str, index: usize) -> bool {
         let key = gif_reveal_key(message_id, index);
@@ -952,6 +980,11 @@ impl ChatState {
         if !self.revealed_gifs.contains(&key) {
             self.revealed_gifs.push(key);
         }
+    }
+
+    /// The reveal keys for GIFs explicitly loaded in the timeline.
+    pub fn revealed_gif_keys(&self) -> &[String] {
+        &self.revealed_gifs
     }
 
     /// Adds one to an existing reaction or creates it for the current user.
