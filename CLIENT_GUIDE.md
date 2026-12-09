@@ -144,12 +144,67 @@ as private material never reaches disk in plaintext.
 
 ## 4. Discovery: well-known, flock, direct URL, invites
 
-**Pending (C07).** Will cover:
+**Nest discovery.** Before authenticating to a nest, fetch
+`https://<nest>/.well-known/huginn` and validate it. The document carries the
+nest ID and public URL, the Ed25519 key (when it registers with flocks), REST
+`api.versions`/`api.base_url`, gateway `gateway.versions`/`gateway.url`, open
+feature flags, optional limits, and optional search tags/software. Choose the
+highest common REST and gateway version before touching credentials. The
+advertised REST/gateway origins must match the origin the user entered; a
+cross-origin document is rejected. Direct nest URLs and invite-code joins must
+work with zero flocks configured.
 
-- Fetching `/.well-known/huginn` from a nest.
-- Flock search and how a client treats flock results as untrusted.
-- Adding a nest by direct URL with zero flocks configured.
-- Invite links and their validation.
+**Flock discovery.** A flock serves
+`/.well-known/huginn-flock.json` with `spec_version`, public flock metadata,
+`api.versions` (highest first), `api.base_url`, open feature flags, and optional
+limits. v1 flocks expose `v1` REST and are independent directories.
+
+Search is `GET {api.base_url}/nests` with these optional parameters:
+
+- `q` — case-insensitive text over listing name and description (1–200 chars).
+- `tag` — repeatable; every supplied tag must match.
+- `feature` — repeatable; every supplied flag must be true.
+- `api_version` — required REST version such as `v1`.
+- `sort` — `name` (default), `last_seen`, or `created`.
+- `limit` — 1–100, default 50.
+- `cursor` — opaque cursor from the previous page.
+
+Listings include `nest_id`, canonical `url`, name/description/icon, tags,
+`spec_version`, `public_key`, API/gateway snapshots, feature flags, limits,
+software, status (`listed`/`unreachable`; `delisted` is admin-only), and
+timestamps. Treat all of it as a hint:
+
+- Query every configured flock; merge and deduplicate by nest ID.
+- Show which flock supplied a result and whether it is unreachable.
+- A failed flock must not hide results from another flock or block direct URLs.
+- A listing's `api`, `gateway`, and `public_key` snapshots are never a substitute
+  for a fresh nest well-known fetch over TLS. Use the listing `url` only to
+  start a normal direct connection.
+
+**Invites.** The pinned protocol defines no invite URL/link format and no invite
+management endpoint. The only normative redemption path is the `invite_code`
+field on `POST /api/v1/auth/register`. A client can accept a nest URL plus an
+invite code and carry the code into the account step. Keep these responses
+distinct:
+
+- `403 registration_closed` — the nest requires an invite; ask for one.
+- `403 invalid_invite` — unknown, expired, exhausted, or revoked; do not retry.
+- `403 forbidden` — the identity may be banned; do not retry.
+- `404 not_registered` — expected first step; continue to registration.
+
+An invite is consumed only when registration succeeds, so a failed attempt may
+be retried with the same code.
+
+**Implementation choices in this client.** `huginn-api::FlockClient` validates
+flock URLs, refuses redirects, pins the advertised API origin, negotiates `v1`,
+and exposes typed search. The client stores flock URLs in
+`[discovery] flocks` (or `HUGINN_FLOCKS`, comma-separated) and persists runtime
+additions in local settings so they survive restart. Onboarding queries all
+flocks concurrently; partial failures remain visible as per-flock health while
+successful results stay usable. Selecting a result runs the normal direct nest
+discovery and authentication path. The invite field on the connect step is
+reused and prefilled on the account step, and a pending invite is stored with
+the connected nest until registration finishes.
 
 ## 5. Authentication and token refresh
 
@@ -504,7 +559,7 @@ metadata, feature flags, limits, and the no-common-version screen.
 
 ## 15. Reconnect, offline, and error UX
 
-**Partially implemented (C03–C06).** The reference shell has explicit
+**Partially implemented (C03–C07).** The reference shell has explicit
 connection states — online, connecting, reconnecting, offline, and incompatible
 — with a banner for every non-online state, and separate empty, loading, and
 error content. The gateway reconnects with exponential backoff and resume, and
@@ -512,9 +567,12 @@ maps terminal closes to an error state. Sends are optimistic, persist to the
 outbox, and retry with capped backoff while online; `resumed: false` triggers a
 channel and history refetch. A full resync also clears advisory presence,
 typing, and unread counts, then reloads members and roles from REST. Typing
-indicators expire without requiring another event. Terminal `4002`/`4010`
-closes show a session-expired error, but the re-authentication screen remains
-pending (C12).
+indicators expire without requiring another event. Discovery keeps direct
+connection available when every flock is down, shows per-flock failures next to
+successful search results, and distinguishes `registration_closed`,
+`invalid_invite`, `forbidden`, incompatible versions, and unreachable nests.
+Terminal `4002`/`4010` closes show a session-expired error, but the
+re-authentication screen remains pending (C12).
 
 ## 16. Security requirements
 
@@ -547,6 +605,8 @@ Current mapping:
 | Keychain and encrypted vault | `crates/identity/src/storage/` |
 | Identity and session records | `crates/identity/src/storage/vault.rs` |
 | Well-known and auth wire types | `crates/api/src/protocol/` |
+| Flock well-known, listing, and search types | `crates/api/src/protocol/flock.rs` |
+| Flock discovery and search client | `crates/api/src/flock.rs` |
 | REST transport, errors, URL validation | `crates/api/src/{client,error,validation}.rs` |
 | Version negotiation | `crates/api/src/version.rs` |
 | Login-or-register flow | `crates/api/src/session.rs` |
@@ -558,6 +618,8 @@ Current mapping:
 | Chat list, composer, and message actions | `crates/ui/src/views/shell.rs` |
 | Member column, profile card, typing row | `crates/ui/src/views/shell.rs` |
 | Chat worker, hydration, outbox retry | `crates/app/src/chat.rs` |
+| Discovery and invite state | `crates/ui/src/discovery.rs` |
+| Flock search and join orchestration | `crates/app/src/onboarding.rs` |
 | Gateway frames and token redaction | `crates/api/src/protocol/gateway.rs` |
 | Gateway connection, heartbeat, resume | `crates/gateway/src/{client,heartbeat,session}.rs` |
 | Backoff, sequencing, close policy | `crates/gateway/src/{backoff,sequence,close}.rs` |

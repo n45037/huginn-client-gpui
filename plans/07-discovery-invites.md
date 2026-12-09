@@ -1,6 +1,6 @@
 # C07 — Discovery and invites
 
-Status: in progress
+Status: complete
 Goal: search public nests across one or more configured flocks, keep direct nest URLs and invite-code joins working with zero flocks, carry an invite code into registration, and present clear expired/banned/incompatible/unreachable states.
 Prerequisites: C06 complete and `make check` green.
 Read first: `AGENTS.md`, `docs/PLAN.md`, this file, `docs/PROGRESS.md`, `docs/architecture.md`, `docs/security.md`, `spec/docs/flock.md` §1–§3 and §9, `spec/docs/conventions.md` §7.4, the nest OpenAPI auth/register surface, and the flock well-known/listing/search schemas.
@@ -31,7 +31,7 @@ Normative reminders:
 - [x] **Task 4 — App orchestration and join errors.**
   Load configured flocks at startup, query them in parallel with a bounded result merge, discover/save added flocks, and connect to selected nests through the existing direct-connect path. Store the pending invite on the connected nest, use it during registration, and map `registration_closed`, `invalid_invite`, `forbidden`, incompatible versions, and unreachable flocks/nests to clear UI messages. Tests use mock flock/nest servers for search merge, direct fallback, invite redemption, incompatible, banned, and invalid-invite paths.
 
-- [ ] **Task 5 — Docs and verification.**
+- [x] **Task 5 — Docs and verification.**
   Fill `CLIENT_GUIDE.md` §4, §15, and the reference map; update `docs/PLAN.md`, `docs/architecture.md`, and `docs/PROGRESS.md`. Run `make check`, smoke-test the app process, and record remaining stubs: attachments, GIFs, voice, and settings are later chunks. Stop before C08.
 
 ## Acceptance criteria
@@ -45,9 +45,15 @@ Normative reminders:
 
 ## Verification
 
-- `make check` — green locally on macOS arm64.
-- Targeted tests recorded per task in the hand-off.
-- Process smoke test — the app starts, stays alive, and logs no panic.
+- `make check` — green locally on macOS arm64; 329 tests, 1 ignored.
+- `cargo test -p huginn-api` — 94 passed, including flock discovery/search.
+- `cargo test -p huginn-ui` — 110 passed, including discovery and onboarding.
+- `cargo test -p huginn-client` — 45 passed, including config persistence,
+  flock search merge, direct connect, and invite error mapping.
+- `cargo test -p huginn-store` — 15 passed.
+- `cargo test -p huginn-gateway` — 25 unit plus 5 loopback tests.
+- Process smoke test — `target/debug/huginn-client` stayed alive for six
+  seconds with a file key store and a temporary data directory; no panic.
 - `git status` clean after the final task commit.
 
 ## Stop rule

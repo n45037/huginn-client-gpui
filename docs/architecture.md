@@ -1,10 +1,10 @@
 # Architecture
 
-Status: C06. The crate boundaries and runtime rules below are stable. Identity,
-secure storage, discovery, authentication, onboarding, the community shell, the
-gateway client, the SQLite cache, text chat, members, roles, presence, typing,
-and advisory unread badges are implemented; discovery UI, attachments, media,
-and voice are not.
+Status: C07. The crate boundaries and runtime rules below are stable. Identity,
+secure storage, nest and flock discovery, authentication, onboarding, the
+community shell, the gateway client, the SQLite cache, text chat, members,
+roles, presence, typing, advisory unread badges, multi-flock search, and
+invite-code joins are implemented; attachments, media, and voice are not.
 
 ## Goals
 
@@ -61,6 +61,23 @@ depend on `huginn-ui`.
 
 See [`adr/0002-tokio-gpui-bridge.md`](adr/0002-tokio-gpui-bridge.md) for the
 decision and the rules that keep it safe.
+
+## Discovery and flocks
+
+`huginn-api` owns the nest well-known client and the flock well-known/search
+client. Both validate untrusted documents, never follow redirects, require WSS
+or loopback for the gateway, and pin API URLs to the discovery origin. A flock
+listing is treated as a hint: only its canonical nest URL is used, and the app
+re-runs nest discovery, version negotiation, and authentication before trusting
+it.
+
+Configured flocks come from `[discovery] flocks` or `HUGINN_FLOCKS` and are
+persisted in local settings when added at runtime. Onboarding queries every
+configured flock concurrently and merges results by nest ID, keeping per-flock
+health so one failing directory does not hide another's results. Direct nest
+URLs and invite-code joins work with zero flocks. An invite code is carried with
+the pending connected nest and included in registration; it is not a protocol
+URL or a separate endpoint.
 
 ## Gateway client
 

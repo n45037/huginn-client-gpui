@@ -1,6 +1,6 @@
 # PLAN.md — Huginn Client
 
-Status: C06 complete; C07 next
+Status: C07 complete; C08 next
 Updated: 2026-12-09
 Repository: `huginn-client`
 
@@ -296,7 +296,7 @@ Maintenance:
 | C04 Gateway client | complete | `plans/04-gateway.md` |
 | C05 Text chat | complete | `plans/05-text-chat.md` |
 | C06 Members, presence, typing | complete | `plans/06-members-presence.md` |
-| C07 Discovery and invites | not started | `plans/07-discovery-invites.md` |
+| C07 Discovery and invites | complete | `plans/07-discovery-invites.md` |
 | C08 Attachments and reactions | not started | `plans/08-attachments-reactions.md` |
 | C09 GIF picker and provider integration | not started | `plans/09-gif-picker.md` |
 | C10 Voice | not started | `plans/10-voice.md` |
@@ -371,8 +371,13 @@ Create ADRs in `docs/adr/` for:
   grouped member column with role colors and presence dots, member profile
   card, typing indicator, advisory unread badges, gateway member/role/presence/
   typing application before acknowledgement, and full-resync resets.
+- C07 is complete: flock well-known/listing/search types and a validated
+  `FlockClient`, `[discovery]` multi-flock config plus persisted runtime
+  additions, a pure discovery model with merged/deduplicated results, onboarding
+  flock search with filters and partial failures, direct-URL and invite-code
+  joins, invite carry-over into registration, and actionable closed/invalid/
+  banned/incompatible/unreachable errors.
 - `make check` is green locally on macOS arm64. CI is green on macOS, Linux,
-  and Windows for C04; C05 and C06 CI results are pending at hand-off.
-- No discovery UI, invites, attachments, reactions, GIFs, voice, video, or
-  settings exist yet.
-- Next: create `plans/07-discovery-invites.md` from this index and start C07.
+  and Windows for C04; C05–C07 CI results are pending at hand-off.
+- No attachments, reactions, GIFs, voice, video, or settings exist yet.
+- Next: create `plans/08-attachments-reactions.md` from this index and start C08.
