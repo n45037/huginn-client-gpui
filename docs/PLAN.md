@@ -1,6 +1,6 @@
 # PLAN.md — Huginn Client
 
-Status: C03 complete; C04 next
+Status: C04 complete; C05 next
 Updated: 2026-12-09
 Repository: `huginn-client`
 
@@ -293,7 +293,7 @@ Maintenance:
 | C01 Foundation | complete | `plans/01-foundation.md` |
 | C02 Identity and onboarding | complete | `plans/02-identity-onboarding.md` |
 | C03 Shell and navigation | complete | `plans/03-shell-navigation.md` |
-| C04 Gateway client | not started | `plans/04-gateway.md` |
+| C04 Gateway client | complete | `plans/04-gateway.md` |
 | C05 Text chat | not started | `plans/05-text-chat.md` |
 | C06 Members, presence, typing | not started | `plans/06-members-presence.md` |
 | C07 Discovery and invites | not started | `plans/07-discovery-invites.md` |
@@ -357,8 +357,13 @@ Create ADRs in `docs/adr/` for:
   row components, rail/sidebar/main-pane/user-panel layout, responsive
   breakpoints, keyboard shortcuts, and the onboarding-to-shell hand-off. GPUI
   test support is enabled for window-level layout tests.
+- C04 is complete: gateway frame types, redacted access/resume tokens, jittered
+  reconnect backoff, sequence gating, heartbeat watchdog, close-code policy,
+  the Tokio WebSocket loop with resume, loopback tests, and app bootstrap that
+  refreshes tokens and maps gateway status into the shell banner.
 - `make check` is green locally on macOS arm64 and CI is green on macOS,
   Linux, and Windows.
-- No gateway, SQLite, chat, voice, video, or GIF behavior exists yet. The shell
-  has no live channels until C04/C05.
-- Next: create `plans/04-gateway.md` from this index and start C04.
+- No SQLite cache, chat, attachment, voice, video, or GIF behavior exists yet.
+  The shell still has no live channels until C05 hydrates it; gateway dispatches
+  are acknowledged and ignored.
+- Next: create `plans/05-text-chat.md` from this index and start C05.

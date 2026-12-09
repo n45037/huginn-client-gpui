@@ -234,14 +234,98 @@ never written to SQLite or logs.
 
 ## 6. REST conventions and error handling
 
-**Pending (C04).** Will cover request IDs, idempotency nonces, pagination
-cursors, retryable versus terminal errors, rate limits, and response decoding.
+**Partially implemented (C02).** REST requests use HTTPS (HTTP only on
+loopback), JSON bodies, and the pinned `/api/v1` base URL. Every non-2xx JSON
+response carries one error envelope with a stable lowercase `code`, a
+diagnostic `message` that clients must not parse or display, optional `details`,
+and a `request_id` matching `X-Request-Id`. Clients ignore unknown envelope
+fields and unknown codes, decide recovery from the HTTP status plus the known
+code, and honor `Retry-After` on `429`. The reference client validates URLs,
+does not follow redirects, bounds response bodies, and never logs tokens or
+response bodies. Cursor pagination, idempotency nonces for message sends, and
+the remaining list conventions are filled in by C05/C08.
 
 ## 7. Gateway lifecycle: hello, identify, ready, heartbeat, resume, dispatch
 
-**Pending (C04).** Will cover the full WebSocket lifecycle, heartbeat timing,
-session resume, sequence tracking, unknown-event handling, and reconnect
-backoff.
+**Protocol requirements.** The gateway URL comes from `/.well-known/huginn`
+(`gateway.url`) and its versions from `gateway.versions`. Use WSS; plain WS is
+allowed only for loopback development. Authentication happens only in
+`IDENTIFY`. Never put an access token or resume token in the WebSocket URL,
+subprotocol, cookies, or handshake headers. Every frame is one UTF-8 JSON text
+frame; binary frames are not used in v1.
+
+1. Open the socket. Send nothing until `HELLO` arrives.
+2. `HELLO` must arrive within 5 seconds. It carries `gateway_version`,
+   `heartbeat_interval_ms`, `heartbeat_timeout_ms`, `max_payload_bytes`,
+   `resume_window_ms`, and `server_time`. Read the policy from every
+   connection; do not cache it. If the advertised version is unsupported,
+   close with `1000` and show an upgrade requirement instead of retrying in a
+   loop.
+3. Send `IDENTIFY` within 10 seconds of `HELLO`. Include the REST access token,
+   the selected gateway version, optional advisory capabilities, and an
+   optional `resume_token`. Use the highest version the client supports that
+   the nest advertised.
+4. Wait for `READY`. It carries the authenticated user, negotiated version,
+   session ID (diagnostics only, not a credential), heartbeat policy, resume
+   token and expiry, `resumed`, and the current `last_seq`. Do not process any
+   `DISPATCH` before `READY`.
+
+**Heartbeats.** The gateway sends `HEARTBEAT` with the latest sequence. The
+client answers with `ack_seq`, the highest sequence it has processed, within
+`heartbeat_timeout_ms`. Acknowledgements must never move backwards. A client
+may also send a heartbeat acknowledgement at any time, at most once per second.
+Acknowledge only after the event is processed or persisted — the acknowledgement
+defines the resume point. Treat one heartbeat interval plus one timeout without
+any server frame as a dead connection and reconnect with resume.
+
+**Dispatch.** Each `DISPATCH` has a positive `seq` scoped to one user stream.
+Sequences increase by exactly one and never reset or repeat. Apply events in
+order. Ignore duplicates and any sequence below the expected value. If `seq` is
+greater than expected, do not apply it: stop, reconnect with the resume token,
+or refetch state through REST. Unknown event types are ignored but still advance
+the processed sequence, because the envelope is open and v1 is additive-only.
+
+**Resume and reconnect.** Every `READY` issues a new resume token and
+invalidates the previous one. To resume, reconnect, complete `HELLO`, and send
+`IDENTIFY` with the latest token. `READY.resumed == true` means replay follows
+from the last acknowledged sequence. `READY.resumed == false` is a successful
+fresh session; discard state that depends on missed events and refetch through
+REST. There is no separate `RESUME`, `RESUMED`, `HEARTBEAT_ACK`, or
+`INVALID_SESSION` opcode in v1.
+
+Reconnect with exponential backoff and jitter, starting at 1 second and capping
+at 60 seconds. Refresh the REST access token through `/api/v1/auth/refresh`
+before reconnecting when the token is expired; do not send a new `IDENTIFY` on
+the same socket.
+
+**Close codes.** `4002` and `4010` require re-authentication and must not be
+auto-retried. `4001` means an unsupported version; show an upgrade path.
+`4000`, `4003`, `1009`, and unknown `4xxx` codes are not hot-looped. `4004`,
+`4008`, and `4011` reconnect with backoff and resume. `4009` waits at least 10
+seconds before retrying. `1001` and `1011` reconnect with backoff. A normal
+`1000` close is not automatically retried unless the user asked to reconnect.
+Unknown `4xxx` codes are treated as non-retryable until the client upgrades or
+re-authenticates.
+
+**Implementation choices in this client.** `huginn-api` owns the v1 frame
+types and redacted token wrapper; `huginn-gateway` owns the socket task,
+sequence gate, heartbeat watchdog, close policy, backoff, and in-memory resume
+state. The controller exposes an event channel and an acknowledgement handle to
+the app. The app refreshes an access token that expires within 60 seconds,
+rediscovers the gateway URL and negotiated version, then starts the controller
+after the shell opens. For C04 the app acknowledges each dispatch immediately
+because no cache exists yet; C05 must move the acknowledgement after the SQLite
+commit. Resume state is process-local until the cache chunk persists it.
+
+**Common mistakes.**
+
+- Putting the access token in the WebSocket URL or handshake headers.
+- Assuming heartbeat policy is stable across connections.
+- Acknowledging a dispatch on receipt instead of after processing/persistence.
+- Applying an event after a sequence gap, or renumbering a replay.
+- Inventing a resume opcode or treating `resumed: false` as an error.
+- Tight-looping reconnect on authentication, version, or unknown `4xxx` closes.
+
 
 ## 8. Local state and cache model
 
@@ -281,11 +365,13 @@ metadata, feature flags, limits, and the no-common-version screen.
 
 ## 15. Reconnect, offline, and error UX
 
-**Partially implemented (C03).** The reference shell has explicit connection
-states — online, connecting, reconnecting, offline, and incompatible — with a
-banner for every non-online state, and separate empty, loading, and error
-content. The gateway retry policy, resume behavior, and offline outbox remain
-pending (C04/C05).
+**Partially implemented (C03/C04).** The reference shell has explicit
+connection states — online, connecting, reconnecting, offline, and incompatible
+— with a banner for every non-online state, and separate empty, loading, and
+error content. The gateway reconnects with exponential backoff and resume, and
+maps terminal closes to an error state. The offline outbox, queued sends,
+message resync after `resumed: false`, and re-authentication screen remain
+pending (C05/C12).
 
 ## 16. Security requirements
 
@@ -321,6 +407,10 @@ Current mapping:
 | REST transport, errors, URL validation | `crates/api/src/{client,error,validation}.rs` |
 | Version negotiation | `crates/api/src/version.rs` |
 | Login-or-register flow | `crates/api/src/session.rs` |
+| Gateway frames and token redaction | `crates/api/src/protocol/gateway.rs` |
+| Gateway connection, heartbeat, resume | `crates/gateway/src/{client,heartbeat,session}.rs` |
+| Backoff, sequencing, close policy | `crates/gateway/src/{backoff,sequence,close}.rs` |
+| Gateway bootstrap and shell status | `crates/app/src/gateway.rs` |
 | Shell navigation and layout state | `crates/ui/src/shell.rs` |
 | Shell view, keyboard actions | `crates/ui/src/views/shell.rs` |
 | Connection banner and channel row | `crates/ui/src/components/{connection_banner,channel_item}.rs` |

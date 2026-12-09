@@ -1,8 +1,8 @@
 # Architecture
 
-Status: C03. The crate boundaries and runtime rules below are stable. Identity,
-secure storage, discovery, authentication, onboarding, and the community shell
-are implemented; the gateway, cache, chat, and media are not.
+Status: C04. The crate boundaries and runtime rules below are stable. Identity,
+secure storage, discovery, authentication, onboarding, the community shell, and
+the gateway client are implemented; the cache, chat, and media are not.
 
 ## Goals
 
@@ -59,6 +59,27 @@ depend on `huginn-ui`.
 
 See [`adr/0002-tokio-gpui-bridge.md`](adr/0002-tokio-gpui-bridge.md) for the
 decision and the rules that keep it safe.
+
+## Gateway client
+
+`huginn-gateway` runs one Tokio controller task per gateway stream. The task
+owns the WebSocket, waits for `HELLO`, sends `IDENTIFY`, applies `READY`, answers
+heartbeats, orders `DISPATCH` envelopes, and reconnects with a jittered
+exponential backoff. A `GatewaySessionStore` keeps the latest resume token and
+the highest acknowledged sequence for the life of the process.
+
+The app receives `GatewayEvent` values through a Tokio channel and applies them
+to the shell through a weak entity. `GatewayHandle` accepts monotonic
+acknowledgements and a clean stop. The controller rate-limits unsolicited
+heartbeat acknowledgements to one per second; a server heartbeat always gets a
+response.
+
+The app bootstrap loads the stored session off the foreground thread, refreshes
+an access token that expires within 60 seconds, rediscovers the gateway URL and
+negotiated version, persists the refreshed token pair, and starts the
+controller after the shell opens. Tokens never appear in the URL, handshake
+headers, logs, or error strings. Cross-restart resume persistence waits for the
+cache chunk.
 
 ## Data flow
 
@@ -127,6 +148,10 @@ Startup order in C03:
    shell a `SessionProfile`; the app replaces the window root with `ShellView`
    and focuses it so the navigation shortcuts work. The shell starts offline
    with the signed-in nest and no channels until the gateway and cache feed it.
+9. The gateway bootstrap loads the stored session, refreshes the access token
+   when it is near expiry, rediscovers the gateway URL and version, and starts
+   the gateway controller. Status events update the shell connection banner;
+   dispatch ordering and resume are handled by the controller.
 
 The SQLite cache, token refresh loop, and gateway connect join this sequence in
 later chunks.

@@ -1,6 +1,6 @@
 # C04 — Gateway client
 
-Status: in progress
+Status: complete
 Goal: connect the signed-in client to the nest gateway over WSS, complete the HELLO/IDENTIFY/READY handshake, answer heartbeats, apply sequenced dispatches, reconnect with exponential backoff and resume, and feed connection/event updates into the GPUI shell.
 Prerequisites: C03 complete and `make check` green.
 Read first: `AGENTS.md`, `docs/PLAN.md`, this file, `docs/PROGRESS.md`, `docs/architecture.md`, `docs/security.md`, `docs/adr/0002-tokio-gpui-bridge.md`, and the pinned gateway contract (`spec/docs/gateway.md`, `spec/docs/errors.md` §5, `spec/asyncapi/gateway.v1.yaml`, `spec/schemas/gateway/{hello,identify,ready,heartbeat,dispatch}.yaml`).
@@ -29,9 +29,9 @@ Normative reminders:
   Add a Tokio connection loop using `tokio-tungstenite` with rustls: connect, wait for `HELLO`, validate the selected version, send `IDENTIFY`, await `READY`, answer heartbeats, forward dispatches, detect liveness timeout, and reconnect with resume. Expose an event channel and a handle for acknowledgements and shutdown. Tests use a loopback fake gateway for handshake, heartbeat acknowledgement, resume after a drop, and terminal authentication failure.
 
 - [x] **Task 4 — App wiring and shell updates.**
-  Add an app-level gateway bootstrap that loads the stored session, refreshes an expired access token through REST before connecting, rediscovers the gateway URL and negotiated version, starts the gateway after the shell opens, acknowledges disptaches, and maps gateway status to the shell connection banner. Tests cover the expiry/refresh decision and status mapping without a live nest.
+  Add an app-level gateway bootstrap that loads the stored session, refreshes an expired access token through REST before connecting, rediscovers the gateway URL and negotiated version, starts the gateway after the shell opens, acknowledges dispatches, and maps gateway status to the shell connection banner. Tests cover the expiry/refresh decision and status mapping without a live nest.
 
-- [ ] **Task 5 — Docs and verification.**
+- [x] **Task 5 — Docs and verification.**
   Fill in `CLIENT_GUIDE.md` §7 (gateway lifecycle) and update §15, `docs/PLAN.md`, and `docs/PROGRESS.md`. Run `make check`, smoke-test the app process, and record remaining stubs: no SQLite cache, no channel/message hydration until C05, and no cross-restart resume persistence until the cache chunk. Stop before C05.
 
 ## Acceptance criteria
@@ -47,11 +47,17 @@ Normative reminders:
 
 ## Verification
 
-- `make check` — pending.
-- `cargo test -p huginn-api` — pending.
-- `cargo test -p huginn-gateway` — pending.
-- `cargo test -p huginn-client` — pending.
-- App smoke test — pending.
+- `make check` — green locally on macOS arm64; 228 tests, 1 ignored.
+- `cargo test -p huginn-api` — 58 passed, including 10 gateway frame tests.
+- `cargo test -p huginn-gateway` — 25 unit tests plus 5 loopback WebSocket
+  tests pass.
+- `cargo test -p huginn-client` — 29 passed.
+- `cargo test -p huginn-ui` — 76 passed.
+- Process smoke test — `target/debug/huginn-client` stayed alive for six
+  seconds in file key-store mode and produced no panic.
+- CI — pending at hand-off; the new gateway stack is the main cross-platform
+  risk.
+- `git status` clean after the final task commit.
 
 ## Stop rule
 
