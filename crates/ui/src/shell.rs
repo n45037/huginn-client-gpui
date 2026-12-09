@@ -88,6 +88,17 @@ impl ConnectionState {
     pub fn is_online(self) -> bool {
         matches!(self, Self::Online)
     }
+
+    /// One-line explanation shown in the banner.
+    pub fn detail(self) -> &'static str {
+        match self {
+            Self::Online => "Live updates are flowing.",
+            Self::Connecting => "Opening the gateway connection.",
+            Self::Reconnecting => "The connection was interrupted; retrying.",
+            Self::Offline => "Not connected to the nest.",
+            Self::Incompatible => "This client and the nest have no common protocol version.",
+        }
+    }
 }
 
 /// Main-pane load state.
@@ -781,5 +792,9 @@ mod tests {
             assert_eq!(connection.is_banner_visible(), visible);
         }
         assert_eq!(ConnectionState::default(), ConnectionState::Offline);
+        assert_eq!(
+            ConnectionState::Incompatible.detail(),
+            "This client and the nest have no common protocol version."
+        );
     }
 }

@@ -21,7 +21,7 @@ Normative reminders:
 - [x] **Task 2 — Shell components and theme tokens.**
   Add a reusable `ConnectionBanner` with online, connecting, reconnecting, offline, and incompatible states, plus a `ChannelItem` row with a text/voice/video/unknown glyph, selected state, hover state, and click intent. Add `rail` and `content` colors to `Theme` so the rail, sidebar, and main pane read as distinct layers in both palettes. Tests cover banner visibility/labels, accessible contrast on every new surface, channel kinds, and selected/hover behavior.
 
-- [ ] **Task 3 — Shell view layout and states.**
+- [x] **Task 3 — Shell view layout and states.**
   Build `ShellView` from the model: nest rail with selection indicator, room/channel sidebar with group headings, main pane header and body, bottom user panel, optional member column, and connection banner. Render explicit empty (no nest, no channels, no channel selected), loading, and error states. Compute responsive widths from the window viewport: rail 56–72 px, sidebar 190–240 px, members only when the window is wide enough. The view is presentational and performs no I/O. Tests use GPUI's test support to render the view, assert layout bounds at wide and compact widths, and verify that empty/error content is present.
 
 - [ ] **Task 4 — Keyboard shortcuts and app wiring.**

@@ -44,3 +44,4 @@ pub use shell::{
 };
 pub use theme::{Theme, ThemeMode};
 pub use views::onboarding::{OnboardingIntent, OnboardingPhase, OnboardingView};
+pub use views::shell::ShellView;

@@ -17,5 +17,7 @@
 //! Full-screen views composed from base components.
 
 pub mod onboarding;
+pub mod shell;
 
 pub use onboarding::{OnboardingIntent, OnboardingPhase, OnboardingView};
+pub use shell::ShellView;
