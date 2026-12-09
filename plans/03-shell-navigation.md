@@ -1,6 +1,6 @@
 # C03 — Shell and navigation
 
-Status: in progress
+Status: complete
 Goal: replace the post-auth placeholder with a native community shell that a user can navigate by mouse and keyboard, with a nest rail, room/channel sidebar, user panel, main pane, connection banner, responsive layout, and explicit empty, loading, and error states.
 Prerequisites: C02 complete and `make check` green.
 Read first: `AGENTS.md`, `docs/PLAN.md`, this file, `docs/PROGRESS.md`, `docs/architecture.md`, `docs/adr/0001-gpui-version.md`, `docs/adr/0002-tokio-gpui-bridge.md`, and the pinned spec for the shapes the shell will eventually display (`spec/schemas/nest/channel.yaml`, `spec/schemas/nest/room.yaml`, `spec/schemas/nest/nest-info.yaml`).
@@ -27,7 +27,7 @@ Normative reminders:
 - [x] **Task 4 — Keyboard shortcuts and app wiring.**
   Add GPUI actions and key bindings for previous/next channel (`alt-up` / `alt-down`), previous/next nest (`ctrl-alt-up` / `ctrl-alt-down`), and member-panel toggle (`ctrl-shift-m`). Route the onboarding `Continue` intent, carrying the signed-in profile, into `Window::replace_root` with the shell and focus the shell root. Keep the onboarding flow for first run and restored sessions. Tests cover action dispatch through the keymap and the onboarding intent payload.
 
-- [ ] **Task 5 — Docs and verification.**
+- [x] **Task 5 — Docs and verification.**
   Update `CLIENT_GUIDE.md` with the shell/navigation model, keyboard shortcuts, and the rule that channel hydration belongs to the gateway/cache chunks. Update `docs/PLAN.md` status and `docs/PROGRESS.md` hand-off, including the GPUI `test-support` dev-dependency and any platform risk. Run `make check` and smoke-test the app: complete or restore onboarding, enter the shell, switch nests/channels, and toggle members. Record remaining stubs (no live channel data until C04/C05, disabled add-nest/settings actions).
 
 ## Acceptance criteria
@@ -41,9 +41,17 @@ Normative reminders:
 
 ## Verification
 
-- `make check` — pending.
-- `cargo test -p huginn-ui` — pending.
-- App smoke test — pending.
+- `make check` — green locally on macOS arm64; 184 tests, 1 ignored.
+- `cargo test -p huginn-ui` — 76 passed.
+- `cargo test -p huginn-client` — 25 passed.
+- GPUI window tests — core panels, compact resize, status states, empty state,
+  and keyboard dispatch pass.
+- App test — `OnboardingIntent::Continue` replaces the root with `ShellView`.
+- Process smoke test — `target/debug/huginn-client` stayed alive for six
+  seconds in file key-store mode and produced no panic.
+- CI — pending at hand-off; the GPUI `test-support` feature is the main new
+  cross-platform risk.
+- `git status` clean after the final task commit.
 
 ## Stop rule
 

@@ -1,8 +1,8 @@
 # Architecture
 
-Status: C02. The crate boundaries and runtime rules below are stable. Identity,
-secure storage, discovery, authentication, and the first onboarding view are
-implemented; gateway, cache, chat, and media are not.
+Status: C03. The crate boundaries and runtime rules below are stable. Identity,
+secure storage, discovery, authentication, onboarding, and the community shell
+are implemented; the gateway, cache, chat, and media are not.
 
 ## Goals
 
@@ -92,19 +92,26 @@ rollback.
 
 - `theme` — color tokens and contrast helpers.
 - `components` — button, icon button, editable text input, input chrome,
-  avatar, badge, tooltip.
+  avatar, badge, tooltip, channel row, and connection banner.
+- `shell` — pure navigation, selection, layout, and connection state. No GPUI
+  rendering, network, or database access.
 - `views::onboarding` — welcome, recovery phrase, confirmation, vault
   passphrase, nest URL, registration, working, and signed-in states.
-- `root` — the C01 foundation view, kept for the shell chunk.
+- `views::shell` — nest rail, room/channel sidebar, main pane, user panel,
+  member column, connection banner, and responsive layout. It also owns the
+  GPUI keyboard actions and their bindings.
+- `root` — the static C01 foundation view. The app no longer uses it; removing
+  it is deferred.
 
 Components are presentational. They receive data and callbacks from the app
 crate and never fetch, persist, or decode protocol payloads. The onboarding view
 emits `OnboardingIntent` values and knows nothing about HTTP, keychains, or the
-protocol types.
+protocol types. The shell renders `ShellState` and reports selection changes;
+channel and member data are hydrated by later gateway and cache chunks.
 
 ## Configuration and startup
 
-Startup order in C02:
+Startup order in C03:
 
 1. Resolve platform paths, the TOML file, and environment overrides.
 2. Validate the theme and the `security.key_store` backend.
@@ -116,6 +123,10 @@ Startup order in C02:
    - file: show `CreatePassphrase` when the vault is absent, otherwise
      `UnlockVault`.
 7. Open the main GPUI window and install the onboarding intent handler.
+8. After authentication or a restored session, the signed-in screen hands the
+   shell a `SessionProfile`; the app replaces the window root with `ShellView`
+   and focuses it so the navigation shortcuts work. The shell starts offline
+   with the signed-in nest and no channels until the gateway and cache feed it.
 
 The SQLite cache, token refresh loop, and gateway connect join this sequence in
 later chunks.

@@ -1,7 +1,7 @@
 # PLAN.md — Huginn Client
 
-Status: C02 complete; C03 next
-Updated: 2026-12-08
+Status: C03 complete; C04 next
+Updated: 2026-12-09
 Repository: `huginn-client`
 
 ## 1. Vision
@@ -292,7 +292,7 @@ Maintenance:
 |---|---|---|
 | C01 Foundation | complete | `plans/01-foundation.md` |
 | C02 Identity and onboarding | complete | `plans/02-identity-onboarding.md` |
-| C03 Shell and navigation | not started | `plans/03-shell-navigation.md` |
+| C03 Shell and navigation | complete | `plans/03-shell-navigation.md` |
 | C04 Gateway client | not started | `plans/04-gateway.md` |
 | C05 Text chat | not started | `plans/05-text-chat.md` |
 | C06 Members, presence, typing | not started | `plans/06-members-presence.md` |
@@ -353,7 +353,12 @@ Create ADRs in `docs/adr/` for:
   encrypted-file storage, session storage, well-known discovery, version
   negotiation, auth/token client, an editable text input, the onboarding view,
   and the Tokio/GPUI bridge.
+- C03 is complete: pure shell navigation state, connection banner and channel
+  row components, rail/sidebar/main-pane/user-panel layout, responsive
+  breakpoints, keyboard shortcuts, and the onboarding-to-shell hand-off. GPUI
+  test support is enabled for window-level layout tests.
 - `make check` is green locally on macOS arm64 and CI is green on macOS,
   Linux, and Windows.
-- No gateway, SQLite, chat, voice, video, or GIF behavior exists yet.
-- Next: create `plans/03-shell-navigation.md` from this index and start C03.
+- No gateway, SQLite, chat, voice, video, or GIF behavior exists yet. The shell
+  has no live channels until C04/C05.
+- Next: create `plans/04-gateway.md` from this index and start C04.

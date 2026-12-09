@@ -63,6 +63,37 @@ relationships, plus what is trusted locally and what is untrusted input.
 Until then, see [`docs/architecture.md`](docs/architecture.md) and
 [`docs/security.md`](docs/security.md).
 
+### Reference shell and navigation
+
+The reference client keeps presentation state separate from the wire. The shell
+model (`ShellState`) owns nest/room/channel selection, layout breakpoints,
+connection status, and main-pane load state. The GPUI view only renders that
+model and emits selection callbacks; it performs no network or database I/O.
+
+- **Nest rail:** one item per nest, with a selection ring. The rail is 56 px at
+  the 640 px minimum window width, 64 px below 900 px, and 72 px otherwise.
+- **Room/channel sidebar:** rooms group channels in display order. The sidebar is
+  190 px, 220 px, or 240 px at the same breakpoints. Known channel `type` values
+  are `text`, `voice`, and `video`; an unknown type renders as a generic channel
+  rather than failing.
+- **Main pane:** channel header, topic, and an explicit empty, loading, or error
+  state. The reference client does not fabricate messages or channels while the
+  gateway and cache are absent.
+- **Member column:** optional and 220 px wide. It is only shown when the window
+  is at least 900 px wide and the user has not toggled it off.
+- **Connection banner:** silent when online; otherwise it distinguishes
+  connecting, reconnecting, offline, and incompatible states.
+- **Keyboard shortcuts (reference client):** `alt-up` / `alt-down` previous and
+  next channel, `ctrl-alt-up` / `ctrl-alt-down` previous and next nest,
+  `ctrl-shift-m` toggle the member column. Shortcuts are a client choice; no
+  shortcut is part of the protocol.
+
+Channel and room data must come from the gateway/cache path. A client must not
+invent local channels that the nest cannot validate. The reference shell starts
+with the signed-in nest and an explicit “no channels yet” state until the
+gateway and cache chunks hydrate it.
+
+
 ## 3. Identity, key storage, recovery phrase
 
 **Protocol requirements.** A user identity is one Ed25519 key pair. The public
@@ -250,8 +281,11 @@ metadata, feature flags, limits, and the no-common-version screen.
 
 ## 15. Reconnect, offline, and error UX
 
-**Pending (C04/C05).** Will cover connection states, retry policy, offline
-outbox behavior, and user-visible error recovery.
+**Partially implemented (C03).** The reference shell has explicit connection
+states — online, connecting, reconnecting, offline, and incompatible — with a
+banner for every non-online state, and separate empty, loading, and error
+content. The gateway retry policy, resume behavior, and offline outbox remain
+pending (C04/C05).
 
 ## 16. Security requirements
 
@@ -287,8 +321,11 @@ Current mapping:
 | REST transport, errors, URL validation | `crates/api/src/{client,error,validation}.rs` |
 | Version negotiation | `crates/api/src/version.rs` |
 | Login-or-register flow | `crates/api/src/session.rs` |
+| Shell navigation and layout state | `crates/ui/src/shell.rs` |
+| Shell view, keyboard actions | `crates/ui/src/views/shell.rs` |
+| Connection banner and channel row | `crates/ui/src/components/{connection_banner,channel_item}.rs` |
 | GPUI components and onboarding | `crates/ui/src/` |
-| Runtime bridge and app wiring | `crates/app/src/{services,onboarding}.rs` |
+| Runtime bridge, app wiring, shell hand-off | `crates/app/src/{services,onboarding}.rs` |
 
 **Pending (C13).** Will extend this map to gateway, cache, messages, media, and
 voice. Current crate responsibilities are in
