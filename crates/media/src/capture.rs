@@ -383,6 +383,7 @@ fn publish(
 }
 
 fn resolve_camera(device_id: Option<&str>) -> Result<u32, MediaError> {
+    let device_id = device_id.filter(|id| !id.trim().is_empty());
     let devices = enumerate_cameras()?;
     match device_id {
         Some(id) => {
