@@ -68,6 +68,7 @@ wiremock = "0.6"
 zeroize = { version = "1", features = ["derive"] }
 
 huginn-api = { path = "crates/api" }
+huginn-gateway = { path = "crates/gateway" }
 huginn-identity = { path = "crates/identity" }
 huginn-ui = { path = "crates/ui" }
 

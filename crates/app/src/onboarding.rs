@@ -270,6 +270,7 @@ fn handle_intent(
             });
             let focus = shell.read(cx).focus_handle().clone();
             window.focus(&focus);
+            crate::gateway::start(services, shell, cx);
         }
     }
 }

@@ -28,7 +28,7 @@ Normative reminders:
 - [x] **Task 3 — WebSocket connection loop.**
   Add a Tokio connection loop using `tokio-tungstenite` with rustls: connect, wait for `HELLO`, validate the selected version, send `IDENTIFY`, await `READY`, answer heartbeats, forward dispatches, detect liveness timeout, and reconnect with resume. Expose an event channel and a handle for acknowledgements and shutdown. Tests use a loopback fake gateway for handshake, heartbeat acknowledgement, resume after a drop, and terminal authentication failure.
 
-- [ ] **Task 4 — App wiring and shell updates.**
+- [x] **Task 4 — App wiring and shell updates.**
   Add an app-level gateway bootstrap that loads the stored session, refreshes an expired access token through REST before connecting, rediscovers the gateway URL and negotiated version, starts the gateway after the shell opens, acknowledges disptaches, and maps gateway status to the shell connection banner. Tests cover the expiry/refresh decision and status mapping without a live nest.
 
 - [ ] **Task 5 — Docs and verification.**
