@@ -1,9 +1,10 @@
 # Architecture
 
-Status: C05. The crate boundaries and runtime rules below are stable. Identity,
+Status: C06. The crate boundaries and runtime rules below are stable. Identity,
 secure storage, discovery, authentication, onboarding, the community shell, the
-gateway client, the SQLite cache, and text chat are implemented; members,
-attachments, media, and voice are not.
+gateway client, the SQLite cache, text chat, members, roles, presence, typing,
+and advisory unread badges are implemented; discovery UI, attachments, media,
+and voice are not.
 
 ## Goals
 
@@ -86,10 +87,11 @@ later cache change.
 
 `huginn-store` owns one SQLite database per data directory. Migrations are
 versioned through `PRAGMA user_version`; WAL, foreign keys, and a busy timeout
-are enabled. Rooms, channels, canonical message JSON, read states, outbox
-entries, drafts, and local settings live there. Tokens, keys, and provider media
-never do. The cache is disposable and every cached object is validated again
-before rendering.
+are enabled. Rooms, channels, canonical message JSON, members, roles, read
+states, advisory unread counts, outbox entries, drafts, and local settings live
+there. Tokens, keys, and provider media never do. The cache is disposable and
+every cached object is validated again before rendering. Schema v2 adds the
+member, role, and unread tables; a v1 database migrates in place.
 
 `huginn-store` does not depend on `huginn-api`; the app converts protocol
 objects to cache records. This keeps the storage layer unaware of wire versions.
@@ -103,7 +105,17 @@ with the same nonce. Reads and writes use `spawn_blocking`.
 
 The GPUI chat view keeps a virtualized bottom-aligned list, a five-minute
 author-grouping rule, pending/failed rows, an unread divider, and a single-line
-composer. It performs no I/O and never sees an access token.
+composer. The member column groups online, unknown, and offline members, uses
+the highest-position role color for names, and opens a profile card on click.
+Typing indicators are advisory and disappear at `expires_at`; v1 has no
+client-to-server typing message. The view performs no I/O and never sees an
+access token.
+
+The chat worker also hydrates members and roles cache-first, refetches them on a
+fresh `READY`, and applies member/role mutations, `presence.update`, and
+`typing.start` before acknowledging the sequence. A full resync clears presence,
+typing, and advisory unread counts. Unread counts increment only for channels
+that are not currently active and clear when a channel opens or is marked read.
 
 ## Data flow
 

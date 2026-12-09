@@ -1,6 +1,6 @@
 # C06 — Members, presence, typing
 
-Status: in progress
+Status: complete
 Goal: hydrate the nest member and role lists, render a grouped member column with role colors and presence, apply `member.*`/`role.*`/`presence.update`/`typing.start` events, show typing indicators, add a member profile card, and derive per-channel unread badges from local read state.
 Prerequisites: C05 complete and `make check` green.
 Read first: `AGENTS.md`, `docs/PLAN.md`, this file, `docs/PROGRESS.md`, `docs/architecture.md`, `docs/security.md`, `docs/adr/0002-tokio-gpui-bridge.md`, and the pinned member/presence contract (`spec/docs/events.md` §5, §6, §10, §11; `spec/openapi/nest.v1.yaml` Members and Roles; `spec/schemas/nest/member*.yaml`, `role*.yaml`, `user-summary.yaml`, and the gateway member/presence/typing schemas).
@@ -32,7 +32,7 @@ Normative reminders:
 - [x] **Task 4 — App member orchestration.**
   Extend the chat worker to hydrate members and roles cache-first at `READY`, refetch on `resumed: false` or an empty cache, cache every member/role mutation, apply `member.add/update/remove`, `role.*`, `presence.update`, and `typing.start` before acknowledging the sequence, emit `MembersLoaded`, `PresenceChanged`, `Typing`, and `Unread` updates, expire typing on a short ticker, increment unread only for non-active channels, clear the selected channel on open/mark-read, and reset advisory presence/typing/unread on a full resync. Tests cover event ordering, stale presence, expired typing, unread increment/clear, and member cache reload without a live nest.
 
-- [ ] **Task 5 — Docs and verification.**
+- [x] **Task 5 — Docs and verification.**
   Fill `CLIENT_GUIDE.md` §8, the member/presence/typing parts of §7/§15, and any role-color notes; update `docs/PLAN.md`, `docs/architecture.md`, and `docs/PROGRESS.md`. Run `make check`, smoke-test the app process, and record remaining stubs: attachments, GIFs, invites/discovery UI, and voice are later chunks. Stop before C07.
 
 ## Acceptance criteria
@@ -47,9 +47,16 @@ Normative reminders:
 
 ## Verification
 
-- `make check` — green locally on macOS arm64.
-- Targeted tests are recorded per task in the hand-off.
-- Process smoke test — the app starts, stays alive, and logs no panic.
+- `make check` — green locally on macOS arm64; 303 tests, 1 ignored.
+- `cargo test -p huginn-api` — 83 passed, including member/role cursor routes.
+- `cargo test -p huginn-store` — 15 passed, including the v1→v2 migration.
+- `cargo test -p huginn-ui` — 101 passed, including member grouping, profile
+  card, typing, and unread rendering.
+- `cargo test -p huginn-client` — 39 passed, including member/role cache
+  round-trips, presence ordering, typing expiry, and unread targeting.
+- `cargo test -p huginn-gateway` — 25 unit plus 5 loopback tests.
+- Process smoke test — `target/debug/huginn-client` stayed alive for six
+  seconds with a file key store and a temporary data directory; no panic.
 - `git status` clean after the final task commit.
 
 ## Stop rule

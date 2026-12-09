@@ -1,6 +1,6 @@
 # PLAN.md — Huginn Client
 
-Status: C05 complete; C06 next
+Status: C06 complete; C07 next
 Updated: 2026-12-09
 Repository: `huginn-client`
 
@@ -295,7 +295,7 @@ Maintenance:
 | C03 Shell and navigation | complete | `plans/03-shell-navigation.md` |
 | C04 Gateway client | complete | `plans/04-gateway.md` |
 | C05 Text chat | complete | `plans/05-text-chat.md` |
-| C06 Members, presence, typing | not started | `plans/06-members-presence.md` |
+| C06 Members, presence, typing | complete | `plans/06-members-presence.md` |
 | C07 Discovery and invites | not started | `plans/07-discovery-invites.md` |
 | C08 Attachments and reactions | not started | `plans/08-attachments-reactions.md` |
 | C09 GIF picker and provider integration | not started | `plans/09-gif-picker.md` |
@@ -366,8 +366,13 @@ Create ADRs in `docs/adr/` for:
   sends, outbox retry, edit/delete, virtualized chat timeline with grouping and
   timestamps, unread divider, gateway message/prune application, and
   ack-after-persist.
-- `make check` is green locally on macOS arm64 and CI is green on macOS,
-  Linux, and Windows for C04; the C05 CI run is pending.
-- No members, presence, typing, discovery UI, attachments, reactions, GIFs,
-  voice, video, or settings exist yet.
-- Next: create `plans/06-members-presence.md` from this index and start C06.
+- C06 is complete: member and role REST types and cursor routes, cache schema
+  v2 with members/roles/unread counts, a pure member/presence/typing model,
+  grouped member column with role colors and presence dots, member profile
+  card, typing indicator, advisory unread badges, gateway member/role/presence/
+  typing application before acknowledgement, and full-resync resets.
+- `make check` is green locally on macOS arm64. CI is green on macOS, Linux,
+  and Windows for C04; C05 and C06 CI results are pending at hand-off.
+- No discovery UI, invites, attachments, reactions, GIFs, voice, video, or
+  settings exist yet.
+- Next: create `plans/07-discovery-invites.md` from this index and start C07.

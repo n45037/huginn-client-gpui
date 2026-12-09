@@ -315,10 +315,17 @@ state. The controller exposes an event channel and an acknowledgement handle to
 the app. The app refreshes an access token that expires within 60 seconds,
 rediscovers the gateway URL and negotiated version, then starts the controller
 after the shell opens. The app hands every `DISPATCH` to a Tokio chat worker;
-message create/update/delete and `messages.pruned` are written to SQLite before
-the sequence is acknowledged. Unknown events are ignored and acknowledged
-immediately. Resume state is process-local; persisting it across restarts is
-still pending.
+message create/update/delete, `messages.pruned`, member/role mutations,
+`presence.update`, and `typing.start` are processed before the sequence is
+acknowledged. Unknown events are ignored and acknowledged immediately. Resume
+state is process-local; persisting it across restarts is still pending.
+
+Ephemeral events keep their protocol meaning in the worker: `presence.update`
+is last-write-wins for that user, and `typing.start` is dropped when its
+`expires_at` has already passed. Typing entries are also reaped on a short
+ticker so the indicator disappears without another event. A full resync
+(`resumed: false`) clears presence and typing before the server resends its
+current state.
 
 **Common mistakes.**
 
@@ -347,16 +354,24 @@ per data directory with these tables:
   NSFW, slowmode, creation time.
 - `messages` — nest ID, channel ID, message ID, author ID, plain text, creation
   time, and the canonical serialized `Message` JSON.
+- `members` — nest ID, user ID, join time, and the canonical serialized
+  `Member` JSON. Members are replaced wholesale after a full resync and
+  upserted by `member.add`/`member.update`.
+- `roles` — nest ID, role ID, display position, and the canonical serialized
+  `Role` JSON. Assignment is read-only in v1.
 - `read_states` — channel ID, last read message ID, last read timestamp.
+- `unread_counts` — channel ID and an advisory unread count. This is local
+  convenience state, never a protocol value; a full resync may reset it.
 - `outbox` — idempotency nonce, channel ID, plain text, canonical create-request
   JSON, attempts, next retry time, creation time.
 - `drafts` — channel ID and unsaved composer text.
 - `settings` — local key/value settings; no secrets.
 
 The reference database enables WAL, `foreign_keys`, a busy timeout, and a
-`user_version` migration number. Rich objects are stored as canonical JSON plus
-indexed columns for ordering and pruning; clients must validate cached JSON
-again before rendering it.
+versioned `user_version` migration number. Rich objects are stored as canonical
+JSON plus indexed columns for ordering and pruning; clients must validate
+cached JSON again before rendering it. The current schema version is 2; a v1
+database migrates in place without losing messages.
 
 **Ordering and pruning.** Messages are cached and read oldest to newest by
 `(created_at, id)`. Upserts are idempotent by message ID. `messages.pruned` with
@@ -376,6 +391,29 @@ does all reads and writes on blocking Tokio tasks, and feeds the GPUI shell
 through a channel. It loads up to 100 recent cached messages, then fetches the
 newest 50 from REST. Drafts and read states are local convenience data, not
 protocol state.
+
+**Members, roles, presence, and typing.** `GET /api/v1/nest/members` and
+`GET /api/v1/nest/roles` use bearer auth and opaque cursors; follow `page.next`
+until it is null. A member carries a `user` summary, a nullable per-nest
+`nickname`, join time, role IDs, an optional timeout end, and an owner flag.
+Render the nickname first and fall back to the user display name. Use the
+highest-position assigned role with a color for the name; role colors are
+presentation data, not authorization.
+
+`member.add` and `member.update` carry the full `Member`; treat them as
+replacements. `member.remove` carries only `{user_id}`. `role.delete` carries
+only `{role_id}`; remove that ID from every cached member. The joining member
+may receive their own `member.add` after `READY`; upserting by user ID makes it
+idempotent. `presence.update` is last-write-wins and nest-scoped. Known statuses
+are `online`, `idle`, `dnd`, and `offline`; preserve unknown values as an
+unknown presence and default members without an event to offline. Do not use
+presence for authorization.
+
+`typing.start` is advisory and channel-scoped. Remove the indicator at
+`expires_at`, ignore a replayed event whose expiry has passed, and never treat
+typing as proof that a message will arrive. v1 has no client-to-server typing
+message and no read-state endpoint: display typing events and keep read state
+locally. Unread badges are therefore advisory and may reset on a full resync.
 
 **Common mistakes.**
 
@@ -451,8 +489,13 @@ enumeration, Opus, AEC/NS/AGC, camera and screen capture, and rendering.
 
 ## 13. Permissions and UI gating
 
-**Pending (C06).** Will cover permission data, computed permissions, how the UI
-hides or disables actions, and the rule that the server remains authoritative.
+**Partially implemented (C06).** The client displays role IDs, names, colors,
+and positions from the role list, and mirrors them on members. It preserves the
+opaque `permissions` decimal string but does not yet compute effective
+permissions or gate actions. Role color is styling only. Presence and role
+labels never authorize an action; the nest checks every request and remains
+authoritative. Full permission resolution and action gating arrive with a later
+chunk.
 
 ## 14. Version negotiation and feature flags
 
@@ -461,14 +504,17 @@ metadata, feature flags, limits, and the no-common-version screen.
 
 ## 15. Reconnect, offline, and error UX
 
-**Partially implemented (C03–C05).** The reference shell has explicit
+**Partially implemented (C03–C06).** The reference shell has explicit
 connection states — online, connecting, reconnecting, offline, and incompatible
 — with a banner for every non-online state, and separate empty, loading, and
 error content. The gateway reconnects with exponential backoff and resume, and
 maps terminal closes to an error state. Sends are optimistic, persist to the
 outbox, and retry with capped backoff while online; `resumed: false` triggers a
-channel and history refetch. Terminal `4002`/`4010` closes show a session-expired
-error, but the re-authentication screen remains pending (C12).
+channel and history refetch. A full resync also clears advisory presence,
+typing, and unread counts, then reloads members and roles from REST. Typing
+indicators expire without requiring another event. Terminal `4002`/`4010`
+closes show a session-expired error, but the re-authentication screen remains
+pending (C12).
 
 ## 16. Security requirements
 
@@ -505,9 +551,12 @@ Current mapping:
 | Version negotiation | `crates/api/src/version.rs` |
 | Login-or-register flow | `crates/api/src/session.rs` |
 | Chat REST types and message routes | `crates/api/src/{protocol/chat,client}.rs` |
+| Member, role, presence, typing types | `crates/api/src/protocol/member.rs` |
 | SQLite cache, outbox, drafts, read states | `crates/store/src/lib.rs` |
 | Chat timeline state and grouping | `crates/ui/src/chat.rs` |
+| Member, role, presence, typing model | `crates/ui/src/members.rs` |
 | Chat list, composer, and message actions | `crates/ui/src/views/shell.rs` |
+| Member column, profile card, typing row | `crates/ui/src/views/shell.rs` |
 | Chat worker, hydration, outbox retry | `crates/app/src/chat.rs` |
 | Gateway frames and token redaction | `crates/api/src/protocol/gateway.rs` |
 | Gateway connection, heartbeat, resume | `crates/gateway/src/{client,heartbeat,session}.rs` |
