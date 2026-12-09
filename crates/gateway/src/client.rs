@@ -25,7 +25,8 @@ use std::time::{Duration, Instant};
 use futures_util::{SinkExt as _, StreamExt as _};
 use huginn_api::{
     validation::is_secure_websocket_or_loopback, GatewayClientMessage, GatewayMessage,
-    GatewayToken, IdentifyPayload, ReadyPayload, SUPPORTED_GATEWAY_VERSIONS,
+    GatewayToken, IdentifyPayload, ReadyPayload, VoiceSignal, MEDIA_CAPABILITY,
+    SUPPORTED_GATEWAY_VERSIONS,
 };
 use serde_json::Value;
 use tokio::{
@@ -93,6 +94,8 @@ pub enum GatewayEvent {
     },
     /// A dispatch was applied in order.
     Dispatch(GatewayDispatch),
+    /// Unsequenced voice signaling from the server.
+    VoiceSignal(VoiceSignal),
     /// A dispatch gap was detected; the client will resume or resync.
     SequenceGap {
         /// Expected next sequence.
@@ -146,7 +149,7 @@ impl GatewayConfig {
             url,
             access_token: GatewayToken::new(access_token),
             gateway_version: gateway_version.into(),
-            capabilities: Vec::new(),
+            capabilities: vec![MEDIA_CAPABILITY.to_owned()],
             reconnect: ReconnectPolicy::default(),
         };
         config.validate()?;
@@ -206,9 +209,10 @@ impl GatewayConfig {
 }
 
 /// Commands accepted by the controller task.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Command {
     Acknowledge(u64),
+    VoiceSignal(Box<VoiceSignal>),
     Stop,
 }
 
@@ -222,6 +226,26 @@ impl GatewayHandle {
     /// Records the highest processed dispatch sequence.
     pub fn acknowledge(&self, seq: u64) {
         let _ = self.commands.send(Command::Acknowledge(seq));
+    }
+
+    /// Sends one client-direction voice signal.
+    ///
+    /// The controller only writes the frame while a connection is active.
+    /// Signaling is unsequenced and is never retried after a reconnect.
+    pub fn send_voice_signal(&self, signal: VoiceSignal) -> Result<(), GatewayError> {
+        if !signal.is_client_signal() {
+            return Err(GatewayError::InvalidConfig {
+                reason: "clients may send only offer, answer, and ice signals".to_owned(),
+            });
+        }
+        signal
+            .validate()
+            .map_err(|error| GatewayError::InvalidConfig {
+                reason: error.to_string(),
+            })?;
+        self.commands
+            .send(Command::VoiceSignal(Box::new(signal)))
+            .map_err(|_| GatewayError::Transport("voice signaling channel is closed".to_owned()))
     }
 
     /// Stops the controller and closes the socket normally.
@@ -359,7 +383,7 @@ async fn run(
                                 let _ = events.send(GatewayEvent::Status(GatewayStatus::Offline));
                                 return;
                             }
-                            Some(Command::Acknowledge(_)) => {}
+                            Some(Command::Acknowledge(_)) | Some(Command::VoiceSignal(_)) => {}
                         }
                     }
                 }
@@ -495,6 +519,18 @@ async fn attempt(
                             last_ack_sent = Some(Instant::now());
                         }
                     }
+                    Some(Command::VoiceSignal(signal)) => {
+                        let frame = match GatewayClientMessage::voice_signal(*signal).to_json() {
+                            Ok(frame) => frame,
+                            Err(error) => {
+                                let _ = close_socket(&mut sink, 1000, "internal error").await;
+                                return fatal(GatewayError::Decode(error.to_string()));
+                            }
+                        };
+                        if let Err(error) = send_json(&mut sink, frame).await {
+                            return retryable(error);
+                        }
+                    }
                     Some(Command::Stop) | None => {
                         let _ = close_socket(&mut sink, 1000, "client stopped").await;
                         return AttemptOutcome::Stopped;
@@ -616,6 +652,15 @@ where
                         }
                     }
                 }
+                GatewayMessage::VoiceSignal { d } => {
+                    if let Err(error) = d.validate() {
+                        return Err(fatal(GatewayError::Decode(error.to_string())));
+                    }
+                    if events.send(GatewayEvent::VoiceSignal(d)).is_err() {
+                        return Ok(MessageAction::Stop);
+                    }
+                    Ok(MessageAction::Continue)
+                }
                 GatewayMessage::Unknown => Ok(MessageAction::Continue),
                 GatewayMessage::Hello { .. } | GatewayMessage::Ready { .. } => Err(fatal(
                     GatewayError::Protocol("unexpected handshake message".to_owned()),
@@ -663,7 +708,11 @@ where
             Message::Text(text) => match serde_json::from_str::<GatewayMessage>(text.as_str()) {
                 Ok(GatewayMessage::Ready { d }) => return Ok(d),
                 Ok(GatewayMessage::Heartbeat { .. } | GatewayMessage::Unknown) => {}
-                Ok(GatewayMessage::Hello { .. } | GatewayMessage::Dispatch { .. }) => {
+                Ok(
+                    GatewayMessage::Hello { .. }
+                    | GatewayMessage::Dispatch { .. }
+                    | GatewayMessage::VoiceSignal { .. },
+                ) => {
                     return Err(fatal(GatewayError::Protocol(
                         "expected READY after IDENTIFY".to_owned(),
                     )));

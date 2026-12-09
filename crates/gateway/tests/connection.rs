@@ -19,6 +19,7 @@
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
+use huginn_api::VoiceSignal;
 use huginn_gateway::{
     start, GatewayConfig, GatewayEvent, GatewayEvents, GatewayStatus, ReconnectPolicy,
 };
@@ -170,6 +171,11 @@ async fn handshake_heartbeat_and_dispatch_flow() {
         assert_eq!(identify["op"], "IDENTIFY");
         assert_eq!(identify["d"]["token"], TOKEN);
         assert_eq!(identify["d"]["gateway_version"], "1");
+        assert!(identify["d"]["capabilities"]
+            .as_array()
+            .expect("capabilities")
+            .iter()
+            .any(|value| value == "media.v1"));
         assert!(identify["d"].get("resume_token").is_none());
 
         send(&mut ws, ready(false, 0)).await;
@@ -403,6 +409,88 @@ async fn unsupported_hello_version_is_incompatible() {
     }
     assert!(incompatible);
     assert!(fatal);
+    tokio::time::timeout(Duration::from_secs(3), server)
+        .await
+        .expect("server timeout")
+        .expect("server join");
+}
+
+#[tokio::test]
+async fn voice_signals_round_trip_without_consuming_a_sequence() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut ws = accept_async(stream).await.expect("accept ws");
+        send(&mut ws, hello("1")).await;
+        let identify = receive(&mut ws).await;
+        assert_eq!(identify["op"], "IDENTIFY");
+        send(&mut ws, ready(false, 0)).await;
+
+        let offer = receive(&mut ws).await;
+        assert_eq!(offer["op"], "VOICE_SIGNAL");
+        assert_eq!(offer["d"]["type"], "offer");
+        assert_eq!(offer["d"]["negotiation_id"], "negotiation-0001");
+        assert_eq!(offer["d"]["sdp"], "v=0\r\n");
+        send(
+            &mut ws,
+            json!({
+                "op": "VOICE_SIGNAL",
+                "d": {
+                    "voice_session_id": "test-only-voice-session-0001",
+                    "type": "answer",
+                    "negotiation_id": "negotiation-0001",
+                    "sdp": "v=0\r\n"
+                }
+            }),
+        )
+        .await;
+
+        send(&mut ws, dispatch(1, "voice.state")).await;
+        let ack = receive(&mut ws).await;
+        assert_eq!(ack["op"], "HEARTBEAT");
+        assert_eq!(ack["d"]["ack_seq"], 1);
+
+        send(&mut ws, dispatch(2, "voice.speaking")).await;
+        while ws.next().await.is_some() {}
+    });
+
+    let (handle, mut events) =
+        start(config(addr), &tokio::runtime::Handle::current()).expect("start");
+    wait_for_online(&mut events).await;
+    handle
+        .send_voice_signal(VoiceSignal::offer(
+            "test-only-voice-session-0001",
+            "negotiation-0001",
+            "v=0\r\n",
+        ))
+        .expect("send offer");
+
+    match next_event(&mut events).await {
+        GatewayEvent::VoiceSignal(signal) => {
+            assert_eq!(signal.kind, "answer");
+            assert_eq!(signal.negotiation_id.as_deref(), Some("negotiation-0001"));
+        }
+        other => panic!("expected voice answer, got {other:?}"),
+    }
+
+    let first = wait_for_dispatch(&mut events).await;
+    assert_eq!(first.seq, 1);
+    handle.acknowledge(first.seq);
+    let second = wait_for_dispatch(&mut events).await;
+    assert_eq!(second.seq, 2);
+    handle.acknowledge(second.seq);
+
+    let mut invalid = VoiceSignal::offer(
+        "test-only-voice-session-0001",
+        "negotiation-0002",
+        "v=0\r\n",
+    );
+    invalid.kind = "error".to_owned();
+    assert!(handle.send_voice_signal(invalid).is_err());
+
+    handle.stop();
     tokio::time::timeout(Duration::from_secs(3), server)
         .await
         .expect("server timeout")

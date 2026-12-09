@@ -24,7 +24,7 @@ Normative reminders:
 - [x] **Task 1 — Voice wire types and REST API.**
   Add `protocol/voice.rs` with `VoiceSession`, `VoiceState`, `VoiceRoster`, `VoiceJoinRequest`, `VoiceUpdateRequest`, `VoiceModerationRequest`, `VoiceMediaPolicy`, `OpusPolicy`, `IceServer`, `VoiceSignal`, and `VoiceCandidate`, with validation matching the schemas and redacted `Debug` for credentials, SDP, and candidates. Add `NestClient` methods for roster, join, update, leave, and moderator changes with bearer auth and response validation. Add `WellKnown::voice_enabled()`/`video_enabled()` inheritance. Tests cover valid/invalid payloads, TURN credential rules, feature inheritance, routes, auth, status mapping, and redaction.
 
-- [ ] **Task 2 — Gateway VOICE_SIGNAL transport.**
+- [x] **Task 2 — Gateway VOICE_SIGNAL transport.**
   Add `GatewayMessage::VoiceSignal` / `GatewayClientMessage::VoiceSignal`, `GatewayEvent::VoiceSignal`, and `GatewayHandle::send_voice_signal` with client-direction validation. Handle inbound signaling without sequencing or resume state, validate before emitting, and close on malformed frames. Advertise `media.v1` in `IDENTIFY` capabilities. Loopback gateway tests cover offer/answer/ICE round trips, no sequence consumption, stale/duplicate signals, invalid frames, and connection close behavior.
 
 - [ ] **Task 3 — Voice roster model and UI.**
