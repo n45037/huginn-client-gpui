@@ -33,11 +33,13 @@ pub use protocol::{
     spec_version, Attachment, Channel, ChannelListResponse, DispatchPayload, FlockLimits,
     FlockListingStatus, FlockNest, FlockNestListResponse, FlockQuery, FlockSort, FlockSummary,
     FlockWellKnown, GatewayClientMessage, GatewayMessage, GatewayToken, HeartbeatPayload,
-    HelloPayload, IdentifyPayload, Member, MemberListResponse, MemberRemoveEvent, Message,
-    MessageCreateRequest, MessageEmbed, MessageListResponse, MessageQuery, MessageUpdateRequest,
-    PageInfo, PresenceUpdateEvent, ReactionEvent, ReactionSummary, ReadyPayload,
-    RegistrationProfile, Role, RoleDeleteEvent, RoleListResponse, Room, RoomListResponse,
-    Timestamp, TypingStartEvent, UserSummary,
+    HelloPayload, IceServer, IdentifyPayload, Member, MemberListResponse, MemberRemoveEvent,
+    Message, MessageCreateRequest, MessageEmbed, MessageListResponse, MessageQuery,
+    MessageUpdateRequest, OpusPolicy, PageInfo, PresenceUpdateEvent, ReactionEvent,
+    ReactionSummary, ReadyPayload, RegistrationProfile, Role, RoleDeleteEvent, RoleListResponse,
+    Room, RoomListResponse, Timestamp, TypingStartEvent, UserSummary, VoiceCandidate,
+    VoiceJoinRequest, VoiceMediaPolicy, VoiceModerationRequest, VoiceRoster, VoiceSession,
+    VoiceSignal, VoiceState, VoiceUpdateRequest, MEDIA_CAPABILITY,
 };
 pub use session::AuthSession;
 pub use version::{

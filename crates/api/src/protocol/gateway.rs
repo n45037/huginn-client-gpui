@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zeroize::Zeroize;
 
-use super::{common::Timestamp, user::UserSummary};
+use super::{common::Timestamp, user::UserSummary, voice::VoiceSignal};
 use crate::{error::ApiError, validation::is_gateway_version};
 
 /// A bearer token used by the gateway.
@@ -323,6 +323,12 @@ pub enum GatewayMessage {
         /// Event envelope.
         d: DispatchPayload,
     },
+    /// Unsequenced voice signaling.
+    #[serde(rename = "VOICE_SIGNAL")]
+    VoiceSignal {
+        /// Signal payload.
+        d: VoiceSignal,
+    },
     /// An opcode this client does not know. It is ignored.
     #[serde(other)]
     Unknown,
@@ -344,6 +350,12 @@ pub enum GatewayClientMessage {
         /// Heartbeat payload.
         d: HeartbeatPayload,
     },
+    /// Voice signaling.
+    #[serde(rename = "VOICE_SIGNAL")]
+    VoiceSignal {
+        /// Signal payload.
+        d: VoiceSignal,
+    },
 }
 
 impl GatewayClientMessage {
@@ -357,6 +369,11 @@ impl GatewayClientMessage {
         Self::Heartbeat {
             d: HeartbeatPayload::acknowledgement(seq),
         }
+    }
+
+    /// Builds a voice signal frame.
+    pub fn voice_signal(signal: VoiceSignal) -> Self {
+        Self::VoiceSignal { d: signal }
     }
 
     /// Serializes the frame as one JSON text frame.
@@ -576,5 +593,26 @@ mod tests {
     fn gateway_token_debug_is_redacted() {
         let token = GatewayToken::new("access-token-0123456789");
         assert_eq!(format!("{token:?}"), "[REDACTED]");
+    }
+
+    #[test]
+    fn voice_signal_frames_round_trip_and_redact_sdp() {
+        let signal = VoiceSignal::offer(
+            "test-only-voice-session-0001",
+            "negotiation-0001",
+            "v=0\r\n",
+        );
+        assert!(signal.validate().is_ok());
+        let frame = GatewayClientMessage::voice_signal(signal.clone());
+        let value = serde_json::to_value(&frame).expect("serialize");
+        assert_eq!(value["op"], "VOICE_SIGNAL");
+        assert_eq!(value["d"]["type"], "offer");
+
+        let parsed: GatewayMessage = serde_json::from_value(value).expect("parse");
+        match parsed {
+            GatewayMessage::VoiceSignal { d } => assert_eq!(d, signal),
+            other => panic!("unexpected message: {other:?}"),
+        }
+        assert!(!format!("{frame:?}").contains("v=0"));
     }
 }

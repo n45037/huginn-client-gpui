@@ -27,6 +27,7 @@ pub mod flock;
 pub mod gateway;
 pub mod member;
 pub mod user;
+pub mod voice;
 pub mod well_known;
 
 pub use auth::{ChallengeResponse, RegistrationProfile, TokenPair};
@@ -49,6 +50,11 @@ pub use member::{
     RoleListResponse, TypingStartEvent,
 };
 pub use user::UserSummary;
+pub use voice::{
+    IceServer, OpusPolicy, VoiceCandidate, VoiceJoinRequest, VoiceMediaPolicy,
+    VoiceModerationRequest, VoiceRoster, VoiceSession, VoiceSignal, VoiceState, VoiceUpdateRequest,
+    MEDIA_CAPABILITY,
+};
 pub use well_known::{
     ApiInfo, ApiVersion, Features, GatewayInfo, GatewayVersion, NestLimits, NestSummary,
     SoftwareInfo, WellKnown,

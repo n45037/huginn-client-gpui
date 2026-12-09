@@ -68,6 +68,22 @@ impl WellKnown {
         self.features.get(name).copied().unwrap_or(false)
     }
 
+    /// Whether voice is available: explicit `voice`, otherwise `media`.
+    pub fn voice_enabled(&self) -> bool {
+        self.features
+            .get("voice")
+            .copied()
+            .unwrap_or_else(|| self.feature("media"))
+    }
+
+    /// Whether video is available: explicit `video`, otherwise `media`.
+    pub fn video_enabled(&self) -> bool {
+        self.features
+            .get("video")
+            .copied()
+            .unwrap_or_else(|| self.feature("media"))
+    }
+
     /// Rejects malformed required fields from an untrusted response.
     pub fn validate(&self) -> Result<(), ApiError> {
         if !is_spec_version(&self.spec_version) {
@@ -398,5 +414,25 @@ mod tests {
         assert_eq!(ApiVersion::new("1").major(), None);
         assert_eq!(GatewayVersion::new("1").major(), Some(1));
         assert_eq!(GatewayVersion::new("v1").major(), None);
+    }
+
+    #[test]
+    fn voice_and_video_inherit_the_media_flag() {
+        let mut document = document();
+        document.features.clear();
+        document.features.insert("media".to_owned(), true);
+        assert!(document.voice_enabled());
+        assert!(document.video_enabled());
+
+        document.features.insert("voice".to_owned(), false);
+        assert!(!document.voice_enabled());
+        assert!(document.video_enabled());
+
+        document.features.insert("video".to_owned(), false);
+        assert!(!document.video_enabled());
+
+        document.features.clear();
+        assert!(!document.voice_enabled());
+        assert!(!document.video_enabled());
     }
 }

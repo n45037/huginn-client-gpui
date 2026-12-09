@@ -46,6 +46,10 @@ use crate::{
             MessageQuery, MessageUpdateRequest, RoomListResponse,
         },
         member::{MemberListResponse, RoleListResponse},
+        voice::{
+            VoiceJoinRequest, VoiceModerationRequest, VoiceRoster, VoiceSession, VoiceState,
+            VoiceUpdateRequest,
+        },
         well_known::WellKnown,
     },
     validation::{
@@ -472,6 +476,96 @@ impl NestClient {
         let authorization = bearer(access_token)?;
         let url = self.endpoint(&format!("channels/{channel_id}/messages/{message_id}"))?;
         self.delete_authed(url, &authorization).await
+    }
+
+    /// Fetches the authoritative voice roster for one channel.
+    pub async fn voice_roster(
+        &self,
+        access_token: &str,
+        channel_id: &str,
+    ) -> Result<VoiceRoster, ApiError> {
+        if !is_channel_id(channel_id) {
+            return Err(ApiError::InvalidRequest {
+                reason: "channel ID is invalid".to_owned(),
+            });
+        }
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint(&format!("channels/{channel_id}/voice"))?;
+        let roster: VoiceRoster = self.get_json_authed(url, &authorization).await?;
+        roster.validate()?;
+        Ok(roster)
+    }
+
+    /// Joins a voice channel. A move replaces the old session server-side.
+    pub async fn join_voice(
+        &self,
+        access_token: &str,
+        channel_id: &str,
+        request: &VoiceJoinRequest,
+    ) -> Result<VoiceSession, ApiError> {
+        if !is_channel_id(channel_id) {
+            return Err(ApiError::InvalidRequest {
+                reason: "channel ID is invalid".to_owned(),
+            });
+        }
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint(&format!("channels/{channel_id}/voice"))?;
+        let session: VoiceSession = self.post_json_authed(url, &authorization, request).await?;
+        session.validate()?;
+        Ok(session)
+    }
+
+    /// Updates the caller's own voice flags.
+    pub async fn update_voice(
+        &self,
+        access_token: &str,
+        channel_id: &str,
+        request: &VoiceUpdateRequest,
+    ) -> Result<VoiceSession, ApiError> {
+        if !is_channel_id(channel_id) {
+            return Err(ApiError::InvalidRequest {
+                reason: "channel ID is invalid".to_owned(),
+            });
+        }
+        request.validate()?;
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint(&format!("channels/{channel_id}/voice"))?;
+        let session: VoiceSession = self.patch_json_authed(url, &authorization, request).await?;
+        session.validate()?;
+        Ok(session)
+    }
+
+    /// Leaves a voice channel. The operation is idempotent.
+    pub async fn leave_voice(&self, access_token: &str, channel_id: &str) -> Result<(), ApiError> {
+        if !is_channel_id(channel_id) {
+            return Err(ApiError::InvalidRequest {
+                reason: "channel ID is invalid".to_owned(),
+            });
+        }
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint(&format!("channels/{channel_id}/voice"))?;
+        self.delete_authed(url, &authorization).await
+    }
+
+    /// Server-mutes or server-deafens another member.
+    pub async fn moderate_voice(
+        &self,
+        access_token: &str,
+        channel_id: &str,
+        user_id: &str,
+        request: &VoiceModerationRequest,
+    ) -> Result<VoiceState, ApiError> {
+        if !is_channel_id(channel_id) || !crate::validation::is_user_id(user_id) {
+            return Err(ApiError::InvalidRequest {
+                reason: "channel or user ID is invalid".to_owned(),
+            });
+        }
+        request.validate()?;
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint(&format!("channels/{channel_id}/voice/{user_id}"))?;
+        let state: VoiceState = self.patch_json_authed(url, &authorization, request).await?;
+        state.validate()?;
+        Ok(state)
     }
 
     /// Uploads one file for a message. The caller enforces the nest's
@@ -1997,5 +2091,192 @@ mod tests {
         let tokens: TokenPair = serde_json::from_value(token_json()).expect("tokens");
         assert!(tokens.validate().is_ok());
         assert_eq!(tokens.user.display_name, "Ada");
+    }
+
+    fn voice_state_json(channel: &str, user: &str) -> Value {
+        json!({
+            "channel_id": channel,
+            "user_id": user,
+            "self_mute": false,
+            "self_deaf": false,
+            "server_mute": false,
+            "server_deaf": false,
+            "voice_session_id": "test-only-voice-session-0001",
+            "self_video": false,
+            "self_stream": false
+        })
+    }
+
+    fn voice_session_json() -> Value {
+        json!({
+            "voice_session_id": "test-only-voice-session-0001",
+            "channel_id": "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "user_id": USER_ID,
+            "self_mute": false,
+            "self_deaf": false,
+            "self_video": false,
+            "self_stream": false,
+            "server_mute": false,
+            "server_deaf": false,
+            "polite": true,
+            "ice_servers": [{
+                "urls": ["stun:stun.example.test:3478"]
+            }, {
+                "urls": ["turns:turn.example.test:5349"],
+                "username": "test-only-turn-user",
+                "credential": "test-only-turn-credential"
+            }],
+            "media": {
+                "audio_codecs": ["opus"],
+                "video_codecs": [],
+                "opus": {
+                    "sample_rate_hz": 48000,
+                    "channels": 2,
+                    "frame_duration_ms": 20,
+                    "max_bitrate_bps": 64000,
+                    "dtx": true,
+                    "fec": true
+                },
+                "max_participants": 50
+            },
+            "participants": [voice_state_json(
+                "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                USER_ID
+            )]
+        })
+    }
+
+    #[tokio::test]
+    async fn voice_routes_use_bearer_and_validate_responses() {
+        let server = MockServer::start().await;
+        let channel = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let base = "/api/v1/channels/chn_01ARZ3NDEKTSV4RRFFQ69G5FAV/voice";
+        Mock::given(method("GET"))
+            .and(path(base))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "channel_id": channel,
+                "participants": [voice_state_json(channel, USER_ID)]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(base))
+            .respond_with(ResponseTemplate::new(201).set_body_json(voice_session_json()))
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path(base))
+            .respond_with(ResponseTemplate::new(200).set_body_json(voice_session_json()))
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path(base))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path(format!("{base}/{USER_ID}")))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(voice_state_json(channel, USER_ID)),
+            )
+            .mount(&server)
+            .await;
+
+        let client = NestClient::new(&server.uri()).expect("client");
+        let token = chat_token();
+        let roster = client.voice_roster(&token, channel).await.expect("roster");
+        assert_eq!(roster.participants.len(), 1);
+
+        let session = client
+            .join_voice(
+                &token,
+                channel,
+                &VoiceJoinRequest {
+                    self_mute: true,
+                    ..VoiceJoinRequest::new()
+                },
+            )
+            .await
+            .expect("join");
+        assert!(session.polite);
+        assert_eq!(session.ice_servers.len(), 2);
+
+        client
+            .update_voice(
+                &token,
+                channel,
+                &VoiceUpdateRequest {
+                    self_deaf: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("update");
+        client.leave_voice(&token, channel).await.expect("leave");
+        let state = client
+            .moderate_voice(
+                &token,
+                channel,
+                USER_ID,
+                &VoiceModerationRequest {
+                    server_mute: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("moderate");
+        assert_eq!(state.user_id, USER_ID);
+
+        let requests = server.received_requests().await.expect("requests");
+        assert_eq!(requests.len(), 5);
+        assert!(requests
+            .iter()
+            .all(|request| request.headers["authorization"] == format!("Bearer {token}")));
+        let join = requests
+            .iter()
+            .find(|request| request.method.as_str() == "POST")
+            .expect("join request");
+        let body: Value = serde_json::from_slice(&join.body).expect("join json");
+        assert_eq!(body["self_mute"], true);
+    }
+
+    #[tokio::test]
+    async fn voice_requests_reject_invalid_ids_before_network() {
+        let server = MockServer::start().await;
+        let client = NestClient::new(&server.uri()).expect("client");
+        let token = chat_token();
+        assert!(matches!(
+            client.voice_roster(&token, "chn_bad").await,
+            Err(ApiError::InvalidRequest { .. })
+        ));
+        assert!(matches!(
+            client
+                .update_voice(
+                    &token,
+                    "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                    &VoiceUpdateRequest::default()
+                )
+                .await,
+            Err(ApiError::InvalidRequest { .. })
+        ));
+        assert!(matches!(
+            client
+                .moderate_voice(
+                    &token,
+                    "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                    "usr_bad",
+                    &VoiceModerationRequest {
+                        server_mute: Some(true),
+                        ..Default::default()
+                    }
+                )
+                .await,
+            Err(ApiError::InvalidRequest { .. })
+        ));
+        assert!(server
+            .received_requests()
+            .await
+            .expect("requests")
+            .is_empty());
     }
 }
