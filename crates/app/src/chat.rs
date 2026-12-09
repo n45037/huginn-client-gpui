@@ -2120,7 +2120,9 @@ fn next_retry(attempts: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use huginn_api::{Attachment, Member, Message, ReactionEvent, ReactionSummary, Role};
+    use huginn_api::{
+        Attachment, Member, Message, MessageEmbed, ReactionEvent, ReactionSummary, Role,
+    };
     use huginn_ui::MembersState;
     use serde_json::json;
     use time::format_description::well_known::Rfc3339;
@@ -2217,10 +2219,15 @@ mod tests {
             count: 2,
             me: true,
         });
+        message.embeds.push(gif_embed());
         let chat = chat_message(&message);
         assert_eq!(chat.attachments.len(), 1);
         assert!(chat.attachments[0].is_image());
         assert_eq!(chat.attachments[0].filename, "photo.png");
+        assert_eq!(chat.embeds.len(), 1);
+        assert_eq!(chat.embeds[0].kind, "gif");
+        assert_eq!(chat.embeds[0].provider.as_deref(), Some("klipy"));
+        assert!(chat.embeds[0].has_safe_media());
         assert_eq!(
             chat.reactions,
             vec![huginn_ui::ChatReaction {
@@ -2229,6 +2236,32 @@ mod tests {
                 me: true
             }]
         );
+    }
+
+    fn gif_embed() -> MessageEmbed {
+        MessageEmbed {
+            kind: "gif".to_owned(),
+            provider: Some("klipy".to_owned()),
+            provider_id: Some("gif-1".to_owned()),
+            url: "https://static.klipy.test/full.gif".to_owned(),
+            preview_url: Some("https://static.klipy.test/preview.jpg".to_owned()),
+            width: Some(320),
+            height: Some(180),
+            title: Some("Excited".to_owned()),
+            rating: None,
+        }
+    }
+
+    #[test]
+    fn gif_embeds_round_trip_and_validate_for_message_create() {
+        let embed = protocol_embed(&chat_embed(&gif_embed()));
+        assert_eq!(embed, gif_embed());
+        let mut request = MessageCreateRequest::text("nonce-0123456789", "");
+        request.embeds = vec![embed];
+        assert!(request.validate().is_ok());
+        let encoded = serde_json::to_value(&request).expect("json");
+        assert_eq!(encoded["embeds"][0]["type"], "gif");
+        assert_eq!(encoded["embeds"][0]["provider"], "klipy");
     }
 
     #[test]

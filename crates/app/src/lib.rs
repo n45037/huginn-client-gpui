@@ -39,6 +39,7 @@ pub fn run() -> anyhow::Result<()> {
     let loaded = config::LoadedConfig::load()?;
     let theme = Theme::for_mode(loaded.config.theme_mode()?);
     let key_store = loaded.config.key_store_mode()?;
+    let gif_provider = loaded.config.gif_provider()?;
     let flock_urls = loaded
         .config
         .flock_urls()?
@@ -53,12 +54,15 @@ pub fn run() -> anyhow::Result<()> {
         version = env!("CARGO_PKG_VERSION"),
         spec_version = huginn_api::spec_version(),
         key_store = key_store.as_str(),
+        gif_provider = gif_provider.as_str(),
+        gif_autoplay = loaded.config.gif.autoplay,
         config = %loaded.paths.config_file.display(),
         "starting Huginn client"
     );
 
     let services = Arc::new(services::AppServices::new(&loaded.paths.data_dir)?);
     services.install_discovery_flocks(flock_urls)?;
+    services.configure_gif(loaded.config.gif.clone());
     let startup = onboarding::prepare(&services, key_store);
 
     Application::new().run(move |cx: &mut App| {

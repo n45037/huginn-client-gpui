@@ -25,8 +25,9 @@ use std::sync::Arc;
 use gpui::{App, Entity};
 use huginn_api::{NestClient, Timestamp};
 use huginn_gateway::{GatewayConfig, GatewayEvent, GatewayStatus};
+use huginn_gif::{GifClient, GifProvider, GifRequest};
 use huginn_identity::StoredSession;
-use huginn_ui::{ChatStatus, ConnectionState, ShellIntent, ShellStatus, ShellView};
+use huginn_ui::{ChatStatus, ConnectionState, GifTab, ShellIntent, ShellStatus, ShellView};
 use time::{Duration, OffsetDateTime};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
@@ -43,23 +44,42 @@ struct GatewayBootstrap {
 
 /// Starts the gateway and chat worker after the shell opens.
 pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App) {
+    let gif_config = services.gif_config();
+    let gif_provider = GifProvider::parse(&gif_config.provider);
     shell.update(cx, |view, cx| {
         view.set_connection(ConnectionState::Connecting, cx);
+        view.set_gif_autoplay(gif_config.autoplay);
+        if let Some(provider) = gif_provider {
+            view.set_gif_search_placeholder(provider.search_placeholder(), cx);
+        }
     });
 
     let (chat_tx, chat_rx) = mpsc::unbounded_channel();
     let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
 
+    let weak = shell.downgrade();
+    let gif_weak = weak.clone();
+    let gif_services = services.clone();
     let intent_tx = chat_tx.clone();
     shell.update(cx, |view, _| {
-        view.set_intent_handler(move |intent, _window, _cx| {
+        view.set_intent_handler(move |intent, _window, cx| {
+            if let ShellIntent::GifSearch { tab, query, cursor } = intent {
+                start_gif_search(
+                    gif_services.clone(),
+                    gif_weak.clone(),
+                    tab,
+                    query,
+                    cursor,
+                    cx,
+                );
+                return;
+            }
             if let Some(command) = chat_command(intent) {
                 let _ = intent_tx.send(command);
             }
         });
     });
 
-    let weak = shell.downgrade();
     let update_weak = weak.clone();
     cx.spawn(async move |cx| {
         while let Some(update) = updates_rx.recv().await {
@@ -318,6 +338,69 @@ fn apply_chat_update(view: &mut ShellView, update: ChatUpdate, cx: &mut gpui::Co
         ChatUpdate::DownloadReady { path, .. } => {
             view.set_attachment_note(Some(format!("Saved to {path}")), cx)
         }
+    }
+}
+
+fn start_gif_search(
+    services: Arc<AppServices>,
+    weak: gpui::WeakEntity<ShellView>,
+    tab: GifTab,
+    query: String,
+    cursor: Option<String>,
+    cx: &mut gpui::Context<ShellView>,
+) {
+    let config = services.gif_config();
+    let Some(provider) = GifProvider::parse(&config.provider) else {
+        let _ = weak.update(cx, |view, cx| {
+            view.fail_gif_results("GIFs are not configured.".to_owned(), cx)
+        });
+        return;
+    };
+    let client = GifClient::new(provider, config.api_key)
+        .with_filters(Some(config.content_filter), Some(config.rating));
+    let request = match tab {
+        GifTab::Search => GifRequest::search(query),
+        GifTab::Trending => GifRequest::trending(),
+    };
+    let request = match cursor {
+        Some(cursor) => request.with_cursor(cursor),
+        None => request,
+    };
+    let append = request.cursor().is_some();
+    let runtime = services.runtime().handle().clone();
+
+    cx.spawn(async move |_this, cx| {
+        let result = runtime
+            .spawn(async move { client.fetch(&request).await })
+            .await;
+        let _ = weak.update(cx, |view, cx| match result {
+            Ok(Ok(page)) => {
+                let items = page.items.iter().map(gif_view_item).collect();
+                view.apply_gif_results(
+                    items,
+                    page.next,
+                    provider.attribution().to_owned(),
+                    append,
+                    cx,
+                );
+            }
+            Ok(Err(error)) => view.fail_gif_results(error.user_message(), cx),
+            Err(_) => view.fail_gif_results("The GIF request was cancelled.".to_owned(), cx),
+        });
+    })
+    .detach();
+}
+
+fn gif_view_item(item: &huginn_gif::GifItem) -> huginn_ui::GifItem {
+    huginn_ui::GifItem {
+        provider: item.provider.clone(),
+        provider_id: item.provider_id.clone(),
+        title: item.title.clone(),
+        url: item.url.clone(),
+        preview_url: item.preview_url.clone(),
+        width: item.width,
+        height: item.height,
+        rating: item.rating.clone(),
     }
 }
 
@@ -644,6 +727,33 @@ mod tests {
             }),
             Some(ChatCommand::LoadOlder { .. })
         ));
+        assert!(chat_command(ShellIntent::GifSearch {
+            tab: GifTab::Trending,
+            query: String::new(),
+            cursor: None,
+        })
+        .is_none());
+    }
+
+    #[test]
+    fn gif_results_map_to_the_view_shape() {
+        let item = huginn_gif::GifItem::new(
+            GifProvider::Klipy,
+            "gif-1",
+            Some("Excited".to_owned()),
+            "https://static.klipy.test/full.gif",
+            "https://static.klipy.test/preview.jpg",
+            320,
+            180,
+            None,
+        )
+        .expect("item");
+        let view = gif_view_item(&item);
+        assert_eq!(view.provider, "klipy");
+        assert_eq!(view.provider_id, "gif-1");
+        assert_eq!(view.url, item.url);
+        assert_eq!(view.preview_url, item.preview_url);
+        assert_eq!((view.width, view.height), (320, 180));
     }
 
     #[gpui::test]

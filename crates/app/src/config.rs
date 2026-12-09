@@ -52,6 +52,21 @@ pub const ENV_KEY_STORE: &str = "HUGINN_KEY_STORE";
 /// Environment variable overriding `discovery.flocks` with a comma-separated list.
 pub const ENV_FLOCKS: &str = "HUGINN_FLOCKS";
 
+/// Environment variable overriding `gif.provider`.
+pub const ENV_GIF_PROVIDER: &str = "HUGINN_GIF_PROVIDER";
+
+/// Environment variable overriding `gif.api_key`.
+pub const ENV_GIF_API_KEY: &str = "HUGINN_GIF_API_KEY";
+
+/// Environment variable overriding `gif.content_filter`.
+pub const ENV_GIF_CONTENT_FILTER: &str = "HUGINN_GIF_CONTENT_FILTER";
+
+/// Environment variable overriding `gif.rating`.
+pub const ENV_GIF_RATING: &str = "HUGINN_GIF_RATING";
+
+/// Environment variable overriding `gif.autoplay`.
+pub const ENV_GIF_AUTOPLAY: &str = "HUGINN_GIF_AUTOPLAY";
+
 /// Runtime configuration for the desktop client.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -64,6 +79,8 @@ pub struct Config {
     pub security: SecurityConfig,
     /// Discovery settings.
     pub discovery: DiscoveryConfig,
+    /// GIF provider settings.
+    pub gif: GifConfig,
 }
 
 /// Secret-storage configuration.
@@ -116,6 +133,34 @@ impl KeyStoreMode {
 pub struct DiscoveryConfig {
     /// Flock URLs searched for public nests, in display order.
     pub flocks: Vec<String>,
+}
+
+/// Client-side GIF provider configuration.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GifConfig {
+    /// Provider name: `klipy` (default) or `giphy`.
+    pub provider: String,
+    /// App API key. Provider keys are app keys, not user secrets.
+    pub api_key: String,
+    /// Klipy content filter: `off`, `low`, `medium`, or `high`.
+    pub content_filter: String,
+    /// Giphy rating: `y`, `g`, `pg`, `pg-13`, or `r`.
+    pub rating: String,
+    /// Whether message GIFs load without an explicit click.
+    pub autoplay: bool,
+}
+
+impl Default for GifConfig {
+    fn default() -> Self {
+        Self {
+            provider: "klipy".to_owned(),
+            api_key: String::new(),
+            content_filter: "medium".to_owned(),
+            rating: "pg-13".to_owned(),
+            autoplay: true,
+        }
+    }
 }
 
 /// Logging configuration.
@@ -192,6 +237,17 @@ impl Config {
                         .map(str::to_owned)
                         .collect();
                 }
+                ENV_GIF_PROVIDER => self.gif.provider = value.as_ref().to_owned(),
+                ENV_GIF_API_KEY => self.gif.api_key = value.as_ref().to_owned(),
+                ENV_GIF_CONTENT_FILTER => self.gif.content_filter = value.as_ref().to_owned(),
+                ENV_GIF_RATING => self.gif.rating = value.as_ref().to_owned(),
+                ENV_GIF_AUTOPLAY => {
+                    self.gif.autoplay = parse_bool(value.as_ref()).ok_or_else(|| {
+                        ConfigError::InvalidGifAutoplay {
+                            value: value.as_ref().to_owned(),
+                        }
+                    })?;
+                }
                 _ => {}
             }
         }
@@ -202,6 +258,15 @@ impl Config {
     pub fn theme_mode(&self) -> Result<ThemeMode, ConfigError> {
         ThemeMode::parse(&self.ui.theme).ok_or_else(|| ConfigError::InvalidTheme {
             value: self.ui.theme.clone(),
+        })
+    }
+
+    /// Resolves the configured GIF provider.
+    pub fn gif_provider(&self) -> Result<huginn_gif::GifProvider, ConfigError> {
+        huginn_gif::GifProvider::parse(&self.gif.provider).ok_or_else(|| {
+            ConfigError::InvalidGifProvider {
+                value: self.gif.provider.clone(),
+            }
         })
     }
 
@@ -309,6 +374,14 @@ impl LoadedConfig {
     }
 }
 
+fn parse_bool(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
 /// Configuration errors surfaced at startup.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -358,6 +431,20 @@ pub enum ConfigError {
         value: String,
         /// Why it was rejected.
         reason: String,
+    },
+
+    /// The configured GIF provider is unknown.
+    #[error("unknown GIF provider {value:?}; expected \"klipy\" or \"giphy\"")]
+    InvalidGifProvider {
+        /// The rejected value.
+        value: String,
+    },
+
+    /// The configured GIF autoplay value is not a boolean.
+    #[error("invalid GIF autoplay value {value:?}; expected true or false")]
+    InvalidGifAutoplay {
+        /// The rejected value.
+        value: String,
     },
 }
 
@@ -428,6 +515,7 @@ future_ui_key = "ignored"
                 key_store: KeyStoreMode::File.as_str().to_owned(),
             },
             discovery: DiscoveryConfig::default(),
+            gif: GifConfig::default(),
         };
         config
             .apply_env([
@@ -438,6 +526,11 @@ future_ui_key = "ignored"
                     ENV_FLOCKS,
                     "https://flock.example.test, https://flock2.example.test",
                 ),
+                (ENV_GIF_PROVIDER, "giphy"),
+                (ENV_GIF_API_KEY, "test-key"),
+                (ENV_GIF_CONTENT_FILTER, "high"),
+                (ENV_GIF_RATING, "pg"),
+                (ENV_GIF_AUTOPLAY, "false"),
                 ("HUGINN_UNRELATED", "ignored"),
             ])
             .expect("apply env");
@@ -455,6 +548,44 @@ future_ui_key = "ignored"
                 "https://flock2.example.test".to_owned()
             ]
         );
+        assert_eq!(
+            config.gif_provider().expect("env provider"),
+            huginn_gif::GifProvider::Giphy
+        );
+        assert_eq!(config.gif.api_key, "test-key");
+        assert_eq!(config.gif.content_filter, "high");
+        assert_eq!(config.gif.rating, "pg");
+        assert!(!config.gif.autoplay);
+    }
+
+    #[test]
+    fn gif_defaults_and_validation_are_stable() {
+        let config = Config::default();
+        assert_eq!(
+            config.gif_provider().expect("default provider"),
+            huginn_gif::GifProvider::Klipy
+        );
+        assert_eq!(config.gif.content_filter, "medium");
+        assert_eq!(config.gif.rating, "pg-13");
+        assert!(config.gif.autoplay);
+        assert!(config.gif.api_key.is_empty());
+
+        let mut config = Config::default();
+        config.gif.provider = "tenor".to_owned();
+        assert!(matches!(
+            config.gif_provider(),
+            Err(ConfigError::InvalidGifProvider { .. })
+        ));
+
+        let mut config = Config::default();
+        assert!(matches!(
+            config.apply_env([(ENV_GIF_AUTOPLAY, "sometimes")]),
+            Err(ConfigError::InvalidGifAutoplay { .. })
+        ));
+        config
+            .apply_env([(ENV_GIF_AUTOPLAY, "yes")])
+            .expect("boolean alias");
+        assert!(config.gif.autoplay);
     }
 
     #[test]

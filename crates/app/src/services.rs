@@ -32,6 +32,8 @@ use huginn_identity::{
 use huginn_store::Store;
 use tokio::runtime::Runtime;
 
+use crate::config::GifConfig;
+
 /// The encrypted fallback vault file name inside the data directory.
 pub const VAULT_FILE_NAME: &str = "vault.huginn";
 
@@ -116,6 +118,7 @@ pub struct AppServices {
     cache: Arc<Store>,
     current_nest: Mutex<Option<ConnectedNest>>,
     discovery_flocks: Mutex<Vec<String>>,
+    gif: Mutex<GifConfig>,
 }
 
 impl AppServices {
@@ -143,7 +146,20 @@ impl AppServices {
             cache,
             current_nest: Mutex::new(None),
             discovery_flocks: Mutex::new(Vec::new()),
+            gif: Mutex::new(GifConfig::default()),
         })
+    }
+
+    /// Installs the GIF provider configuration.
+    pub fn configure_gif(&self, config: GifConfig) {
+        if let Ok(mut gif) = self.gif.lock() {
+            *gif = config;
+        }
+    }
+
+    /// The effective GIF provider configuration.
+    pub fn gif_config(&self) -> GifConfig {
+        self.gif.lock().map(|gif| gif.clone()).unwrap_or_default()
     }
 
     /// The Tokio runtime used for background work.
@@ -339,6 +355,27 @@ mod tests {
         );
         slot.delete("identity").expect("delete");
         assert!(slot.load("identity").expect("load").is_none());
+    }
+
+    #[test]
+    fn gif_config_defaults_and_can_be_replaced() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let services = AppServices::new(directory.path()).expect("services");
+        let default = services.gif_config();
+        assert_eq!(default.provider, "klipy");
+        assert!(default.autoplay);
+
+        services.configure_gif(GifConfig {
+            provider: "giphy".to_owned(),
+            api_key: "test-key".to_owned(),
+            content_filter: "high".to_owned(),
+            rating: "pg".to_owned(),
+            autoplay: false,
+        });
+        let configured = services.gif_config();
+        assert_eq!(configured.provider, "giphy");
+        assert_eq!(configured.api_key, "test-key");
+        assert!(!configured.autoplay);
     }
 
     #[test]

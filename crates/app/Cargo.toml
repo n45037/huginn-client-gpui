@@ -12,6 +12,7 @@ directories.workspace = true
 gpui.workspace = true
 huginn-api.workspace = true
 huginn-gateway.workspace = true
+huginn-gif.workspace = true
 huginn-identity.workspace = true
 huginn-store.workspace = true
 huginn-ui.workspace = true
