@@ -22,7 +22,7 @@ Normative reminders:
 - [x] **Task 1 — Flock API client.**
   Add `huginn-api` flock well-known, limits, listing, list-response, query, and sort types with validation. Add `FlockClient` with secure URL parsing, well-known discovery and `v1` negotiation, plus search with every documented filter. Tests with `wiremock` cover discovery, version mismatch, cursor/filter query construction, bearer-free requests, malformed listings, and insecure URLs.
 
-- [ ] **Task 2 — Multi-flock configuration and discovery model.**
+- [x] **Task 2 — Multi-flock configuration and discovery model.**
   Add `[discovery] flocks = [...]` config plus `HUGINN_FLOCKS`, validation, and persistence through local settings so runtime additions survive restart. Add a pure `huginn-ui::discovery` model: flock states, query, loading/error/empty states, merged results deduplicated by nest ID, source-flock attribution, and listed/unreachable handling. Tests cover config parsing, persistence fallback, dedupe, sorting, and partial-failure state.
 
 - [ ] **Task 3 — Discovery UI and invite carry-over.**

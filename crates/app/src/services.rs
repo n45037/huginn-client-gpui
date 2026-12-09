@@ -25,7 +25,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use huginn_api::{NegotiatedVersions, NestClient};
+use huginn_api::{parse_flock_url, NegotiatedVersions, NestClient};
 use huginn_identity::{
     Identity, IdentityVault, SecretStore, SessionVault, StoreError, StoredIdentity, StoredSession,
 };
@@ -37,6 +37,9 @@ pub const VAULT_FILE_NAME: &str = "vault.huginn";
 
 /// The local SQLite cache file name inside the data directory.
 pub const CACHE_FILE_NAME: &str = "cache.sqlite";
+
+/// Local setting key holding the configured flock URLs as a JSON array.
+pub const DISCOVERY_FLOCKS_KEY: &str = "discovery.flocks";
 
 /// A nest the onboarding flow has discovered and is about to register with.
 #[derive(Clone)]
@@ -109,6 +112,7 @@ pub struct AppServices {
     vault_path: PathBuf,
     cache: Arc<Store>,
     current_nest: Mutex<Option<ConnectedNest>>,
+    discovery_flocks: Mutex<Vec<String>>,
 }
 
 impl AppServices {
@@ -134,6 +138,7 @@ impl AppServices {
             vault_path: data_dir.as_ref().join(VAULT_FILE_NAME),
             cache,
             current_nest: Mutex::new(None),
+            discovery_flocks: Mutex::new(Vec::new()),
         })
     }
 
@@ -218,6 +223,83 @@ impl AppServices {
     pub fn current_nest(&self) -> Option<ConnectedNest> {
         self.current_nest.lock().ok()?.clone()
     }
+
+    /// Seeds configured flocks from config, preferring a persisted runtime
+    /// list so flocks added in the UI survive restart.
+    pub fn install_discovery_flocks(
+        &self,
+        defaults: Vec<String>,
+    ) -> Result<(), huginn_store::StoreError> {
+        let flocks = match self.cache.setting(DISCOVERY_FLOCKS_KEY)? {
+            Some(raw) => serde_json::from_str::<Vec<String>>(&raw).unwrap_or(defaults),
+            None => {
+                let encoded = serde_json::to_string(&defaults)
+                    .map_err(|error| huginn_store::StoreError::Json(error.to_string()))?;
+                self.cache.set_setting(DISCOVERY_FLOCKS_KEY, &encoded)?;
+                defaults
+            }
+        };
+        *self
+            .discovery_flocks
+            .lock()
+            .map_err(|_| huginn_store::StoreError::Lock)? = flocks;
+        Ok(())
+    }
+
+    /// Configured flock URLs in display order.
+    pub fn discovery_flocks(&self) -> Vec<String> {
+        self.discovery_flocks
+            .lock()
+            .map(|flocks| flocks.clone())
+            .unwrap_or_default()
+    }
+
+    /// Validates and persists one flock URL. Returns the normalized URL.
+    pub fn add_discovery_flock(&self, value: &str) -> Result<String, String> {
+        let url = parse_flock_url(value).map_err(|error| error.user_message())?;
+        let normalized = url.as_str().to_owned();
+        let mut flocks = self
+            .discovery_flocks
+            .lock()
+            .map_err(|_| "The discovery list is unavailable.".to_owned())?;
+        if flocks
+            .iter()
+            .any(|flock| flock.trim_end_matches('/') == normalized.trim_end_matches('/'))
+        {
+            return Err("That flock is already configured.".to_owned());
+        }
+        flocks.push(normalized.clone());
+        self.cache
+            .set_setting(
+                DISCOVERY_FLOCKS_KEY,
+                &serde_json::to_string(&*flocks)
+                    .map_err(|error| format!("Could not save flocks: {error}"))?,
+            )
+            .map_err(|error| format!("Could not save flocks: {error}"))?;
+        Ok(normalized)
+    }
+
+    /// Removes one configured flock. Returns whether it was present.
+    pub fn remove_discovery_flock(&self, value: &str) -> Result<bool, String> {
+        let mut flocks = self
+            .discovery_flocks
+            .lock()
+            .map_err(|_| "The discovery list is unavailable.".to_owned())?;
+        let before = flocks.len();
+        let normalized = value.trim_end_matches('/');
+        flocks.retain(|flock| flock.trim_end_matches('/') != normalized);
+        let removed = flocks.len() != before;
+        if removed {
+            self.cache
+                .set_setting(
+                    DISCOVERY_FLOCKS_KEY,
+                    &serde_json::to_string(&*flocks)
+                        .map_err(|error| format!("Could not save flocks: {error}"))?,
+                )
+                .map_err(|error| format!("Could not save flocks: {error}"))?;
+        }
+        Ok(removed)
+    }
 }
 
 #[cfg(test)]
@@ -258,5 +340,53 @@ mod tests {
         );
         assert!(!services.store_ready());
         assert!(!services.vault_exists());
+    }
+
+    #[test]
+    fn discovery_flocks_persist_across_instances() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        {
+            let services = AppServices::new(directory.path()).expect("services");
+            services
+                .install_discovery_flocks(vec!["https://default.example.test/".to_owned()])
+                .expect("install");
+            assert_eq!(
+                services.discovery_flocks(),
+                vec!["https://default.example.test/".to_owned()]
+            );
+            assert_eq!(
+                services
+                    .add_discovery_flock("https://flock.example.test")
+                    .expect("add"),
+                "https://flock.example.test/"
+            );
+            assert!(services
+                .add_discovery_flock("https://flock.example.test/")
+                .is_err());
+            assert!(services
+                .add_discovery_flock("http://flock.example.test")
+                .is_err());
+        }
+        {
+            let services = AppServices::new(directory.path()).expect("reopen");
+            services
+                .install_discovery_flocks(vec!["https://ignored.example.test/".to_owned()])
+                .expect("install again");
+            let flocks = services.discovery_flocks();
+            assert_eq!(
+                flocks,
+                vec![
+                    "https://default.example.test/".to_owned(),
+                    "https://flock.example.test/".to_owned()
+                ]
+            );
+            assert!(services
+                .remove_discovery_flock("https://default.example.test")
+                .expect("remove"));
+            assert_eq!(
+                services.discovery_flocks(),
+                vec!["https://flock.example.test/".to_owned()]
+            );
+        }
     }
 }

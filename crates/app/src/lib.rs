@@ -39,6 +39,12 @@ pub fn run() -> anyhow::Result<()> {
     let loaded = config::LoadedConfig::load()?;
     let theme = Theme::for_mode(loaded.config.theme_mode()?);
     let key_store = loaded.config.key_store_mode()?;
+    let flock_urls = loaded
+        .config
+        .flock_urls()?
+        .into_iter()
+        .map(|url| url.as_str().to_owned())
+        .collect();
 
     logging::init(&loaded.config.logging.filter)?;
     crash::install(loaded.paths.data_dir.join("crash.log"));
@@ -52,6 +58,7 @@ pub fn run() -> anyhow::Result<()> {
     );
 
     let services = Arc::new(services::AppServices::new(&loaded.paths.data_dir)?);
+    services.install_discovery_flocks(flock_urls)?;
     let startup = onboarding::prepare(&services, key_store);
 
     Application::new().run(move |cx: &mut App| {

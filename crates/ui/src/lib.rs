@@ -22,6 +22,7 @@
 
 pub mod chat;
 pub mod components;
+pub mod discovery;
 pub mod members;
 pub mod root;
 pub mod shell;
@@ -41,6 +42,10 @@ pub use components::{
     input::Input,
     text_input::{TextBuffer, TextInput},
     tooltip::Tooltip,
+};
+pub use discovery::{
+    filter_values, DiscoveryResult, DiscoverySort, DiscoveryState, DiscoveryStatus, FlockEntry,
+    FlockHealth,
 };
 pub use members::{MemberGroup, MemberProfile, MemberRow, MembersState, Presence, RoleInfo};
 pub use root::RootView;

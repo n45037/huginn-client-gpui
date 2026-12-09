@@ -49,6 +49,9 @@ pub const ENV_THEME: &str = "HUGINN_THEME";
 /// Environment variable overriding `security.key_store`.
 pub const ENV_KEY_STORE: &str = "HUGINN_KEY_STORE";
 
+/// Environment variable overriding `discovery.flocks` with a comma-separated list.
+pub const ENV_FLOCKS: &str = "HUGINN_FLOCKS";
+
 /// Runtime configuration for the desktop client.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -59,6 +62,8 @@ pub struct Config {
     pub ui: UiConfig,
     /// Secret-storage settings.
     pub security: SecurityConfig,
+    /// Discovery settings.
+    pub discovery: DiscoveryConfig,
 }
 
 /// Secret-storage configuration.
@@ -103,6 +108,14 @@ impl KeyStoreMode {
             Self::File => "file",
         }
     }
+}
+
+/// Public discovery configuration.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiscoveryConfig {
+    /// Flock URLs searched for public nests, in display order.
+    pub flocks: Vec<String>,
 }
 
 /// Logging configuration.
@@ -170,6 +183,15 @@ impl Config {
                 ENV_LOG_FILTER => self.logging.filter = value.as_ref().to_owned(),
                 ENV_THEME => self.ui.theme = value.as_ref().to_owned(),
                 ENV_KEY_STORE => self.security.key_store = value.as_ref().to_owned(),
+                ENV_FLOCKS => {
+                    self.discovery.flocks = value
+                        .as_ref()
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|entry| !entry.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                }
                 _ => {}
             }
         }
@@ -188,6 +210,31 @@ impl Config {
         KeyStoreMode::parse(&self.security.key_store).ok_or_else(|| ConfigError::InvalidKeyStore {
             value: self.security.key_store.clone(),
         })
+    }
+
+    /// Validates, normalizes, and deduplicates configured flock URLs.
+    pub fn flock_urls(&self) -> Result<Vec<url::Url>, ConfigError> {
+        let mut urls = Vec::new();
+        for value in &self.discovery.flocks {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let url = huginn_api::parse_flock_url(trimmed).map_err(|error| {
+                ConfigError::InvalidFlockUrl {
+                    value: value.clone(),
+                    reason: error.to_string(),
+                }
+            })?;
+            let normalized = url.as_str().trim_end_matches('/').to_owned();
+            if !urls
+                .iter()
+                .any(|existing: &url::Url| existing.as_str().trim_end_matches('/') == normalized)
+            {
+                urls.push(url);
+            }
+        }
+        Ok(urls)
     }
 }
 
@@ -303,6 +350,15 @@ pub enum ConfigError {
         /// The rejected value.
         value: String,
     },
+
+    /// A configured flock URL is invalid.
+    #[error("invalid flock URL {value:?}: {reason}")]
+    InvalidFlockUrl {
+        /// The rejected value.
+        value: String,
+        /// Why it was rejected.
+        reason: String,
+    },
 }
 
 #[cfg(test)]
@@ -371,12 +427,17 @@ future_ui_key = "ignored"
             security: SecurityConfig {
                 key_store: KeyStoreMode::File.as_str().to_owned(),
             },
+            discovery: DiscoveryConfig::default(),
         };
         config
             .apply_env([
                 (ENV_LOG_FILTER, "debug"),
                 (ENV_THEME, "dark"),
                 (ENV_KEY_STORE, "keychain"),
+                (
+                    ENV_FLOCKS,
+                    "https://flock.example.test, https://flock2.example.test",
+                ),
                 ("HUGINN_UNRELATED", "ignored"),
             ])
             .expect("apply env");
@@ -387,6 +448,36 @@ future_ui_key = "ignored"
             config.key_store_mode().expect("env key store"),
             KeyStoreMode::Keychain
         );
+        assert_eq!(
+            config.discovery.flocks,
+            vec![
+                "https://flock.example.test".to_owned(),
+                "https://flock2.example.test".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn discovery_flocks_are_validated_and_deduplicated() {
+        let mut config = Config::default();
+        assert!(config.flock_urls().expect("empty").is_empty());
+
+        config.discovery.flocks = vec![
+            "https://flock.example.test".to_owned(),
+            "https://flock.example.test/".to_owned(),
+            "  ".to_owned(),
+            "http://127.0.0.1:8081".to_owned(),
+        ];
+        let urls = config.flock_urls().expect("valid");
+        assert_eq!(urls.len(), 2);
+        assert_eq!(urls[0].as_str(), "https://flock.example.test/");
+        assert_eq!(urls[1].as_str(), "http://127.0.0.1:8081/");
+
+        config.discovery.flocks = vec!["http://flock.example.test".to_owned()];
+        assert!(matches!(
+            config.flock_urls(),
+            Err(ConfigError::InvalidFlockUrl { .. })
+        ));
     }
 
     #[test]
