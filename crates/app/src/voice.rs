@@ -427,7 +427,7 @@ impl Worker {
         }
 
         let (video_frames_tx, video_frames_rx) = mpsc::unbounded_channel();
-        let video = self.video_supported.then_some(RtcVideoConfig {
+        let candidate = RtcVideoConfig {
             width: self.bootstrap.video_config.width,
             height: self.bootstrap.video_config.height,
             fps: self.bootstrap.video_config.fps,
@@ -435,7 +435,16 @@ impl Worker {
             screen_bitrate_bps: self.bootstrap.video_config.screen_bitrate_bps,
             camera: false,
             screen: false,
-        });
+        };
+        let video = if self.video_supported && candidate.validate().is_ok() {
+            Some(candidate)
+        } else {
+            if self.video_supported {
+                warn!("invalid video configuration; joining audio only");
+                self.video_supported = false;
+            }
+            None
+        };
         let rtc_config = RtcConfig {
             ice_servers: session
                 .ice_servers

@@ -2190,8 +2190,10 @@ impl ShellView {
                                 } else if view.video.screen_source().is_none()
                                     && view.video.screens().is_empty()
                                 {
-                                    view.fail_video(
+                                    view.fail_video_source(
                                         "No screen source is available.".to_owned(),
+                                        false,
+                                        true,
                                         cx,
                                     );
                                 } else if view.video.screen_source().is_none() {
