@@ -10,14 +10,14 @@ implements that contract; it does not define it.
 
 ## Status
 
-C02 (identity and onboarding) is complete. The repository builds a Cargo
-workspace, opens an onboarding window, and provides Ed25519 identities, a
-24-word BIP39 recovery phrase, keychain and encrypted-file storage, nest
-discovery, version negotiation, challenge-response login/registration, token
-storage, the theme, base components, editable text input, configuration,
-logging, crash logging, CI, and the `CLIENT_GUIDE.md` identity/auth sections.
-There is no gateway, SQLite cache, chat, voice, video, or GIF implementation
-yet.
+C09 (GIF picker and provider integration) is complete. The repository builds a
+Cargo workspace and provides Ed25519 identities, a 24-word BIP39 recovery
+phrase, keychain and encrypted-file storage, nest and flock discovery, version
+negotiation, challenge-response login/registration, token storage and refresh,
+the gateway client, a SQLite cache with an offline outbox, chat, members,
+presence, typing, attachments, reactions, safe links, and client-side GIF
+search with Klipy (default) and Giphy (fallback). Voice, video, and settings
+are later chunks.
 
 The OS keychain is the default secret store. Set `security.key_store = "file"`
 in the config or `HUGINN_KEY_STORE=file` to use the Argon2id +
@@ -67,6 +67,13 @@ filter = "info"
 
 [ui]
 theme = "dark" # or "light"
+
+[gif]
+provider = "klipy"      # or "giphy"
+api_key = ""            # bring your own provider app key
+content_filter = "medium" # Klipy: off, low, medium, high
+rating = "pg-13"        # Giphy: y, g, pg, pg-13, r
+autoplay = true         # false shows a Load button before external media
 ```
 
 Environment overrides:
@@ -77,6 +84,13 @@ Environment overrides:
 | `HUGINN_DATA_DIR` | Directory for the crash log and local data |
 | `HUGINN_LOG_FILTER` | Overrides `logging.filter` |
 | `HUGINN_THEME` | Overrides `ui.theme` |
+| `HUGINN_KEY_STORE` | Overrides `security.key_store` |
+| `HUGINN_FLOCKS` | Overrides `discovery.flocks` |
+| `HUGINN_GIF_PROVIDER` | Overrides `gif.provider` |
+| `HUGINN_GIF_API_KEY` | Overrides `gif.api_key` |
+| `HUGINN_GIF_CONTENT_FILTER` | Overrides `gif.content_filter` |
+| `HUGINN_GIF_RATING` | Overrides `gif.rating` |
+| `HUGINN_GIF_AUTOPLAY` | Overrides `gif.autoplay` |
 
 Logs go to stderr. The crash log records the panic location, panic message,
 client version, and a timestamp; it does not dump the environment or

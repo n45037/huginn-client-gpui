@@ -1,6 +1,7 @@
 # Huginn Client Implementation Guide
 
-Status: C02. Identity, secure storage, authentication, and onboarding are
+Status: C09. Identity, secure storage, authentication, onboarding, discovery,
+the gateway, chat, members, attachments, reactions, and GIF embeds are
 documented; sections marked **pending** are filled in by the chunk named in
 each section. This document is a required deliverable: it must stay accurate
 enough for another person or AI to build a Huginn client without reading this
@@ -515,8 +516,7 @@ aligned list and a single-line composer; Enter sends, Shift+Enter is reserved
 for a future multiline editor. The app's Tokio chat worker owns SQLite, REST,
 and gateway application, and acknowledges a sequence only after the cache write.
 `READY.resumed == false` triggers a channel/channel-list refetch. Attachments,
-reactions, members, presence, and typing are implemented; GIFs are a later
-chunk.
+reactions, members, presence, typing, and GIF embeds are implemented.
 
 **Common mistakes.**
 
@@ -566,14 +566,79 @@ reaction UI must roll back or reload when the REST call fails.
 **Links.** Detect absolute `https://` URLs in message text and offer an explicit
 open action. Only `https` may leave the client; reject `http`, `file`, `data`,
 custom schemes, and URLs with embedded credentials. Never render remote HTML or
-execute remote content. Emebds remain later work; keep unknown embedding types
-untouched.
+execute remote content.
+
+**Embeds.** A message carries up to ten embeds; `content` may be empty only when
+at least one embed or attachment is present. v1 defines `type: "gif"` with
+`provider`, `provider_id`, `url`, `preview_url`, `width`, `height`, `title`, and
+`rating`. Validate both URLs as absolute HTTPS before rendering; unknown embed
+types are stored in the cache and ignored by the view. The nest never fetches,
+proxies, or validates provider media beyond the URL shape, so removed media and
+provider outages must degrade to a fallback rather than break the timeline. See
+§11 for provider behavior and autoplay.
 
 ## 11. GIF provider integration and attribution
 
-**Pending (C09).** Will cover the provider abstraction, Klipy default, Giphy
-fallback, attribution, bring-your-own-key policy, 429/outage handling, and the
-“don't autoplay external media” setting.
+**Protocol boundary.** The protocol does not define a provider API. It defines
+only the `gif` embed, and the nest never downloads or proxies provider media. A
+client makes provider requests directly, stores only embed metadata in the
+message, and renders the provider URL itself.
+
+**Providers.** The reference implementation uses Klipy as the default and Giphy
+as the fallback. Both are queried through native provider APIs:
+
+- Klipy search: `GET /api/v1/{app_key}/gifs/search` with `page`, `per_page`,
+  `q`, and an optional `content_filter` of `off`, `low`, `medium`, or `high`;
+  trending is `GET /api/v1/{app_key}/gifs/trending`. The response contains
+  `data.data[]`; map `id` (a number or string) to `provider_id`, `title` or
+  `slug` to `title`, `file.md.gif` (falling back to `hd`/`sm`) to `url`, and
+  `file.md.jpg` (falling back to `sm`/`hd`) to the static preview. Dimensions
+  come from the chosen full rendition. `data.has_next` and `current_page` give
+  the next page.
+- Giphy search: `GET /v1/gifs/search` with `api_key`, `q`, `limit`, `offset`,
+  `rating`, and `lang=en`; trending is `GET /v1/gifs/trending`. The response
+  contains `data[]`; map `id` to `provider_id`, `title` to `title`, `rating` to
+  `rating`, a bounded rendition (`downsized`, then `fixed_height`, then
+  `original`) to `url`, and `fixed_height_still`/`downsized_still` to
+  `preview_url`. Use `pagination.offset + count < total_count` for the next
+  page. Other providers may be added behind the same result shape.
+
+Do not reorder provider results, insert ads, or interleave providers: the
+provider's ranking and composition are part of its terms. Provider API keys are
+application keys, not user secrets. Configure `gif.provider`, `gif.api_key`,
+`gif.content_filter`, and `gif.rating`; an empty key is a supported state that
+shows setup instructions instead of making a request. Never log the key, put it
+in error text, or send the nest bearer token to a provider. Klipy places the key
+in a path segment, so log no request URLs at all.
+
+**Embed construction.** Set `type: "gif"`, `provider` to the stable lowercase
+name (`klipy`/`giphy`), and copy the provider ID, full HTTPS URL, static preview
+HTTPS URL, dimensions, title, and rating. Validate every field against the
+protocol schema before sending; skip a result with an unsafe or malformed URL
+rather than repairing it. A message may contain only embeds and no text, so the
+create request needs no special text sentinel. The nest validates the embed and
+returns the canonical message; cache and render that object.
+
+**Attribution and privacy.** Render a visible `Powered by KLIPY` or
+`Powered by GIPHY` mark in the picker and use the required `Search KLIPY`
+placeholder for Klipy. Loading a provider image reveals the user's IP address
+to that provider. `gif.autoplay` defaults to on; when off, message GIFs show a
+placeholder until the user explicitly reveals them, and the picker only loads
+thumbnails after the user opens it. Never persist provider bytes, proxy media
+through the nest, or re-host it.
+
+**Failure handling.** An empty key yields setup instructions. `401`/`403` means
+the key is wrong; `429` should surface `Retry-After` when present; `5xx` and
+network failures are temporary; malformed JSON and non-HTTPS media are rejected
+without storing anything. Empty result pages are valid and render an empty
+state. Removed or expired media must fall back to a placeholder or error text,
+never a panic or a blank message row.
+
+**Reference implementation.** `huginn-gif` owns the provider abstraction,
+requests, response validation, and redacted errors. `huginn-app` reads `[gif]`
+config, starts provider requests on Tokio, and applies them to the shell.
+`huginn-ui` owns the picker state and renders thumbnails and embeds; it performs
+no network I/O.
 
 ## 12. Voice/video signaling and media pipeline
 
@@ -658,6 +723,9 @@ Current mapping:
 | Chat worker, hydration, outbox retry | `crates/app/src/chat.rs` |
 | Attachment upload/download and reactions | `crates/api/src/{client,protocol/chat}.rs` |
 | Upload, preview, reaction, and link orchestration | `crates/app/src/chat.rs` |
+| GIF provider adapters and validation | `crates/gif/src/` |
+| GIF picker state, embed model, autoplay reveal | `crates/ui/src/chat.rs` |
+| GIF config, provider tasks, embed sends | `crates/app/src/{config,gateway,chat}.rs` |
 | Discovery and invite state | `crates/ui/src/discovery.rs` |
 | Flock search and join orchestration | `crates/app/src/onboarding.rs` |
 | Gateway frames and token redaction | `crates/api/src/protocol/gateway.rs` |
@@ -670,8 +738,8 @@ Current mapping:
 | GPUI components and onboarding | `crates/ui/src/` |
 | Runtime bridge, app wiring, shell hand-off | `crates/app/src/{services,onboarding}.rs` |
 
-**Pending (C13).** Will extend this map to gateway, cache, messages, media, and
-voice. Current crate responsibilities are in
+**Pending (C13).** Will extend this map to voice, video, media, settings, and
+packaging. Current crate responsibilities are in
 [`docs/architecture.md`](docs/architecture.md).
 
 ## 20. Glossary

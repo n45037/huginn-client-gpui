@@ -1,6 +1,6 @@
 # PLAN.md — Huginn Client
 
-Status: C08 complete; C09 next
+Status: C09 complete; C10 next
 Updated: 2026-12-09
 Repository: `huginn-client`
 
@@ -201,9 +201,10 @@ Accessibility and keyboard navigation are part of C12, not an afterthought.
 
 Tenor is unavailable: Google shut down the Tenor API on June 30, 2026. The client uses a provider abstraction.
 
-- Default: **Klipy**, Tenor-compatible API.
-- Fallback: **Giphy**, Tenor-compatible v2 endpoints or native API.
-- Optional later: self-hosted Tenor-compatible provider.
+- Default: **Klipy**, native GIF v1 API.
+- Fallback: **Giphy**, native GIF v1 API.
+- Optional later: a self-hosted Tenor-compatible provider behind the same
+  adapter boundary.
 - Provider calls are made directly from the client. No nest proxy, no media re-hosting, no persistent media cache.
 - API keys are app keys, not secrets. Default is bring-your-own-key; official builds may bake in a project key at build time.
 - Attribution is required in the picker.
@@ -298,7 +299,7 @@ Maintenance:
 | C06 Members, presence, typing | complete | `plans/06-members-presence.md` |
 | C07 Discovery and invites | complete | `plans/07-discovery-invites.md` |
 | C08 Attachments and reactions | complete | `plans/08-attachments-reactions.md` |
-| C09 GIF picker and provider integration | not started | `plans/09-gif-picker.md` |
+| C09 GIF picker and provider integration | complete | `plans/09-gif-picker.md` |
 | C10 Voice | not started | `plans/10-voice.md` |
 | C11 Video and screen share | not started | `plans/11-video.md` |
 | C12 Settings and notifications | not started | `plans/12-settings-notifications.md` |
@@ -341,7 +342,7 @@ Create ADRs in `docs/adr/` for:
 - Tokio/GPUI bridge design.
 - Local cache schema and migration strategy.
 - Voice audio pipeline and AEC choice.
-- GIF provider default and key policy.
+- GIF provider default and key policy — `docs/adr/0003-gif-provider.md`.
 - Packaging and update strategy.
 
 ## 18. Current state
@@ -382,7 +383,13 @@ Create ADRs in `docs/adr/` for:
   paste-image actions, private image previews via authenticated same-origin
   downloads, file cards with save, lightbox, reaction pills with a quick picker,
   gateway reaction application, and https-only external link opening.
+- C09 is complete: a provider-neutral `huginn-gif` crate with Klipy (default)
+  and Giphy (fallback) adapters, validated search/trending pages, `[gif]`
+  configuration and environment overrides, a composer GIF picker with search,
+  attribution, selected-GIF chip, `gif` message embeds, non-autoplay
+  placeholders, and app orchestration on Tokio. Provider media is never cached
+  or proxied.
 - `make check` is green locally on macOS arm64. CI is green on macOS, Linux,
-  and Windows for C04; C05–C08 CI results are pending at hand-off.
-- No GIFs, voice, video, or settings exist yet.
-- Next: create `plans/09-gif-picker.md` from this index and start C09.
+  and Windows for C04; C05–C09 CI results are pending at hand-off.
+- No voice, video, settings UI, or media capture exists yet.
+- Next: create `plans/10-voice.md` from this index and start C10.

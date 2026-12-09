@@ -1,6 +1,6 @@
 # C09 — GIF picker and provider integration
 
-Status: not started
+Status: complete
 Goal: add a client-side GIF provider abstraction with Klipy as the default and Giphy as the fallback, a composer GIF picker with search/trending and attribution, `gif` message embeds, and a setting that disables autoplaying external media.
 Prerequisites: C08 complete and `make check` green.
 Read first: `AGENTS.md`, `docs/PLAN.md`, this file, `docs/PROGRESS.md`, `docs/architecture.md`, `docs/security.md`, `spec/docs/messages.md` §5, the `MessageEmbed` schema, and `spec/fixtures/golden/nest/embed.json`.
@@ -31,7 +31,7 @@ Normative reminders:
 - [x] **Task 4 — App configuration and provider orchestration.**
   Add `[gif]` config (`provider`, `api_key`, `content_filter`, `rating`, `autoplay`) with `HUGINN_GIF_*` environment overrides and validation. Wire picker intents to a Tokio provider task through `huginn-gif`, apply results/errors to the shell, pass the selected embed through `ChatCommand::Send` into `MessageCreateRequest.embeds` and the outbox, and set autoplay on the shell. Never log URLs containing provider keys or the key itself. Tests cover config/env precedence, intent-to-provider mapping, missing key, 429/outage errors, embed send payloads, and autoplay wiring.
 
-- [ ] **Task 5 — Docs and verification.**
+- [x] **Task 5 — Docs and verification.**
   Fill `CLIENT_GUIDE.md` §11 and the embed parts of §9/§10; update `docs/PLAN.md`, `docs/architecture.md`, `docs/security.md`, the reference map, ADR 0003 (GIF provider default and key policy), and `docs/PROGRESS.md`. Run `make check`, smoke-test the app process, and record remaining stubs: settings UI and full media caching are later chunks. Stop before C10.
 
 ## Acceptance criteria
@@ -44,11 +44,20 @@ Normative reminders:
 
 ## Verification
 
-- `make check` — record the final test count.
-- `cargo test -p huginn-gif` — provider adapters, pagination, errors, and URL validation.
-- `cargo test -p huginn-ui` — picker state, send gating, embed rendering, autoplay.
-- `cargo test -p huginn-client` — config, provider task mapping, embed send payloads.
-- Process smoke test with `HUGINN_KEY_STORE=file` and a temporary data directory; confirm the process stays alive and the log has no panic or key/URL leak.
+- `make check` — green locally on macOS arm64; 380 tests, 1 ignored.
+- `cargo test -p huginn-gif` — 19 passed: Klipy/Giphy query construction and
+  parsing, pagination, missing keys, 401/429/5xx, malformed pages, oversized
+  bodies, and HTTPS-only media.
+- `cargo test -p huginn-ui` — 127 passed: picker state, selection/send gating,
+  embed rendering, autoplay reveal, unknown embeds, and Escape dismissal.
+- `cargo test -p huginn-client` — 56 passed: config/env precedence, provider
+  mapping, embed send validation, and shell updates.
+- Process smoke test — `target/debug/huginn-client` stayed alive for six
+  seconds with a file key store and a temporary data directory; the log showed
+  the provider and autoplay setting but no key or provider URL.
+- No live Klipy/Giphy request was made: the provider adapters are covered by
+  wiremock only. Record this in `docs/PROGRESS.md`.
+- `git status` clean after the final task commit.
 
 ## Stop rule
 

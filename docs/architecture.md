@@ -1,11 +1,12 @@
 # Architecture
 
-Status: C08. The crate boundaries and runtime rules below are stable. Identity,
+Status: C09. The crate boundaries and runtime rules below are stable. Identity,
 secure storage, nest and flock discovery, authentication, onboarding, the
 community shell, the gateway client, the SQLite cache, text chat, members,
 roles, presence, typing, advisory unread badges, multi-flock search,
-invite-code joins, attachments, reactions, private image previews, and safe
-external links are implemented; GIFs, media, and voice are not.
+invite-code joins, attachments, reactions, private image previews, safe
+external links, and client-side GIF search/embeds are implemented; voice,
+video, settings UI, and media capture are not.
 
 ## Goals
 
@@ -150,6 +151,29 @@ a `reaction.add`/`reaction.remove` event. Events set the exact count, with `me`
 derived from the authenticated user; zero-count removals drop the summary.
 External links are limited to absolute HTTPS URLs without credentials and open
 through the OS handler; remote content is never rendered or executed.
+
+## GIF providers
+
+`huginn-gif` owns the provider-neutral `GifClient`, the Klipy default, and the
+Giphy fallback. Adapters make direct HTTPS requests with a 10-second timeout,
+no redirects, and a 2 MiB response cap. Provider JSON is untrusted: every
+result URL must be absolute HTTPS without credentials, dimensions and metadata
+are bounded, and malformed items are skipped. The crate returns metadata only;
+it never downloads, caches, or re-hosts provider media, and its debug output
+redacts the API key.
+
+The app reads `[gif]` configuration, validates the provider during startup, and
+starts a provider task from the shell's `GifSearch` intent. The task runs on
+Tokio and applies the page or a safe error to the shell's pure picker state.
+The selected GIF becomes a protocol `gif` embed on the message create request;
+the outbox stores the full request as usual. Provider keys are app keys, not
+user secrets, but are still excluded from logs and error text.
+
+`huginn-ui` renders the picker, attribution, selected-GIF chip, and message
+embeds. It performs no provider I/O. `gif.autoplay` controls whether message
+GIFs load automatically; when disabled, the view shows a placeholder until the
+user reveals that embed. The picker only loads thumbnails after the user opens
+it. A full message update replaces embeds; attachments remain immutable.
 
 ## Data flow
 

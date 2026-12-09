@@ -77,6 +77,14 @@ and the recovery phrase loses the identity.
 - GIF provider calls reveal the user's IP to the provider. The “don't autoplay
   external media” setting must keep working, and the picker must attribute the
   provider.
+- Never send a nest bearer token to a GIF provider. Provider requests carry only
+  the app key and search parameters.
+- Provider API keys are app keys, not user secrets, but are still redacted from
+  logs, debug output, and error strings. Klipy places the key in a path
+  segment, so request URLs are never logged.
+- Validate every provider media URL as absolute HTTPS without credentials
+  before storing or rendering it. Provider JSON is untrusted and response
+  bodies are capped.
 
 ## Logging and crash reports
 
