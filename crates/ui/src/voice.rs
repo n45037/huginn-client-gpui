@@ -368,6 +368,17 @@ impl VoiceModel {
         }
     }
 
+    /// Refreshes display names from the member list.
+    pub fn refresh_names(&mut self, names: &std::collections::BTreeMap<String, String>) {
+        for roster in self.rosters.values_mut() {
+            for participant in roster {
+                if let Some(name) = names.get(&participant.user_id) {
+                    participant.display_name = name.clone();
+                }
+            }
+        }
+    }
+
     /// Sets one participant's playback volume, clamped to 0.0–2.0.
     pub fn set_volume(&mut self, user_id: &str, volume: f32) {
         let volume = if volume.is_finite() {

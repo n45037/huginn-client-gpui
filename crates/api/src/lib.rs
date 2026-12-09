@@ -39,7 +39,7 @@ pub use protocol::{
     ReactionSummary, ReadyPayload, RegistrationProfile, Role, RoleDeleteEvent, RoleListResponse,
     Room, RoomListResponse, Timestamp, TypingStartEvent, UserSummary, VoiceCandidate,
     VoiceJoinRequest, VoiceMediaPolicy, VoiceModerationRequest, VoiceRoster, VoiceSession,
-    VoiceSignal, VoiceState, VoiceUpdateRequest, MEDIA_CAPABILITY,
+    VoiceSignal, VoiceSpeakingEvent, VoiceState, VoiceUpdateRequest, MEDIA_CAPABILITY,
 };
 pub use session::AuthSession;
 pub use version::{

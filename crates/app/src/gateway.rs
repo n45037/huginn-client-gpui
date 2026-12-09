@@ -20,14 +20,16 @@
 //! the WebSocket, SQLite, and REST chat requests run on Tokio; results are
 //! applied back to the shell through a weak entity.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
-use gpui::{App, Entity};
+use gpui::{App, Entity, Timer};
 use huginn_api::{NestClient, Timestamp};
 use huginn_gateway::{GatewayConfig, GatewayEvent, GatewayStatus};
 use huginn_gif::{GifClient, GifProvider, GifRequest};
 use huginn_identity::StoredSession;
-use huginn_ui::{ChatStatus, ConnectionState, GifTab, ShellIntent, ShellStatus, ShellView};
+use huginn_ui::{
+    ChatStatus, ConnectionState, GifTab, ShellIntent, ShellStatus, ShellView, VoiceSessionView,
+};
 use time::{Duration, OffsetDateTime};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
@@ -35,11 +37,13 @@ use tracing::{debug, info, warn};
 use crate::{
     chat::{self, ChatBootstrap, ChatCommand, ChatUpdate},
     services::AppServices,
+    voice::{self, VoiceBootstrap, VoiceCommand, VoiceUpdate},
 };
 
 struct GatewayBootstrap {
     config: GatewayConfig,
     chat: ChatBootstrap,
+    voice_enabled: bool,
 }
 
 /// Starts the gateway and chat worker after the shell opens.
@@ -56,14 +60,17 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
 
     let (chat_tx, chat_rx) = mpsc::unbounded_channel();
     let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
+    let (voice_tx, voice_rx) = mpsc::unbounded_channel();
+    let (voice_updates_tx, mut voice_updates_rx) = mpsc::unbounded_channel();
 
     let weak = shell.downgrade();
     let gif_weak = weak.clone();
     let gif_services = services.clone();
     let intent_tx = chat_tx.clone();
+    let intent_voice = voice_tx.clone();
     shell.update(cx, |view, _| {
-        view.set_intent_handler(move |intent, _window, cx| {
-            if let ShellIntent::GifSearch { tab, query, cursor } = intent {
+        view.set_intent_handler(move |intent, _window, cx| match intent {
+            ShellIntent::GifSearch { tab, query, cursor } => {
                 start_gif_search(
                     gif_services.clone(),
                     gif_weak.clone(),
@@ -72,10 +79,37 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
                     cursor,
                     cx,
                 );
-                return;
             }
-            if let Some(command) = chat_command(intent) {
-                let _ = intent_tx.send(command);
+            ShellIntent::JoinVoice { channel_id } => {
+                let _ = intent_voice.send(VoiceCommand::Join { channel_id });
+            }
+            ShellIntent::LeaveVoice { channel_id } => {
+                let _ = intent_voice.send(VoiceCommand::Leave { channel_id });
+            }
+            ShellIntent::UpdateVoice {
+                channel_id,
+                self_mute,
+                self_deaf,
+            } => {
+                let _ = intent_voice.send(VoiceCommand::UpdateSelf {
+                    channel_id,
+                    self_mute,
+                    self_deaf,
+                });
+            }
+            ShellIntent::SetVoiceVolume {
+                user_id,
+                volume_percent,
+            } => {
+                let _ = intent_voice.send(VoiceCommand::SetVolume {
+                    user_id,
+                    volume_percent,
+                });
+            }
+            other => {
+                if let Some(command) = chat_command(other) {
+                    let _ = intent_tx.send(command);
+                }
             }
         });
     });
@@ -89,6 +123,33 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
             if !alive {
                 break;
             }
+        }
+    })
+    .detach();
+
+    let voice_update_weak = weak.clone();
+    cx.spawn(async move |cx| {
+        while let Some(update) = voice_updates_rx.recv().await {
+            let alive = voice_update_weak
+                .update(cx, |view, cx| apply_voice_update(view, update, cx))
+                .is_ok();
+            if !alive {
+                break;
+            }
+        }
+    })
+    .detach();
+
+    let speaking_weak = weak.clone();
+    cx.spawn(async move |cx| loop {
+        Timer::after(std::time::Duration::from_millis(500)).await;
+        if speaking_weak
+            .update(cx, |view, cx| {
+                view.expire_voice_speaking(Instant::now(), cx)
+            })
+            .is_err()
+        {
+            break;
         }
     })
     .detach();
@@ -111,6 +172,18 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
             }
         };
 
+        let voice_enabled = bootstrap.voice_enabled;
+        let voice_bootstrap = VoiceBootstrap {
+            client: bootstrap.chat.client.clone(),
+            access_token: bootstrap.chat.access_token.clone(),
+            own_user_id: bootstrap.chat.user_id.clone(),
+            enabled: voice_enabled,
+            config: services.voice_config(),
+        };
+        let _ = weak.update(cx, |view, cx| {
+            view.set_voice_supported(voice_enabled, cx);
+        });
+
         let (handle, mut events) =
             match huginn_gateway::start(bootstrap.config, services.runtime().handle()) {
                 Ok(pair) => pair,
@@ -123,6 +196,13 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
                 }
             };
 
+        voice::spawn(
+            services.runtime().handle(),
+            voice_bootstrap,
+            handle.clone(),
+            voice_rx,
+            voice_updates_tx,
+        );
         chat::spawn(
             services.runtime().handle(),
             services.cache().clone(),
@@ -134,7 +214,9 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
 
         while let Some(event) = events.recv().await {
             let alive = weak
-                .update(cx, |view, cx| apply_event(view, &event, &chat_tx, cx))
+                .update(cx, |view, cx| {
+                    apply_event(view, &event, &chat_tx, &voice_tx, cx)
+                })
                 .is_ok();
             if !alive {
                 handle.stop();
@@ -149,6 +231,7 @@ fn apply_event(
     view: &mut ShellView,
     event: &GatewayEvent,
     chat: &mpsc::UnboundedSender<ChatCommand>,
+    voice: &mpsc::UnboundedSender<VoiceCommand>,
     cx: &mut gpui::Context<ShellView>,
 ) {
     match event {
@@ -159,6 +242,7 @@ fn apply_event(
                 GatewayStatus::Reconnecting | GatewayStatus::Offline | GatewayStatus::Incompatible
             ) {
                 let _ = chat.send(ChatCommand::GatewayOffline);
+                let _ = voice.send(VoiceCommand::GatewayOffline);
             }
         }
         GatewayEvent::Ready(snapshot) => {
@@ -174,6 +258,7 @@ fn apply_event(
             let _ = chat.send(ChatCommand::GatewayReady {
                 resumed: snapshot.resumed,
             });
+            let _ = voice.send(VoiceCommand::GatewayReady);
         }
         GatewayEvent::Heartbeat { .. } => {}
         GatewayEvent::Dispatch(dispatch) => {
@@ -188,6 +273,9 @@ fn apply_event(
                 data: dispatch.data.clone(),
             });
         }
+        GatewayEvent::VoiceSignal(signal) => {
+            let _ = voice.send(VoiceCommand::Signal(Box::new(signal.clone())));
+        }
         GatewayEvent::SequenceGap { expected, received } => {
             warn!(expected, received, "gateway dispatch sequence gap");
         }
@@ -195,6 +283,7 @@ fn apply_event(
             debug!(attempt, ?delay, "gateway reconnect scheduled");
             view.set_connection(ConnectionState::Reconnecting, cx);
             let _ = chat.send(ChatCommand::GatewayOffline);
+            let _ = voice.send(VoiceCommand::GatewayOffline);
         }
         GatewayEvent::Closed { retryable, .. } => {
             if *retryable {
@@ -203,6 +292,7 @@ fn apply_event(
                 view.set_connection(ConnectionState::Offline, cx);
             }
             let _ = chat.send(ChatCommand::GatewayOffline);
+            let _ = voice.send(VoiceCommand::GatewayOffline);
         }
         GatewayEvent::Fatal(error) => {
             if view.state().connection() != ConnectionState::Incompatible {
@@ -210,7 +300,38 @@ fn apply_event(
             }
             view.set_status(ShellStatus::error(fatal_message(error)), cx);
             let _ = chat.send(ChatCommand::GatewayOffline);
+            let _ = voice.send(VoiceCommand::GatewayOffline);
         }
+    }
+}
+
+fn apply_voice_update(
+    view: &mut ShellView,
+    update: VoiceUpdate,
+    cx: &mut gpui::Context<ShellView>,
+) {
+    match update {
+        VoiceUpdate::Supported(supported) => view.set_voice_supported(supported, cx),
+        VoiceUpdate::Session(session) => view.apply_voice_session(
+            VoiceSessionView {
+                channel_id: session.channel_id,
+                session_id: session.session_id,
+                own_user_id: session.own_user_id,
+                self_mute: session.self_mute,
+                self_deaf: session.self_deaf,
+                participants: session.participants,
+            },
+            cx,
+        ),
+        VoiceUpdate::State {
+            channel_id,
+            participant,
+        } => view.apply_voice_state(channel_id, participant, cx),
+        VoiceUpdate::Speaking { user_id, speaking } => {
+            view.apply_voice_speaking(&user_id, speaking, Instant::now(), cx)
+        }
+        VoiceUpdate::Ended => view.end_voice_session(cx),
+        VoiceUpdate::Failed(message) => view.fail_voice(message, cx),
     }
 }
 
@@ -338,6 +459,13 @@ fn apply_chat_update(view: &mut ShellView, update: ChatUpdate, cx: &mut gpui::Co
         ChatUpdate::DownloadReady { path, .. } => {
             view.set_attachment_note(Some(format!("Saved to {path}")), cx)
         }
+        ChatUpdate::VoiceState {
+            channel_id,
+            participant,
+        } => view.apply_voice_state(channel_id, participant, cx),
+        ChatUpdate::VoiceSpeaking { user_id, speaking } => {
+            view.apply_voice_speaking(&user_id, speaking, Instant::now(), cx)
+        }
     }
 }
 
@@ -424,7 +552,11 @@ fn chat_command(intent: ShellIntent) -> Option<ChatCommand> {
             attachment_ids,
             embeds: embeds.iter().map(chat::protocol_embed).collect(),
         }),
-        ShellIntent::GifSearch { .. } => None,
+        ShellIntent::GifSearch { .. }
+        | ShellIntent::JoinVoice { .. }
+        | ShellIntent::LeaveVoice { .. }
+        | ShellIntent::UpdateVoice { .. }
+        | ShellIntent::SetVoiceVolume { .. } => None,
         ShellIntent::EditMessage {
             channel_id,
             message_id,
@@ -562,6 +694,7 @@ async fn bootstrap_gateway(services: Arc<AppServices>) -> Result<GatewayBootstra
         .as_ref()
         .map(|limits| u64::from(limits.attachment_mb) * 1024 * 1024)
         .unwrap_or(25 * 1024 * 1024);
+    let voice_enabled = discovery.well_known.voice_enabled();
     let chat = ChatBootstrap {
         client: Arc::new(client),
         access_token: config.access_token.clone(),
@@ -572,7 +705,11 @@ async fn bootstrap_gateway(services: Arc<AppServices>) -> Result<GatewayBootstra
         attachment_limit_bytes,
     };
 
-    Ok(GatewayBootstrap { config, chat })
+    Ok(GatewayBootstrap {
+        config,
+        chat,
+        voice_enabled,
+    })
 }
 
 fn access_needs_refresh(expires_at: &str, now: OffsetDateTime) -> bool {
@@ -609,8 +746,12 @@ fn flatten<T>(result: Result<Result<T, String>, tokio::task::JoinError>) -> Resu
 mod tests {
     use super::*;
     use gpui::VisualContext as _;
+    use huginn_api::VoiceSignal;
     use huginn_gateway::GatewayError;
-    use huginn_ui::{ChatMessage, ChatMessageState, NestEntry, RoomEntry};
+    use huginn_ui::{
+        ChannelEntry, ChannelKind, ChatMessage, ChatMessageState, NestEntry, RoomEntry, ShellState,
+        VoiceParticipant,
+    };
     use time::format_description::well_known::Rfc3339;
 
     fn now() -> OffsetDateTime {
@@ -834,5 +975,132 @@ mod tests {
             );
         });
         assert!(view.read_with(cx, |view, _| view.chat().messages().is_empty()));
+    }
+
+    fn voice_shell_state() -> ShellState {
+        ShellState::with_nests(
+            huginn_ui::SessionProfile::new("Ada", "Nest", "REST v1"),
+            vec![NestEntry::with_rooms(
+                "Nest",
+                vec![RoomEntry::with_channels(
+                    "Voice",
+                    vec![ChannelEntry::new("general", ChannelKind::Voice).with_ids(
+                        "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                        "rm_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                    )],
+                )],
+            )],
+            ConnectionState::Online,
+        )
+    }
+
+    #[gpui::test]
+    fn voice_updates_apply_to_the_shell(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| ShellView::new(voice_shell_state(), cx));
+        let user = "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        cx.update_window_entity(&view, |view, _window, cx| {
+            apply_voice_update(view, VoiceUpdate::Supported(true), cx);
+            apply_voice_update(
+                view,
+                VoiceUpdate::Session(crate::voice::VoiceSessionView {
+                    channel_id: "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned(),
+                    session_id: "test-only-voice-session-0001".to_owned(),
+                    own_user_id: user.to_owned(),
+                    self_mute: false,
+                    self_deaf: false,
+                    participants: vec![VoiceParticipant::new(user, "Ada")],
+                }),
+                cx,
+            );
+            apply_voice_update(
+                view,
+                VoiceUpdate::State {
+                    channel_id: Some("chn_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned()),
+                    participant: VoiceParticipant::new(user, "Ada"),
+                },
+                cx,
+            );
+            apply_voice_update(
+                view,
+                VoiceUpdate::Speaking {
+                    user_id: user.to_owned(),
+                    speaking: true,
+                },
+                cx,
+            );
+        });
+        assert!(view.read_with(cx, |view, _| view.voice().is_supported()));
+        assert!(view.read_with(cx, |view, _| view.voice().is_active()));
+        assert_eq!(
+            view.read_with(cx, |view, _| view
+                .voice()
+                .participant_count("chn_01ARZ3NDEKTSV4RRFFQ69G5FAV")),
+            1
+        );
+        assert!(view.read_with(cx, |view, _| view
+            .voice()
+            .participant(user)
+            .expect("participant")
+            .speaking));
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            apply_voice_update(view, VoiceUpdate::Ended, cx);
+        });
+        assert!(!view.read_with(cx, |view, _| view.voice().is_active()));
+    }
+
+    #[gpui::test]
+    fn voice_signals_are_routed_to_the_voice_worker(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| ShellView::new(voice_shell_state(), cx));
+        let (chat_tx, _chat_rx) = mpsc::unbounded_channel();
+        let (voice_tx, mut voice_rx) = mpsc::unbounded_channel();
+        cx.update_window_entity(&view, |view, _window, cx| {
+            apply_event(
+                view,
+                &GatewayEvent::VoiceSignal(VoiceSignal::offer(
+                    "test-only-voice-session-0001",
+                    "negotiation-0001",
+                    "v=0\r\n",
+                )),
+                &chat_tx,
+                &voice_tx,
+                cx,
+            );
+            apply_event(
+                view,
+                &GatewayEvent::Status(GatewayStatus::Reconnecting),
+                &chat_tx,
+                &voice_tx,
+                cx,
+            );
+        });
+        assert!(matches!(voice_rx.try_recv(), Ok(VoiceCommand::Signal(_))));
+        assert!(matches!(
+            voice_rx.try_recv(),
+            Ok(VoiceCommand::GatewayOffline)
+        ));
+    }
+
+    #[test]
+    fn voice_intents_are_not_chat_commands() {
+        assert!(chat_command(ShellIntent::JoinVoice {
+            channel_id: "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned()
+        })
+        .is_none());
+        assert!(chat_command(ShellIntent::LeaveVoice {
+            channel_id: "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned()
+        })
+        .is_none());
+        assert!(chat_command(ShellIntent::UpdateVoice {
+            channel_id: "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned(),
+            self_mute: Some(true),
+            self_deaf: None
+        })
+        .is_none());
+        assert!(chat_command(ShellIntent::SetVoiceVolume {
+            user_id: "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned(),
+            volume_percent: 100
+        })
+        .is_none());
     }
 }

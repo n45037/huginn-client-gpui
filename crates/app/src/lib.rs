@@ -33,6 +33,7 @@ pub mod gateway;
 pub mod logging;
 pub mod onboarding;
 pub mod services;
+pub mod voice;
 
 /// Runs the desktop application until the last window closes.
 pub fn run() -> anyhow::Result<()> {
@@ -63,6 +64,7 @@ pub fn run() -> anyhow::Result<()> {
     let services = Arc::new(services::AppServices::new(&loaded.paths.data_dir)?);
     services.install_discovery_flocks(flock_urls)?;
     services.configure_gif(loaded.config.gif.clone());
+    services.configure_voice(loaded.config.voice.clone());
     let startup = onboarding::prepare(&services, key_store);
 
     Application::new().run(move |cx: &mut App| {

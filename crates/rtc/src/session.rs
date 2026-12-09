@@ -25,6 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::RtcError;
 use async_trait::async_trait;
 use huginn_audio::{AudioFrame, OpusDecoder, OpusEncoder, PlaybackFrame};
 use rtc::{
@@ -40,15 +41,12 @@ use rtc::{
         transport::{RTCIceCandidateInit, RTCIceServer},
     },
     rtp_transceiver::{
-        rtp_sender::{
-            RTCRtpCodec, RTCRtpCodingParameters, RTCRtpEncodingParameters, RtpCodecKind,
-        },
+        rtp_sender::{RTCRtpCodec, RTCRtpCodingParameters, RTCRtpEncodingParameters, RtpCodecKind},
         PayloadType, SSRC,
     },
 };
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
-use crate::RtcError;
 use webrtc::{
     media_stream::{
         track_local::{static_sample::TrackLocalStaticSample, TrackLocal},
@@ -56,8 +54,8 @@ use webrtc::{
         Track,
     },
     peer_connection::{
-        PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler,
-        RTCIceGatheringState, RTCPeerConnectionIceEvent, RTCPeerConnectionState,
+        PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCIceGatheringState,
+        RTCPeerConnectionIceEvent, RTCPeerConnectionState,
     },
     runtime::{default_runtime, Runtime},
 };
@@ -145,9 +143,18 @@ pub enum RtcEvent {
 /// Commands accepted by the peer task.
 enum RtcCommand {
     CreateOffer,
-    ApplyRemoteOffer { negotiation_id: String, sdp: String },
-    ApplyRemoteAnswer { negotiation_id: String, sdp: String },
-    AddRemoteIce { negotiation_id: String, candidate: Option<RtcCandidate> },
+    ApplyRemoteOffer {
+        negotiation_id: String,
+        sdp: String,
+    },
+    ApplyRemoteAnswer {
+        negotiation_id: String,
+        sdp: String,
+    },
+    AddRemoteIce {
+        negotiation_id: String,
+        candidate: Option<RtcCandidate>,
+    },
     Audio(AudioFrame),
     Mute(bool),
     Close,
@@ -230,11 +237,9 @@ pub async fn start(config: RtcConfig) -> Result<RtcHandle, RtcError> {
     media_engine
         .register_default_codecs()
         .map_err(|error| RtcError::Build(error.to_string()))?;
-    let registry = register_default_interceptors(
-        rtc::interceptor::Registry::new(),
-        &mut media_engine,
-    )
-    .map_err(|error| RtcError::Build(error.to_string()))?;
+    let registry =
+        register_default_interceptors(rtc::interceptor::Registry::new(), &mut media_engine)
+            .map_err(|error| RtcError::Build(error.to_string()))?;
 
     let ice_servers = config
         .ice_servers
@@ -344,7 +349,8 @@ async fn run(
     while let Some(command) = commands.recv().await {
         match command {
             RtcCommand::CreateOffer => {
-                if let Err(error) = create_offer(&peer, &events, &negotiation, &mut local_offer).await
+                if let Err(error) =
+                    create_offer(&peer, &events, &negotiation, &mut local_offer).await
                 {
                     let _ = events.send(RtcEvent::Error(error.to_string()));
                 }
@@ -522,10 +528,8 @@ async fn create_offer(
     Ok(())
 }
 
-async fn apply_answer(
-    peer: &(impl PeerConnection + ?Sized),
-    sdp: &str,
-) -> Result<(), RtcError> {
+async fn apply_answer(peer: &(impl PeerConnection + ?Sized), sdp: &str) -> Result<(), RtcError> {
+    validate_sdp_profile(sdp)?;
     let answer = RTCSessionDescription::answer(sdp.to_owned())
         .map_err(|error| RtcError::Sdp(error.to_string()))?;
     peer.set_remote_description(answer)
@@ -535,8 +539,7 @@ async fn apply_answer(
 
 fn validate_and_parse_offer(sdp: &str) -> Result<RTCSessionDescription, RtcError> {
     validate_sdp_profile(sdp)?;
-    RTCSessionDescription::offer(sdp.to_owned())
-        .map_err(|error| RtcError::Sdp(error.to_string()))
+    RTCSessionDescription::offer(sdp.to_owned()).map_err(|error| RtcError::Sdp(error.to_string()))
 }
 
 /// Rejects SDP that lacks the pinned v1 profile elements.
@@ -590,11 +593,7 @@ struct PeerHandler {
 #[async_trait]
 impl PeerConnectionEventHandler for PeerHandler {
     async fn on_ice_candidate(&self, event: RTCPeerConnectionIceEvent) {
-        let Some(negotiation_id) = self
-            .negotiation
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone())
+        let Some(negotiation_id) = self.negotiation.lock().ok().and_then(|guard| guard.clone())
         else {
             return;
         };
@@ -737,7 +736,10 @@ mod tests {
             .expect("offer timeout")
             .expect("event");
         match event {
-            RtcEvent::LocalOffer { negotiation_id, sdp } => {
+            RtcEvent::LocalOffer {
+                negotiation_id,
+                sdp,
+            } => {
                 assert!(negotiation_id.starts_with("negotiation-"));
                 assert!(validate_sdp_profile(&sdp).is_ok());
                 assert!(sdp.to_ascii_lowercase().contains("a=setup:"));

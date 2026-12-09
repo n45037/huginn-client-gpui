@@ -78,6 +78,15 @@ pub enum AudioEvent {
     Error(String),
 }
 
+/// Either a captured frame or a post-startup audio event.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AudioInput {
+    /// One captured PCM frame.
+    Capture(AudioFrame),
+    /// One engine event.
+    Event(AudioEvent),
+}
+
 /// Commands accepted by the audio engine.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AudioCommand {
@@ -111,6 +120,14 @@ impl AudioHandle {
         self.capture.recv().await
     }
 
+    /// Waits for the next capture frame or engine event.
+    pub async fn recv_input(&mut self) -> Option<AudioInput> {
+        tokio::select! {
+            frame = self.capture.recv() => frame.map(AudioInput::Capture),
+            event = self.events.recv() => event.map(AudioInput::Event),
+        }
+    }
+
     /// Takes one capture frame without waiting.
     pub fn try_recv_capture(&mut self) -> Option<AudioFrame> {
         self.capture.try_recv().ok()
@@ -119,6 +136,11 @@ impl AudioHandle {
     /// Queues one decoded remote frame for playback.
     pub fn queue_playback(&self, frame: PlaybackFrame) -> bool {
         self.playback.send(frame).is_ok()
+    }
+
+    /// A sender for decoded remote frames, used by the RTC peer.
+    pub fn playback_sender(&self) -> mpsc::UnboundedSender<PlaybackFrame> {
+        self.playback.clone()
     }
 
     /// The next post-startup audio event.

@@ -31,7 +31,8 @@ use std::{
 use huginn_api::{
     Attachment, Channel, GatewayToken, Member, MemberRemoveEvent, Message, MessageCreateRequest,
     MessageEmbed, MessageQuery, MessageUpdateRequest, NestClient, PresenceUpdateEvent,
-    ReactionEvent, Role, RoleDeleteEvent, Room, Timestamp, TypingStartEvent,
+    ReactionEvent, Role, RoleDeleteEvent, Room, Timestamp, TypingStartEvent, VoiceSpeakingEvent,
+    VoiceState,
 };
 use huginn_gateway::GatewayHandle;
 use huginn_store::{
@@ -378,6 +379,20 @@ pub enum ChatUpdate {
         attachment_id: String,
         /// Local path.
         path: String,
+    },
+    /// One voice roster record.
+    VoiceState {
+        /// Owning channel, or `None` after leaving.
+        channel_id: Option<String>,
+        /// Participant record with an unresolved display name.
+        participant: huginn_ui::VoiceParticipant,
+    },
+    /// Advisory speaking transition.
+    VoiceSpeaking {
+        /// Participant user ID.
+        user_id: String,
+        /// Whether speaking started.
+        speaking: bool,
     },
 }
 
@@ -1068,6 +1083,8 @@ impl Worker {
             "typing.start" => self.apply_typing_event(data),
             "reaction.add" => self.apply_reaction_event(data, true).await,
             "reaction.remove" => self.apply_reaction_event(data, false).await,
+            "voice.state" => self.apply_voice_state_event(data),
+            "voice.speaking" => self.apply_voice_speaking_event(data),
             _ => Ok(()),
         };
         match result {
@@ -1187,6 +1204,32 @@ impl Worker {
         self.emit_update(ChatUpdate::PresenceChanged {
             user_id: event.user_id,
             status: Presence::parse(&event.status),
+        });
+        Ok(())
+    }
+
+    fn apply_voice_state_event(&mut self, data: Value) -> Result<(), String> {
+        let state: VoiceState = serde_json::from_value(data)
+            .map_err(|error| format!("Voice state event could not be decoded: {error}"))?;
+        state
+            .validate()
+            .map_err(|error| format!("Voice state event is invalid: {error}"))?;
+        self.emit_update(ChatUpdate::VoiceState {
+            channel_id: state.channel_id.clone(),
+            participant: crate::voice::voice_participant(&state),
+        });
+        Ok(())
+    }
+
+    fn apply_voice_speaking_event(&mut self, data: Value) -> Result<(), String> {
+        let event: VoiceSpeakingEvent = serde_json::from_value(data)
+            .map_err(|error| format!("Voice speaking event could not be decoded: {error}"))?;
+        event
+            .validate()
+            .map_err(|error| format!("Voice speaking event is invalid: {error}"))?;
+        self.emit_update(ChatUpdate::VoiceSpeaking {
+            user_id: event.user_id,
+            speaking: event.speaking,
         });
         Ok(())
     }

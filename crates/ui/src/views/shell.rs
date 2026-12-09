@@ -480,6 +480,17 @@ impl ShellView {
         cx.notify();
     }
 
+    fn resolve_voice_participant(&self, mut participant: VoiceParticipant) -> VoiceParticipant {
+        if participant.display_name.is_empty() {
+            participant.display_name = self
+                .members
+                .member(&participant.user_id)
+                .map(|member| member.display_name.clone())
+                .unwrap_or_else(|| participant.user_id.clone());
+        }
+        participant
+    }
+
     /// Stores a channel's authoritative voice roster.
     pub fn set_voice_roster(
         &mut self,
@@ -487,6 +498,10 @@ impl ShellView {
         participants: Vec<VoiceParticipant>,
         cx: &mut Context<Self>,
     ) {
+        let participants = participants
+            .into_iter()
+            .map(|participant| self.resolve_voice_participant(participant))
+            .collect();
         self.voice.set_roster(channel_id, participants);
         cx.notify();
     }
@@ -497,13 +512,18 @@ impl ShellView {
         session: crate::voice::VoiceSessionView,
         cx: &mut Context<Self>,
     ) {
+        let participants = session
+            .participants
+            .into_iter()
+            .map(|participant| self.resolve_voice_participant(participant))
+            .collect();
         self.voice.apply_session(
             session.channel_id,
             session.session_id,
             session.own_user_id,
             session.self_mute,
             session.self_deaf,
-            session.participants,
+            participants,
         );
         cx.notify();
     }
@@ -515,6 +535,7 @@ impl ShellView {
         participant: VoiceParticipant,
         cx: &mut Context<Self>,
     ) {
+        let participant = self.resolve_voice_participant(participant);
         match channel_id {
             Some(channel_id) => self.voice.upsert_participant(&channel_id, participant),
             None => self.voice.mark_left(&participant.user_id),
@@ -581,6 +602,12 @@ impl ShellView {
     pub fn set_members(&mut self, members: Vec<MemberProfile>, cx: &mut Context<Self>) {
         self.members.set_members(members);
         self.prune_selected_member();
+        let names = self
+            .members
+            .members()
+            .map(|member| (member.user_id.clone(), member.display_name.clone()))
+            .collect();
+        self.voice.refresh_names(&names);
         cx.notify();
     }
 

@@ -78,6 +78,7 @@ huginn-api = { path = "crates/api" }
 huginn-audio = { path = "crates/audio" }
 huginn-gateway = { path = "crates/gateway" }
 huginn-gif = { path = "crates/gif" }
+huginn-rtc = { path = "crates/rtc" }
 huginn-identity = { path = "crates/identity" }
 huginn-store = { path = "crates/store" }
 huginn-ui = { path = "crates/ui" }

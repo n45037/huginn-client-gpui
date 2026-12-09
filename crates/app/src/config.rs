@@ -68,6 +68,18 @@ pub const ENV_GIF_RATING: &str = "HUGINN_GIF_RATING";
 /// Environment variable overriding `gif.autoplay`.
 pub const ENV_GIF_AUTOPLAY: &str = "HUGINN_GIF_AUTOPLAY";
 
+/// Environment variable overriding `voice.input_device`.
+pub const ENV_VOICE_INPUT: &str = "HUGINN_VOICE_INPUT";
+
+/// Environment variable overriding `voice.output_device`.
+pub const ENV_VOICE_OUTPUT: &str = "HUGINN_VOICE_OUTPUT";
+
+/// Environment variable overriding `voice.self_mute`.
+pub const ENV_VOICE_SELF_MUTE: &str = "HUGINN_VOICE_SELF_MUTE";
+
+/// Environment variable overriding `voice.self_deaf`.
+pub const ENV_VOICE_SELF_DEAF: &str = "HUGINN_VOICE_SELF_DEAF";
+
 /// Runtime configuration for the desktop client.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -82,6 +94,8 @@ pub struct Config {
     pub discovery: DiscoveryConfig,
     /// GIF provider settings.
     pub gif: GifConfig,
+    /// Voice audio settings.
+    pub voice: VoiceConfig,
 }
 
 /// Secret-storage configuration.
@@ -98,6 +112,20 @@ impl Default for SecurityConfig {
             key_store: KeyStoreMode::Keychain.as_str().to_owned(),
         }
     }
+}
+
+/// Voice capture and playback settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceConfig {
+    /// Preferred input device ID; the system default is used when absent.
+    pub input_device: Option<String>,
+    /// Preferred output device ID; the system default is used when absent.
+    pub output_device: Option<String>,
+    /// Join voice channels with the microphone muted.
+    pub self_mute: bool,
+    /// Join voice channels with playback deafened.
+    pub self_deaf: bool,
 }
 
 /// The backend used for identity seeds and tokens.
@@ -262,6 +290,28 @@ impl Config {
                         }
                     })?;
                 }
+                ENV_VOICE_INPUT => {
+                    self.voice.input_device = non_empty(value.as_ref());
+                }
+                ENV_VOICE_OUTPUT => {
+                    self.voice.output_device = non_empty(value.as_ref());
+                }
+                ENV_VOICE_SELF_MUTE => {
+                    self.voice.self_mute = parse_bool(value.as_ref()).ok_or_else(|| {
+                        ConfigError::InvalidVoiceFlag {
+                            field: "self_mute",
+                            value: value.as_ref().to_owned(),
+                        }
+                    })?;
+                }
+                ENV_VOICE_SELF_DEAF => {
+                    self.voice.self_deaf = parse_bool(value.as_ref()).ok_or_else(|| {
+                        ConfigError::InvalidVoiceFlag {
+                            field: "self_deaf",
+                            value: value.as_ref().to_owned(),
+                        }
+                    })?;
+                }
                 _ => {}
             }
         }
@@ -388,6 +438,11 @@ impl LoadedConfig {
     }
 }
 
+fn non_empty(value: &str) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
 fn parse_bool(value: &str) -> Option<bool> {
     match value.trim().to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" | "on" => Some(true),
@@ -457,6 +512,15 @@ pub enum ConfigError {
     /// The configured GIF autoplay value is not a boolean.
     #[error("invalid GIF autoplay value {value:?}; expected true or false")]
     InvalidGifAutoplay {
+        /// The rejected value.
+        value: String,
+    },
+
+    /// A configured voice flag is not a boolean.
+    #[error("invalid voice.{field} value {value:?}; expected true or false")]
+    InvalidVoiceFlag {
+        /// The rejected field.
+        field: &'static str,
         /// The rejected value.
         value: String,
     },
@@ -530,6 +594,7 @@ future_ui_key = "ignored"
             },
             discovery: DiscoveryConfig::default(),
             gif: GifConfig::default(),
+            voice: VoiceConfig::default(),
         };
         config
             .apply_env([
@@ -545,6 +610,10 @@ future_ui_key = "ignored"
                 (ENV_GIF_CONTENT_FILTER, "high"),
                 (ENV_GIF_RATING, "pg"),
                 (ENV_GIF_AUTOPLAY, "false"),
+                (ENV_VOICE_INPUT, "mic-1"),
+                (ENV_VOICE_OUTPUT, "speaker-1"),
+                (ENV_VOICE_SELF_MUTE, "true"),
+                (ENV_VOICE_SELF_DEAF, "false"),
                 ("HUGINN_UNRELATED", "ignored"),
             ])
             .expect("apply env");
@@ -570,6 +639,10 @@ future_ui_key = "ignored"
         assert_eq!(config.gif.content_filter, "high");
         assert_eq!(config.gif.rating, "pg");
         assert!(!config.gif.autoplay);
+        assert_eq!(config.voice.input_device.as_deref(), Some("mic-1"));
+        assert_eq!(config.voice.output_device.as_deref(), Some("speaker-1"));
+        assert!(config.voice.self_mute);
+        assert!(!config.voice.self_deaf);
     }
 
     #[test]
@@ -610,6 +683,19 @@ future_ui_key = "ignored"
         );
         assert!(!debug.contains("super-secret-key"));
         assert!(debug.contains("<redacted>"));
+
+        let mut config = Config::default();
+        assert!(matches!(
+            config.apply_env([(ENV_VOICE_SELF_MUTE, "sometimes")]),
+            Err(ConfigError::InvalidVoiceFlag {
+                field: "self_mute",
+                ..
+            })
+        ));
+        config
+            .apply_env([(ENV_VOICE_SELF_MUTE, "yes")])
+            .expect("voice boolean alias");
+        assert!(config.voice.self_mute);
     }
 
     #[test]

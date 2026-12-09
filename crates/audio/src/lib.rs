@@ -28,7 +28,7 @@ pub use codec::{
 };
 pub use engine::{
     list_devices, start, AudioCommand, AudioConfig, AudioDeviceInfo, AudioDeviceKind, AudioEvent,
-    AudioHandle,
+    AudioHandle, AudioInput,
 };
 
 use thiserror::Error;

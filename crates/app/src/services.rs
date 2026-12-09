@@ -32,7 +32,7 @@ use huginn_identity::{
 use huginn_store::Store;
 use tokio::runtime::Runtime;
 
-use crate::config::GifConfig;
+use crate::config::{GifConfig, VoiceConfig};
 
 /// The encrypted fallback vault file name inside the data directory.
 pub const VAULT_FILE_NAME: &str = "vault.huginn";
@@ -119,6 +119,7 @@ pub struct AppServices {
     current_nest: Mutex<Option<ConnectedNest>>,
     discovery_flocks: Mutex<Vec<String>>,
     gif: Mutex<GifConfig>,
+    voice: Mutex<VoiceConfig>,
 }
 
 impl AppServices {
@@ -147,7 +148,23 @@ impl AppServices {
             current_nest: Mutex::new(None),
             discovery_flocks: Mutex::new(Vec::new()),
             gif: Mutex::new(GifConfig::default()),
+            voice: Mutex::new(VoiceConfig::default()),
         })
+    }
+
+    /// Installs the voice audio configuration.
+    pub fn configure_voice(&self, config: VoiceConfig) {
+        if let Ok(mut voice) = self.voice.lock() {
+            *voice = config;
+        }
+    }
+
+    /// The effective voice audio configuration.
+    pub fn voice_config(&self) -> VoiceConfig {
+        self.voice
+            .lock()
+            .map(|voice| voice.clone())
+            .unwrap_or_default()
     }
 
     /// Installs the GIF provider configuration.

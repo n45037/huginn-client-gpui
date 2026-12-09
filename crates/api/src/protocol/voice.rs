@@ -252,6 +252,34 @@ impl VoiceState {
     }
 }
 
+/// Advisory `voice.speaking` transition event.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceSpeakingEvent {
+    /// Voice or video channel ID.
+    pub channel_id: String,
+    /// Member user ID.
+    pub user_id: String,
+    /// True when speaking started.
+    pub speaking: bool,
+}
+
+impl VoiceSpeakingEvent {
+    /// Validates the channel and user IDs.
+    pub fn validate(&self) -> Result<(), ApiError> {
+        if !is_channel_id(&self.channel_id) {
+            return Err(ApiError::Decode(
+                "voice speaking channel_id is invalid".to_owned(),
+            ));
+        }
+        if !is_user_id(&self.user_id) {
+            return Err(ApiError::Decode(
+                "voice speaking user_id is invalid".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Current roster for one voice channel.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceRoster {

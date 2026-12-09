@@ -52,8 +52,8 @@ pub use member::{
 pub use user::UserSummary;
 pub use voice::{
     IceServer, OpusPolicy, VoiceCandidate, VoiceJoinRequest, VoiceMediaPolicy,
-    VoiceModerationRequest, VoiceRoster, VoiceSession, VoiceSignal, VoiceState, VoiceUpdateRequest,
-    MEDIA_CAPABILITY,
+    VoiceModerationRequest, VoiceRoster, VoiceSession, VoiceSignal, VoiceSpeakingEvent, VoiceState,
+    VoiceUpdateRequest, MEDIA_CAPABILITY,
 };
 pub use well_known::{
     ApiInfo, ApiVersion, Features, GatewayInfo, GatewayVersion, NestLimits, NestSummary,
