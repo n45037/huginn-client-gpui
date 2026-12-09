@@ -595,13 +595,15 @@ impl NestClient {
     }
 }
 
-struct ResponseMeta {
+pub(crate) struct ResponseMeta {
     status: StatusCode,
     request_id: Option<String>,
     retry_after: Option<u64>,
 }
 
-async fn read_response(mut response: Response) -> Result<(ResponseMeta, Vec<u8>), ApiError> {
+pub(crate) async fn read_response(
+    mut response: Response,
+) -> Result<(ResponseMeta, Vec<u8>), ApiError> {
     let status = response.status();
     let request_id = header_request_id(response.headers());
     let retry_after = header_retry_after(response.headers());
@@ -630,7 +632,7 @@ async fn read_response(mut response: Response) -> Result<(ResponseMeta, Vec<u8>)
     ))
 }
 
-fn check_success(meta: &ResponseMeta, body: &[u8]) -> Result<(), ApiError> {
+pub(crate) fn check_success(meta: &ResponseMeta, body: &[u8]) -> Result<(), ApiError> {
     if meta.status.is_redirection() {
         return Err(ApiError::Redirect);
     }
@@ -771,7 +773,7 @@ pub fn parse_gateway_url(input: &str) -> Result<Url, ApiError> {
     Ok(url)
 }
 
-fn parse_http_url(input: &str) -> Result<Url, ApiError> {
+pub(crate) fn parse_http_url(input: &str) -> Result<Url, ApiError> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err(ApiError::InvalidBaseUrl {

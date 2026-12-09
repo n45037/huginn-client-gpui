@@ -101,6 +101,32 @@ pub fn is_presence_status(value: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_')
 }
 
+/// Whether `value` is a public flock listing tag.
+pub fn is_tag(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if !(1..=32).contains(&bytes.len()) {
+        return false;
+    }
+    let first = bytes[0];
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return false;
+    }
+    bytes
+        .iter()
+        .skip(1)
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
+}
+
+/// Whether `value` is an open feature-flag name.
+pub fn is_feature_name(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    (1..=64).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_')
+}
+
 /// Whether `value` is unpadded base64url with exactly `length` characters.
 pub fn is_base64url_len(value: &str, length: usize) -> bool {
     value.len() == length && value.bytes().all(is_base64url_byte)
@@ -332,6 +358,17 @@ mod tests {
         assert!(!is_presence_status("Online"));
         assert!(!is_presence_status(""));
         assert!(!is_presence_status(&"a".repeat(33)));
+
+        assert!(is_tag("gaming"));
+        assert!(is_tag("2d-art"));
+        assert!(!is_tag("Gaming"));
+        assert!(!is_tag("-gaming"));
+        assert!(!is_tag(""));
+        assert!(is_feature_name("voice"));
+        assert!(is_feature_name("flock_registration"));
+        assert!(!is_feature_name("Voice"));
+        assert!(!is_feature_name("voice-room"));
+        assert!(!is_feature_name(""));
     }
 
     #[test]

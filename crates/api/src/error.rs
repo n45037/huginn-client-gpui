@@ -25,7 +25,7 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum ApiError {
     /// The supplied nest or API URL was not acceptable.
-    #[error("invalid nest URL: {reason}")]
+    #[error("invalid URL: {reason}")]
     InvalidBaseUrl {
         /// Why the URL was rejected.
         reason: String,
@@ -47,7 +47,7 @@ pub enum ApiError {
     Transport(#[source] reqwest::Error),
 
     /// The nest replied with a non-success status code.
-    #[error("nest returned HTTP status {status}")]
+    #[error("server returned HTTP status {status}")]
     Status {
         /// HTTP status code.
         status: u16,
@@ -79,6 +79,13 @@ pub enum ApiError {
         nest_api: Vec<String>,
         /// Gateway versions advertised by the nest.
         nest_gateway: Vec<String>,
+    },
+
+    /// No mutually supported flock API version exists.
+    #[error("no common flock protocol version")]
+    FlockIncompatible {
+        /// REST versions advertised by the flock.
+        versions: Vec<String>,
     },
 
     /// The public key is valid but has no account on this nest yet.
@@ -152,12 +159,12 @@ impl ApiError {
     pub fn user_message(&self) -> String {
         match self {
             Self::InvalidBaseUrl { .. } => {
-                "Enter a valid nest URL, such as https://nest.example.".to_owned()
+                "Enter a valid URL, such as https://nest.example.".to_owned()
             }
             Self::InvalidRequest { .. } => "Check the values you entered.".to_owned(),
             Self::Client(_) => "The client could not start its network stack.".to_owned(),
             Self::Transport(_) => {
-                "Could not reach the nest. Check the URL and your connection.".to_owned()
+                "Could not reach the server. Check the URL and your connection.".to_owned()
             }
             Self::Status { status, code, .. } => match code.as_deref() {
                 Some("not_registered") => {
@@ -178,19 +185,22 @@ impl ApiError {
                 Some("token_expired" | "token_revoked") => {
                     "Your session expired. Sign in again.".to_owned()
                 }
-                Some("forbidden") => "This nest refused the request.".to_owned(),
+                Some("forbidden") => "This server refused the request.".to_owned(),
                 Some("rate_limited") => {
-                    "The nest is rate limiting requests. Wait a moment and try again.".to_owned()
+                    "The server is rate limiting requests. Wait a moment and try again.".to_owned()
                 }
-                Some("not_found") => "The nest did not find that resource.".to_owned(),
-                Some("invalid_request") => "The nest rejected the request.".to_owned(),
-                _ => format!("The nest rejected the request (HTTP {status})."),
+                Some("not_found") => "The server did not find that resource.".to_owned(),
+                Some("invalid_request") => "The server rejected the request.".to_owned(),
+                _ => format!("The server rejected the request (HTTP {status})."),
             },
+            Self::FlockIncompatible { .. } => {
+                "This flock and this client do not share a supported API version.".to_owned()
+            }
             Self::ResponseTooLarge | Self::Decode(_) => {
-                "The nest returned an unexpected response.".to_owned()
+                "The server returned an unexpected response.".to_owned()
             }
             Self::Redirect => {
-                "The nest redirected the request. Use its canonical https URL.".to_owned()
+                "The server redirected the request. Use its canonical https URL.".to_owned()
             }
             Self::Incompatible { .. } => {
                 "This nest and this client do not share a supported protocol version.".to_owned()
@@ -264,7 +274,7 @@ mod tests {
         };
         assert_eq!(
             error.user_message(),
-            "The nest rejected the request (HTTP 418)."
+            "The server rejected the request (HTTP 418)."
         );
     }
 }

@@ -18,6 +18,7 @@
 
 pub mod client;
 pub mod error;
+pub mod flock;
 pub mod protocol;
 pub mod session;
 pub mod validation;
@@ -27,13 +28,16 @@ pub use client::{
     parse_api_base_url, parse_gateway_url, parse_nest_url, DiscoveredNest, NestClient,
 };
 pub use error::ApiError;
+pub use flock::{parse_flock_url, DiscoveredFlock, FlockClient};
 pub use protocol::{
-    spec_version, Attachment, Channel, ChannelListResponse, DispatchPayload, GatewayClientMessage,
-    GatewayMessage, GatewayToken, HeartbeatPayload, HelloPayload, IdentifyPayload, Member,
-    MemberListResponse, MemberRemoveEvent, Message, MessageCreateRequest, MessageEmbed,
-    MessageListResponse, MessageQuery, MessageUpdateRequest, PageInfo, PresenceUpdateEvent,
-    ReactionSummary, ReadyPayload, RegistrationProfile, Role, RoleDeleteEvent, RoleListResponse,
-    Room, RoomListResponse, Timestamp, TypingStartEvent, UserSummary,
+    spec_version, Attachment, Channel, ChannelListResponse, DispatchPayload, FlockLimits,
+    FlockListingStatus, FlockNest, FlockNestListResponse, FlockQuery, FlockSort, FlockSummary,
+    FlockWellKnown, GatewayClientMessage, GatewayMessage, GatewayToken, HeartbeatPayload,
+    HelloPayload, IdentifyPayload, Member, MemberListResponse, MemberRemoveEvent, Message,
+    MessageCreateRequest, MessageEmbed, MessageListResponse, MessageQuery, MessageUpdateRequest,
+    PageInfo, PresenceUpdateEvent, ReactionSummary, ReadyPayload, RegistrationProfile, Role,
+    RoleDeleteEvent, RoleListResponse, Room, RoomListResponse, Timestamp, TypingStartEvent,
+    UserSummary,
 };
 pub use session::AuthSession;
 pub use version::{

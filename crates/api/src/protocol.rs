@@ -23,6 +23,7 @@
 pub mod auth;
 pub mod chat;
 pub mod common;
+pub mod flock;
 pub mod gateway;
 pub mod member;
 pub mod user;
@@ -35,6 +36,10 @@ pub use chat::{
     RoomListResponse,
 };
 pub use common::Timestamp;
+pub use flock::{
+    FlockLimits, FlockListingStatus, FlockNest, FlockNestListResponse, FlockQuery, FlockSort,
+    FlockSummary, FlockWellKnown,
+};
 pub use gateway::{
     DispatchPayload, GatewayClientMessage, GatewayMessage, GatewayToken, HeartbeatPayload,
     HelloPayload, IdentifyPayload, ReadyPayload,

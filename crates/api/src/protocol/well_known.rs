@@ -262,7 +262,7 @@ pub struct SoftwareInfo {
 }
 
 impl SoftwareInfo {
-    fn validate(&self) -> Result<(), ApiError> {
+    pub(crate) fn validate(&self) -> Result<(), ApiError> {
         if self.name.is_empty() || self.name.chars().count() > 64 {
             return Err(ApiError::Decode(
                 "well-known software.name is invalid".to_owned(),
@@ -287,7 +287,7 @@ pub struct NestLimits {
 }
 
 impl NestLimits {
-    fn validate(&self) -> Result<(), ApiError> {
+    pub(crate) fn validate(&self) -> Result<(), ApiError> {
         if !(1..=100_000).contains(&self.message_length)
             || !(1..=1024).contains(&self.attachment_mb)
         {
