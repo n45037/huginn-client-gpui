@@ -22,7 +22,7 @@ Normative reminders:
 - [x] **Task 1 — Settings model and persistence.**
   Add a pure `huginn-ui::settings` model with tabs, `SettingsValues`, dirty/saving/saved/error states, device/account/about data, and validation/clamping. Add app-side settings records in the existing SQLite `settings` table under one versioned key, load them at startup after the config file, merge them over config defaults, and persist saves atomically. Tests cover defaults, round trips, corrupt/unknown records, clamping, dirty tracking, and startup precedence.
 
-- [ ] **Task 2 — Settings UI and runtime apply.**
+- [x] **Task 2 — Settings UI and runtime apply.**
   Add a settings pane opened from the sidebar gear with Account, Audio, Video, Appearance, Notifications, GIF, Shortcuts, and About tabs. Wire Save/Reset/Close, theme switching, GIF provider/key/autoplay, audio/video device choices, notification toggles, and read-only session/about/log paths. Add `ShellIntent` and app-worker plumbing to persist and apply values; push updated audio/video configs to the voice worker. Tests cover tab navigation, editing/saving, theme and GIF application, and shell rendering selectors.
 
 - [ ] **Task 3 — Native notifications and unread badge.**

@@ -44,6 +44,7 @@ use crate::{
         text_input::TextInput,
     },
     members::{MemberProfile, MembersState, Presence, RoleInfo},
+    settings::{AboutInfo, AccountInfo, DeviceChoice, SettingsModel, SettingsTab, SettingsValues},
     shell::{ChannelKind, ConnectionState, SessionProfile, ShellLayout, ShellState, ShellStatus},
     theme::{active_theme, Theme},
     video::{CameraChoice, ScreenChoice, VideoModel, VideoStatus},
@@ -117,6 +118,10 @@ pub enum ShellIntent {
         /// Selected screen source ID.
         screen_source: Option<u32>,
     },
+    /// Persist and apply the settings pane values.
+    SaveSettings(Box<SettingsValues>),
+    /// Enumerate audio and video devices for the settings pane.
+    LoadSettingsDevices,
     /// Edit an existing message.
     EditMessage {
         /// Owning channel.
@@ -233,6 +238,21 @@ pub struct NextNest;
 #[action(namespace = huginn_shell, no_json)]
 pub struct ToggleMembers;
 
+/// Opens the settings pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
+#[action(namespace = huginn_shell, no_json)]
+pub struct OpenSettings;
+
+/// Selects the next settings tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
+#[action(namespace = huginn_shell, no_json)]
+pub struct NextSettingsTab;
+
+/// Selects the previous settings tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
+#[action(namespace = huginn_shell, no_json)]
+pub struct PreviousSettingsTab;
+
 /// Emoji offered by the quick reaction picker.
 const QUICK_EMOJIS: [&str; 8] = ["👍", "❤️", "😂", "🎉", "😮", "😢", "🔥", "👀"];
 
@@ -256,6 +276,10 @@ pub fn bind_shell_keys(cx: &mut App) {
         KeyBinding::new("ctrl-alt-up", PreviousNest, None),
         KeyBinding::new("ctrl-alt-down", NextNest, None),
         KeyBinding::new("ctrl-shift-m", ToggleMembers, None),
+        KeyBinding::new("cmd-,", OpenSettings, None),
+        KeyBinding::new("ctrl-,", OpenSettings, None),
+        KeyBinding::new("ctrl-alt-right", NextSettingsTab, None),
+        KeyBinding::new("ctrl-alt-left", PreviousSettingsTab, None),
         KeyBinding::new("cmd-shift-v", PasteImage, None),
         KeyBinding::new("ctrl-shift-v", PasteImage, None),
         KeyBinding::new("escape", DismissOverlay, None),
@@ -270,6 +294,8 @@ pub struct ShellView {
     members: MembersState,
     voice: VoiceModel,
     video: VideoModel,
+    settings: SettingsModel,
+    settings_api_key: gpui::Entity<TextInput>,
     selected_member: Option<String>,
     typing: HashMap<String, Vec<String>>,
     attachment_note: Option<SharedString>,
@@ -302,6 +328,11 @@ impl ShellView {
                         .unwrap_or(false)
                 })
         });
+        let settings_api_key = cx.new(|cx| {
+            TextInput::new("GIF provider API key", cx)
+                .max_chars(256)
+                .masked()
+        });
         Self {
             state,
             focus_handle: cx.focus_handle(),
@@ -309,6 +340,12 @@ impl ShellView {
             members: MembersState::new(),
             voice: VoiceModel::new(),
             video: VideoModel::new(),
+            settings: SettingsModel::new(
+                SettingsValues::default(),
+                AccountInfo::default(),
+                AboutInfo::default(),
+            ),
+            settings_api_key,
             selected_member: None,
             typing: HashMap::new(),
             attachment_note: None,
@@ -449,7 +486,9 @@ impl ShellView {
 
     /// Closes the topmost overlay.
     pub fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
-        if self.chat.lightbox().is_some() {
+        if self.settings.is_open() {
+            self.settings.close();
+        } else if self.chat.lightbox().is_some() {
             self.chat.close_lightbox();
         } else if self.chat.gif().is_open() {
             self.chat.close_gif_picker();
@@ -705,6 +744,252 @@ impl ShellView {
                 cx,
             );
         }
+        cx.notify();
+    }
+
+    /// The settings pane model.
+    pub fn settings(&self) -> &SettingsModel {
+        &self.settings
+    }
+
+    /// Replaces the persisted settings snapshot and session information.
+    pub fn configure_settings(
+        &mut self,
+        values: SettingsValues,
+        user_id: impl Into<String>,
+        about: AboutInfo,
+        cx: &mut Context<Self>,
+    ) {
+        let profile = self.state.profile();
+        let account = AccountInfo {
+            display_name: profile.user.clone(),
+            user_id: user_id.into(),
+            nest_name: profile.nest.clone(),
+            versions: profile.versions.clone(),
+        };
+        self.settings = SettingsModel::new(values, account, about);
+        let api_key = self.settings.values().gif_api_key.clone();
+        self.settings_api_key
+            .update(cx, |input, cx| input.set_value(api_key, cx));
+        cx.notify();
+    }
+
+    /// Opens the settings pane.
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.open();
+        let api_key = self.settings.values().gif_api_key.clone();
+        self.settings_api_key
+            .update(cx, |input, cx| input.set_value(api_key, cx));
+        self.emit(ShellIntent::LoadSettingsDevices, window, cx);
+        cx.notify();
+    }
+
+    /// Closes the settings pane.
+    pub fn close_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings.close();
+        cx.notify();
+    }
+
+    /// Selects a settings tab.
+    pub fn select_settings_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.settings.select_tab(tab);
+        cx.notify();
+    }
+
+    /// Selects the next settings tab.
+    pub fn next_settings_tab(&mut self, cx: &mut Context<Self>) {
+        self.settings.next_tab();
+        cx.notify();
+    }
+
+    /// Selects the previous settings tab.
+    pub fn previous_settings_tab(&mut self, cx: &mut Context<Self>) {
+        self.settings.previous_tab();
+        cx.notify();
+    }
+
+    /// Saves the settings pane values and starts persistence.
+    pub fn save_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let api_key = self.settings_api_key.read(cx).value().to_owned();
+        self.settings.set_gif_api_key(api_key);
+        let values = self.settings.values().clone();
+        self.settings.mark_saving();
+        self.emit(ShellIntent::SaveSettings(Box::new(values)), window, cx);
+        cx.notify();
+    }
+
+    /// Reverts unsaved edits.
+    pub fn reset_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings.reset();
+        let api_key = self.settings.saved_values().gif_api_key.clone();
+        self.settings_api_key
+            .update(cx, |input, cx| input.set_value(api_key, cx));
+        cx.notify();
+    }
+
+    /// Applies a successful settings save.
+    pub fn apply_settings_saved(
+        &mut self,
+        values: SettingsValues,
+        gif_placeholder: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.gif_autoplay = values.gif_autoplay;
+        let api_key = values.gif_api_key.clone();
+        self.settings.mark_saved(values);
+        self.settings_api_key
+            .update(cx, |input, cx| input.set_value(api_key, cx));
+        if let Some(placeholder) = gif_placeholder {
+            self.set_gif_search_placeholder(placeholder, cx);
+        }
+        cx.notify();
+    }
+
+    /// Applies a failed settings save.
+    pub fn apply_settings_failed(&mut self, message: String, cx: &mut Context<Self>) {
+        self.settings.mark_error(message);
+        cx.notify();
+    }
+
+    /// Replaces the selectable audio devices.
+    pub fn set_settings_audio_devices(
+        &mut self,
+        inputs: Vec<DeviceChoice>,
+        outputs: Vec<DeviceChoice>,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.set_audio_devices(inputs, outputs);
+        cx.notify();
+    }
+
+    /// Replaces the selectable camera and screen sources.
+    pub fn set_settings_video_devices(
+        &mut self,
+        cameras: Vec<CameraChoice>,
+        screens: Vec<ScreenChoice>,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.set_video_devices(cameras, screens);
+        cx.notify();
+    }
+
+    /// Selects the microphone in the settings pane.
+    pub fn select_settings_input(&mut self, device: Option<String>, cx: &mut Context<Self>) {
+        self.settings.set_input_device(device);
+        cx.notify();
+    }
+
+    /// Selects the speaker in the settings pane.
+    pub fn select_settings_output(&mut self, device: Option<String>, cx: &mut Context<Self>) {
+        self.settings.set_output_device(device);
+        cx.notify();
+    }
+
+    /// Selects the camera in the settings pane.
+    pub fn select_settings_camera(&mut self, device: Option<String>, cx: &mut Context<Self>) {
+        self.settings.set_camera_device(device);
+        cx.notify();
+    }
+
+    /// Selects the screen in the settings pane.
+    pub fn select_settings_screen(&mut self, source: Option<u32>, cx: &mut Context<Self>) {
+        self.settings.set_screen_source(source);
+        cx.notify();
+    }
+
+    /// Sets the settings theme.
+    pub fn set_settings_theme(&mut self, theme: crate::theme::ThemeMode, cx: &mut Context<Self>) {
+        self.settings.set_theme(theme);
+        cx.notify();
+    }
+
+    /// Toggles desktop notifications.
+    pub fn toggle_settings_notifications(&mut self, cx: &mut Context<Self>) {
+        self.settings
+            .set_desktop_notifications(!self.settings.values().desktop_notifications);
+        cx.notify();
+    }
+
+    /// Toggles the join-muted default.
+    pub fn toggle_settings_self_mute(&mut self, cx: &mut Context<Self>) {
+        self.settings
+            .set_self_mute(!self.settings.values().self_mute);
+        cx.notify();
+    }
+
+    /// Toggles the join-deafened default.
+    pub fn toggle_settings_self_deaf(&mut self, cx: &mut Context<Self>) {
+        self.settings
+            .set_self_deaf(!self.settings.values().self_deaf);
+        cx.notify();
+    }
+
+    /// Adjusts the capture width.
+    pub fn nudge_settings_video_width(&mut self, delta: i32, cx: &mut Context<Self>) {
+        self.settings.nudge_video_width(delta);
+        cx.notify();
+    }
+
+    /// Adjusts the capture height.
+    pub fn nudge_settings_video_height(&mut self, delta: i32, cx: &mut Context<Self>) {
+        self.settings.nudge_video_height(delta);
+        cx.notify();
+    }
+
+    /// Adjusts the capture frame rate.
+    pub fn nudge_settings_video_fps(&mut self, delta: i32, cx: &mut Context<Self>) {
+        self.settings.nudge_video_fps(delta);
+        cx.notify();
+    }
+
+    /// Adjusts the camera bitrate.
+    pub fn nudge_settings_camera_bitrate(&mut self, delta: i32, cx: &mut Context<Self>) {
+        self.settings.nudge_camera_bitrate(delta);
+        cx.notify();
+    }
+
+    /// Adjusts the screen bitrate.
+    pub fn nudge_settings_screen_bitrate(&mut self, delta: i32, cx: &mut Context<Self>) {
+        self.settings.nudge_screen_bitrate(delta);
+        cx.notify();
+    }
+
+    /// Toggles the camera auto-start default.
+    pub fn toggle_settings_start_camera(&mut self, cx: &mut Context<Self>) {
+        self.settings
+            .set_start_camera(!self.settings.values().start_camera);
+        cx.notify();
+    }
+
+    /// Toggles the screen auto-start default.
+    pub fn toggle_settings_start_screen(&mut self, cx: &mut Context<Self>) {
+        self.settings
+            .set_start_screen(!self.settings.values().start_screen);
+        cx.notify();
+    }
+
+    /// Selects the GIF provider.
+    pub fn set_settings_gif_provider(&mut self, provider: &str, cx: &mut Context<Self>) {
+        self.settings.set_gif_provider(provider);
+        cx.notify();
+    }
+
+    /// Cycles the GIF content filter.
+    pub fn cycle_settings_gif_filter(&mut self, cx: &mut Context<Self>) {
+        self.settings.cycle_gif_content_filter();
+        cx.notify();
+    }
+
+    /// Cycles the GIF rating.
+    pub fn cycle_settings_gif_rating(&mut self, cx: &mut Context<Self>) {
+        self.settings.cycle_gif_rating();
+        cx.notify();
+    }
+
+    /// Toggles GIF autoplay.
+    pub fn toggle_settings_gif_autoplay(&mut self, cx: &mut Context<Self>) {
+        self.settings
+            .set_gif_autoplay(!self.settings.values().gif_autoplay);
         cx.notify();
     }
 
@@ -1898,6 +2183,7 @@ impl ShellView {
             );
         }
 
+        let settings_this = cx.weak_entity();
         let user_panel = div()
             .id("huginn-user-panel")
             .debug_selector(|| "huginn-user-panel".to_owned())
@@ -1930,7 +2216,13 @@ impl ShellView {
                             .child(self.state.connection().label()),
                     ),
             )
-            .child(IconButton::new("⚙", "Settings (C12)").disabled(true));
+            .child(
+                IconButton::new("⚙", "Settings").on_click(move |_, window, cx| {
+                    settings_this
+                        .update(cx, |view, cx| view.open_settings(window, cx))
+                        .ok();
+                }),
+            );
 
         div()
             .id("huginn-channel-sidebar")
@@ -2108,6 +2400,815 @@ impl ShellView {
         }
 
         pane
+    }
+
+    fn settings_field(theme: &Theme, label: &str, value: impl Into<SharedString>) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .py_1()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child(label.to_owned()),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text)
+                    .truncate()
+                    .child(value.into()),
+            )
+    }
+
+    fn settings_note(theme: &Theme, text: impl Into<SharedString>) -> Div {
+        div()
+            .text_xs()
+            .text_color(theme.text_muted)
+            .child(text.into())
+    }
+
+    fn settings_choice(
+        theme: &Theme,
+        id: String,
+        label: String,
+        selected: bool,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> impl IntoElement {
+        div()
+            .id(SharedString::from(id))
+            .debug_selector(|| "huginn-settings-choice".to_owned())
+            .flex()
+            .items_center()
+            .gap_2()
+            .cursor_pointer()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .when(selected, |row| row.bg(theme.surface_hover))
+            .child(
+                div()
+                    .w(px(14.0))
+                    .text_xs()
+                    .text_color(if selected {
+                        theme.accent
+                    } else {
+                        theme.text_muted
+                    })
+                    .child(if selected { "●" } else { "○" }),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text)
+                    .truncate()
+                    .child(label),
+            )
+            .on_click(on_click)
+    }
+
+    fn settings_stepper(
+        theme: &Theme,
+        id: &str,
+        label: &str,
+        value: String,
+        nudge: fn(&mut ShellView, i32, &mut Context<ShellView>),
+        weak: &gpui::WeakEntity<ShellView>,
+    ) -> Div {
+        let minus = weak.clone();
+        let plus = weak.clone();
+        let minus_id = format!("huginn-settings-{id}-minus");
+        let plus_id = format!("huginn-settings-{id}-plus");
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .py_1()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child(label.to_owned()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id(SharedString::from(minus_id))
+                            .cursor_pointer()
+                            .px_2()
+                            .text_color(theme.text_muted)
+                            .child("−")
+                            .on_click(move |_, _, cx| {
+                                minus.update(cx, |view, cx| nudge(view, -1, cx)).ok();
+                            }),
+                    )
+                    .child(
+                        div()
+                            .min_w(px(80.0))
+                            .text_sm()
+                            .text_center()
+                            .text_color(theme.text)
+                            .child(value),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(plus_id))
+                            .cursor_pointer()
+                            .px_2()
+                            .text_color(theme.text_muted)
+                            .child("+")
+                            .on_click(move |_, _, cx| {
+                                plus.update(cx, |view, cx| nudge(view, 1, cx)).ok();
+                            }),
+                    ),
+            )
+    }
+
+    fn render_settings(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let values = self.settings.values();
+        let status = match self.settings.status() {
+            crate::settings::SettingsStatus::Idle => ("", theme.text_muted),
+            crate::settings::SettingsStatus::Saving => ("Saving…", theme.warning),
+            crate::settings::SettingsStatus::Saved => ("Saved", theme.success),
+            crate::settings::SettingsStatus::Error { message } => (message.as_str(), theme.danger),
+        };
+
+        let save_this = cx.weak_entity();
+        let reset_this = cx.weak_entity();
+        let close_this = cx.weak_entity();
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .p_4()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child("Settings"),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("huginn-settings-status")
+                    .debug_selector(|| "huginn-settings-status".to_owned())
+                    .text_xs()
+                    .text_color(status.1)
+                    .child(status.0.to_owned()),
+            )
+            .child(
+                Button::new("Save")
+                    .variant(crate::components::button::ButtonVariant::Primary)
+                    .on_click(move |_, window, cx| {
+                        save_this
+                            .update(cx, |view, cx| view.save_settings(window, cx))
+                            .ok();
+                    }),
+            )
+            .child(
+                Button::new("Reset")
+                    .variant(crate::components::button::ButtonVariant::Secondary)
+                    .on_click(move |_, _, cx| {
+                        reset_this
+                            .update(cx, |view, cx| view.reset_settings(cx))
+                            .ok();
+                    }),
+            )
+            .child(
+                Button::new("Close")
+                    .variant(crate::components::button::ButtonVariant::Secondary)
+                    .on_click(move |_, _, cx| {
+                        close_this
+                            .update(cx, |view, cx| view.close_settings(cx))
+                            .ok();
+                    }),
+            );
+
+        let mut tabs = div()
+            .id("huginn-settings-tabs")
+            .debug_selector(|| "huginn-settings-tabs".to_owned())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .w(px(180.0))
+            .flex_shrink_0()
+            .p_3()
+            .border_r_1()
+            .border_color(theme.border);
+        for tab in SettingsTab::ALL {
+            let this = cx.weak_entity();
+            let selected = self.settings.tab() == tab;
+            tabs = tabs.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "huginn-settings-tab-{}",
+                        tab.index()
+                    )))
+                    .debug_selector(|| "huginn-settings-tab".to_owned())
+                    .cursor_pointer()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .when(selected, |row| row.bg(theme.surface_hover))
+                    .text_sm()
+                    .text_color(if selected {
+                        theme.text
+                    } else {
+                        theme.text_muted
+                    })
+                    .child(tab.label())
+                    .on_click(move |_, _, cx| {
+                        this.update(cx, |view, cx| view.select_settings_tab(tab, cx))
+                            .ok();
+                    }),
+            );
+        }
+
+        let mut content = div()
+            .id("huginn-settings-content")
+            .debug_selector(|| "huginn-settings-content".to_owned())
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_4();
+
+        match self.settings.tab() {
+            SettingsTab::Account => {
+                let account = self.settings.account();
+                content = content
+                    .child(Self::settings_field(theme, "Display name", account.display_name.clone()))
+                    .child(Self::settings_field(theme, "User ID", account.user_id.clone()))
+                    .child(Self::settings_field(theme, "Nest", account.nest_name.clone()))
+                    .child(Self::settings_field(theme, "Versions", account.versions.clone()))
+                    .child(Self::settings_note(
+                        theme,
+                        "Sign-out, password recovery, and portable-identity controls arrive with a later chunk.",
+                    ));
+            }
+            SettingsTab::Audio => {
+                content = content.child(Self::settings_note(
+                    theme,
+                    "Audio device changes apply to the next voice join or capture toggle.",
+                ));
+                let mut inputs = div().flex().flex_col().gap_1();
+                let default_this = cx.weak_entity();
+                inputs = inputs.child(Self::settings_choice(
+                    theme,
+                    "huginn-settings-input-default".to_owned(),
+                    "System default".to_owned(),
+                    values.input_device.is_none(),
+                    move |_, _, cx| {
+                        default_this
+                            .update(cx, |view, cx| view.select_settings_input(None, cx))
+                            .ok();
+                    },
+                ));
+                for device in self.settings.input_devices() {
+                    let this = cx.weak_entity();
+                    let id = device.id.clone();
+                    let selected = values.input_device.as_deref() == Some(device.id.as_str());
+                    inputs = inputs.child(Self::settings_choice(
+                        theme,
+                        format!("huginn-settings-input-{}", device.id),
+                        device.name.clone(),
+                        selected,
+                        move |_, _, cx| {
+                            let id = id.clone();
+                            this.update(cx, |view, cx| view.select_settings_input(Some(id), cx))
+                                .ok();
+                        },
+                    ));
+                }
+                content = content
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Microphone"),
+                    )
+                    .child(inputs);
+
+                let mut outputs = div().flex().flex_col().gap_1();
+                let default_this = cx.weak_entity();
+                outputs = outputs.child(Self::settings_choice(
+                    theme,
+                    "huginn-settings-output-default".to_owned(),
+                    "System default".to_owned(),
+                    values.output_device.is_none(),
+                    move |_, _, cx| {
+                        default_this
+                            .update(cx, |view, cx| view.select_settings_output(None, cx))
+                            .ok();
+                    },
+                ));
+                for device in self.settings.output_devices() {
+                    let this = cx.weak_entity();
+                    let id = device.id.clone();
+                    let selected = values.output_device.as_deref() == Some(device.id.as_str());
+                    outputs = outputs.child(Self::settings_choice(
+                        theme,
+                        format!("huginn-settings-output-{}", device.id),
+                        device.name.clone(),
+                        selected,
+                        move |_, _, cx| {
+                            let id = id.clone();
+                            this.update(cx, |view, cx| view.select_settings_output(Some(id), cx))
+                                .ok();
+                        },
+                    ));
+                }
+                content = content
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Speakers"),
+                    )
+                    .child(outputs);
+
+                let mute_this = cx.weak_entity();
+                let deafen_this = cx.weak_entity();
+                content = content.child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new(if values.self_mute {
+                                "Join muted: on"
+                            } else {
+                                "Join muted: off"
+                            })
+                            .variant(crate::components::button::ButtonVariant::Secondary)
+                            .on_click(move |_, _, cx| {
+                                mute_this
+                                    .update(cx, |view, cx| view.toggle_settings_self_mute(cx))
+                                    .ok();
+                            }),
+                        )
+                        .child(
+                            Button::new(if values.self_deaf {
+                                "Join deafened: on"
+                            } else {
+                                "Join deafened: off"
+                            })
+                            .variant(crate::components::button::ButtonVariant::Secondary)
+                            .on_click(move |_, _, cx| {
+                                deafen_this
+                                    .update(cx, |view, cx| view.toggle_settings_self_deaf(cx))
+                                    .ok();
+                            }),
+                        ),
+                );
+            }
+            SettingsTab::Video => {
+                content = content.child(Self::settings_note(
+                    theme,
+                    "Video device changes apply to the next join or capture toggle.",
+                ));
+                let mut cameras = div().flex().flex_col().gap_1();
+                cameras = cameras.child(Self::settings_choice(
+                    theme,
+                    "huginn-settings-camera-default".to_owned(),
+                    "First available camera".to_owned(),
+                    values.camera_device.is_none(),
+                    {
+                        let this = cx.weak_entity();
+                        move |_, _, cx| {
+                            this.update(cx, |view, cx| view.select_settings_camera(None, cx))
+                                .ok();
+                        }
+                    },
+                ));
+                for camera in self.settings.cameras() {
+                    let this = cx.weak_entity();
+                    let id = camera.id.clone();
+                    let selected = values.camera_device.as_deref() == Some(camera.id.as_str());
+                    cameras = cameras.child(Self::settings_choice(
+                        theme,
+                        format!("huginn-settings-camera-{}", camera.id),
+                        camera.name.clone(),
+                        selected,
+                        move |_, _, cx| {
+                            let id = id.clone();
+                            this.update(cx, |view, cx| view.select_settings_camera(Some(id), cx))
+                                .ok();
+                        },
+                    ));
+                }
+                content = content
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Camera"),
+                    )
+                    .child(cameras);
+
+                let mut screens = div().flex().flex_col().gap_1();
+                screens = screens.child(Self::settings_choice(
+                    theme,
+                    "huginn-settings-screen-default".to_owned(),
+                    "Primary screen".to_owned(),
+                    values.screen_source.is_none(),
+                    {
+                        let this = cx.weak_entity();
+                        move |_, _, cx| {
+                            this.update(cx, |view, cx| view.select_settings_screen(None, cx))
+                                .ok();
+                        }
+                    },
+                ));
+                for screen in self.settings.screens() {
+                    let this = cx.weak_entity();
+                    let id = screen.id;
+                    let selected = values.screen_source == Some(screen.id);
+                    screens = screens.child(Self::settings_choice(
+                        theme,
+                        format!("huginn-settings-screen-{}", screen.id),
+                        format!("{} ({}×{})", screen.name, screen.width, screen.height),
+                        selected,
+                        move |_, _, cx| {
+                            this.update(cx, |view, cx| view.select_settings_screen(Some(id), cx))
+                                .ok();
+                        },
+                    ));
+                }
+                content = content
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Screen"),
+                    )
+                    .child(screens);
+
+                let weak = cx.weak_entity();
+                content = content
+                    .child(Self::settings_stepper(
+                        theme,
+                        "video-width",
+                        "Width",
+                        format!("{} px", values.video_width),
+                        ShellView::nudge_settings_video_width,
+                        &weak,
+                    ))
+                    .child(Self::settings_stepper(
+                        theme,
+                        "video-height",
+                        "Height",
+                        format!("{} px", values.video_height),
+                        ShellView::nudge_settings_video_height,
+                        &weak,
+                    ))
+                    .child(Self::settings_stepper(
+                        theme,
+                        "video-fps",
+                        "Frame rate",
+                        format!("{} fps", values.video_fps),
+                        ShellView::nudge_settings_video_fps,
+                        &weak,
+                    ))
+                    .child(Self::settings_stepper(
+                        theme,
+                        "camera-bitrate",
+                        "Camera bitrate",
+                        format!("{} kbps", values.camera_bitrate_bps / 1000),
+                        ShellView::nudge_settings_camera_bitrate,
+                        &weak,
+                    ))
+                    .child(Self::settings_stepper(
+                        theme,
+                        "screen-bitrate",
+                        "Screen bitrate",
+                        format!("{} kbps", values.screen_bitrate_bps / 1000),
+                        ShellView::nudge_settings_screen_bitrate,
+                        &weak,
+                    ));
+
+                let start_camera_this = cx.weak_entity();
+                let start_screen_this = cx.weak_entity();
+                content = content.child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new(if values.start_camera {
+                                "Start camera: on"
+                            } else {
+                                "Start camera: off"
+                            })
+                            .variant(crate::components::button::ButtonVariant::Secondary)
+                            .on_click(move |_, _, cx| {
+                                start_camera_this
+                                    .update(cx, |view, cx| view.toggle_settings_start_camera(cx))
+                                    .ok();
+                            }),
+                        )
+                        .child(
+                            Button::new(if values.start_screen {
+                                "Start screen share: on"
+                            } else {
+                                "Start screen share: off"
+                            })
+                            .variant(crate::components::button::ButtonVariant::Secondary)
+                            .on_click(move |_, _, cx| {
+                                start_screen_this
+                                    .update(cx, |view, cx| view.toggle_settings_start_screen(cx))
+                                    .ok();
+                            }),
+                        ),
+                );
+            }
+            SettingsTab::Appearance => {
+                let dark_this = cx.weak_entity();
+                let light_this = cx.weak_entity();
+                let dark = values.theme == crate::theme::ThemeMode::Dark;
+                content = content
+                    .child(Self::settings_note(
+                        theme,
+                        "The theme is applied when the settings save completes.",
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                Button::new(if dark { "Dark (selected)" } else { "Dark" })
+                                    .variant(if dark {
+                                        crate::components::button::ButtonVariant::Primary
+                                    } else {
+                                        crate::components::button::ButtonVariant::Secondary
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        dark_this
+                                            .update(cx, |view, cx| {
+                                                view.set_settings_theme(
+                                                    crate::theme::ThemeMode::Dark,
+                                                    cx,
+                                                )
+                                            })
+                                            .ok();
+                                    }),
+                            )
+                            .child(
+                                Button::new(if dark { "Light" } else { "Light (selected)" })
+                                    .variant(if dark {
+                                        crate::components::button::ButtonVariant::Secondary
+                                    } else {
+                                        crate::components::button::ButtonVariant::Primary
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        light_this
+                                            .update(cx, |view, cx| {
+                                                view.set_settings_theme(
+                                                    crate::theme::ThemeMode::Light,
+                                                    cx,
+                                                )
+                                            })
+                                            .ok();
+                                    }),
+                            ),
+                    );
+            }
+            SettingsTab::Notifications => {
+                let this = cx.weak_entity();
+                content = content
+                    .child(Self::settings_note(
+                        theme,
+                        "Notifications fire only for new messages in channels you are not viewing.",
+                    ))
+                    .child(
+                        Button::new(if values.desktop_notifications {
+                            "Desktop notifications: on"
+                        } else {
+                            "Desktop notifications: off"
+                        })
+                        .variant(crate::components::button::ButtonVariant::Secondary)
+                        .on_click(move |_, _, cx| {
+                            this.update(cx, |view, cx| view.toggle_settings_notifications(cx))
+                                .ok();
+                        }),
+                    )
+                    .child(Self::settings_note(
+                        theme,
+                        "The window title and the macOS dock show the total unread count.",
+                    ));
+            }
+            SettingsTab::Gif => {
+                let klipy_this = cx.weak_entity();
+                let giphy_this = cx.weak_entity();
+                let filter_this = cx.weak_entity();
+                let rating_this = cx.weak_entity();
+                let autoplay_this = cx.weak_entity();
+                content = content
+                    .child(Self::settings_note(
+                        theme,
+                        "Provider keys are app keys, not account secrets. Requests go directly from this client.",
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                Button::new(if values.gif_provider == "klipy" {
+                                    "Klipy (selected)"
+                                } else {
+                                    "Klipy"
+                                })
+                                .variant(if values.gif_provider == "klipy" {
+                                    crate::components::button::ButtonVariant::Primary
+                                } else {
+                                    crate::components::button::ButtonVariant::Secondary
+                                })
+                                .on_click(move |_, _, cx| {
+                                    klipy_this
+                                        .update(cx, |view, cx| {
+                                            view.set_settings_gif_provider("klipy", cx)
+                                        })
+                                        .ok();
+                                }),
+                            )
+                            .child(
+                                Button::new(if values.gif_provider == "giphy" {
+                                    "Giphy (selected)"
+                                } else {
+                                    "Giphy"
+                                })
+                                .variant(if values.gif_provider == "giphy" {
+                                    crate::components::button::ButtonVariant::Primary
+                                } else {
+                                    crate::components::button::ButtonVariant::Secondary
+                                })
+                                .on_click(move |_, _, cx| {
+                                    giphy_this
+                                        .update(cx, |view, cx| {
+                                            view.set_settings_gif_provider("giphy", cx)
+                                        })
+                                        .ok();
+                                }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(theme.text_muted)
+                                    .child("Provider API key"),
+                            )
+                            .child(self.settings_api_key.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                Button::new(format!(
+                                    "Content filter: {}",
+                                    values.gif_content_filter
+                                ))
+                                .variant(crate::components::button::ButtonVariant::Secondary)
+                                .on_click(move |_, _, cx| {
+                                    filter_this
+                                        .update(cx, |view, cx| view.cycle_settings_gif_filter(cx))
+                                        .ok();
+                                }),
+                            )
+                            .child(
+                                Button::new(format!("Rating: {}", values.gif_rating))
+                                    .variant(crate::components::button::ButtonVariant::Secondary)
+                                    .on_click(move |_, _, cx| {
+                                        rating_this
+                                            .update(cx, |view, cx| {
+                                                view.cycle_settings_gif_rating(cx)
+                                            })
+                                            .ok();
+                                    }),
+                            ),
+                    )
+                    .child(
+                        Button::new(if values.gif_autoplay {
+                            "Autoplay GIFs: on"
+                        } else {
+                            "Autoplay GIFs: off"
+                        })
+                        .variant(crate::components::button::ButtonVariant::Secondary)
+                        .on_click(move |_, _, cx| {
+                            autoplay_this
+                                .update(cx, |view, cx| view.toggle_settings_gif_autoplay(cx))
+                                .ok();
+                        }),
+                    );
+            }
+            SettingsTab::Shortcuts => {
+                content = content.child(Self::settings_note(
+                    theme,
+                    "The shortcut catalog is read-only in this chunk.",
+                ));
+                for shortcut in self.settings.shortcuts() {
+                    content = content.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .py_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(theme.text)
+                                    .child(shortcut.action.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.text_muted)
+                                    .child(shortcut.keys.clone()),
+                            ),
+                    );
+                }
+            }
+            SettingsTab::About => {
+                let about = self.settings.about();
+                let releases_this = cx.weak_entity();
+                content = content
+                    .child(Self::settings_field(
+                        theme,
+                        "Client version",
+                        about.version.clone(),
+                    ))
+                    .child(Self::settings_field(
+                        theme,
+                        "Protocol version",
+                        about.spec_version.clone(),
+                    ))
+                    .child(Self::settings_field(
+                        theme,
+                        "Data directory",
+                        about.data_dir.clone(),
+                    ))
+                    .child(Self::settings_field(
+                        theme,
+                        "Crash log",
+                        about.crash_log.clone(),
+                    ))
+                    .child(Self::settings_note(
+                        theme,
+                        "Logs go to stderr and are not uploaded anywhere.",
+                    ))
+                    .child(Self::settings_note(
+                        theme,
+                        "Automatic update checks are not configured. Releases are published on GitHub.",
+                    ))
+                    .child(
+                        Button::new("Open releases")
+                            .variant(crate::components::button::ButtonVariant::Secondary)
+                            .on_click(move |_, window, cx| {
+                                releases_this
+                                    .update(cx, |view, cx| {
+                                        view.open_link(
+                                            "https://github.com/n45037/huginn-client/releases",
+                                            window,
+                                            cx,
+                                        )
+                                    })
+                                    .ok();
+                            }),
+                    );
+            }
+        }
+
+        let body = div().flex().flex_1().min_h_0().child(tabs).child(content);
+        div()
+            .id("huginn-settings")
+            .debug_selector(|| "huginn-settings".to_owned())
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .bg(theme.background)
+            .child(header)
+            .child(body)
+            .into_any_element()
     }
 
     fn render_video_stage(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -4331,8 +5432,12 @@ impl Render for ShellView {
             .flex()
             .flex_1()
             .min_h_0()
-            .child(self.render_main_pane(theme, cx));
-        if self.state.members_visible(layout) {
+            .child(if self.settings.is_open() {
+                self.render_settings(&theme, cx)
+            } else {
+                self.render_main_pane(theme, cx).into_any_element()
+            });
+        if !self.settings.is_open() && self.state.members_visible(layout) {
             content_row = content_row.child(self.render_members(layout, theme, cx));
         }
         content_area = content_area.child(content_row);
@@ -4362,6 +5467,30 @@ impl Render for ShellView {
                 view.emit_selected_channel(window, cx);
             }))
             .on_action(cx.listener(|view, _: &ToggleMembers, _, cx| view.toggle_members(cx)))
+            .on_action(
+                cx.listener(|view, _: &OpenSettings, window, cx| view.open_settings(window, cx)),
+            )
+            .on_action(cx.listener(|view, _: &NextSettingsTab, _, cx| view.next_settings_tab(cx)))
+            .on_action(
+                cx.listener(|view, _: &PreviousSettingsTab, _, cx| view.previous_settings_tab(cx)),
+            )
+            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
+                if !view.settings.is_open() {
+                    return;
+                }
+                let keystroke = &event.keystroke;
+                if !(keystroke.modifiers.secondary() || keystroke.modifiers.control)
+                    || !keystroke.modifiers.shift
+                {
+                    return;
+                }
+                let Ok(index) = keystroke.key.parse::<usize>() else {
+                    return;
+                };
+                if let Some(tab) = SettingsTab::ALL.get(index.saturating_sub(1)) {
+                    view.select_settings_tab(*tab, cx);
+                }
+            }))
             .on_action(cx.listener(|view, _: &DismissOverlay, _, cx| view.dismiss_overlay(cx)))
             .on_action(cx.listener(|view, _: &PasteImage, window, cx| view.paste_image(window, cx)))
             .on_drop::<ExternalPaths>(cx.listener(|view, paths: &ExternalPaths, window, cx| {
@@ -5513,6 +6642,104 @@ mod tests {
         });
         assert!(!view.read_with(cx, |view, _| view.video().is_active()));
         assert_eq!(view.read_with(cx, |view, _| view.video().tile_count()), 0);
+    }
+
+    #[gpui::test]
+    fn settings_pane_opens_navigates_and_saves(cx: &mut gpui::TestAppContext) {
+        let intents = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = intents.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = ShellView::new(state(), cx);
+            let captured = captured.clone();
+            view.set_intent_handler(move |intent, _, _| {
+                captured.lock().expect("intents").push(intent);
+            });
+            view
+        });
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.configure_settings(
+                crate::settings::SettingsValues {
+                    theme: crate::theme::ThemeMode::Light,
+                    gif_provider: "giphy".to_owned(),
+                    ..crate::settings::SettingsValues::default()
+                },
+                "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                crate::settings::AboutInfo {
+                    version: "0.1.0".to_owned(),
+                    spec_version: "1.0.0-rc.1".to_owned(),
+                    data_dir: "/tmp/huginn".to_owned(),
+                    crash_log: "/tmp/huginn/crash.log".to_owned(),
+                },
+                cx,
+            );
+            view.open_settings(window, cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-settings").is_some());
+        assert!(cx.debug_bounds("huginn-settings-tabs").is_some());
+        assert!(cx.debug_bounds("huginn-settings-content").is_some());
+        assert!(cx.debug_bounds("huginn-settings-tab").is_some());
+        assert!(intents
+            .lock()
+            .expect("intents")
+            .iter()
+            .any(|intent| matches!(intent, ShellIntent::LoadSettingsDevices)));
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.select_settings_tab(crate::settings::SettingsTab::Appearance, cx);
+            view.set_settings_theme(crate::theme::ThemeMode::Dark, cx);
+        });
+        redraw(cx);
+        assert!(view.read_with(cx, |view, _| view.settings().is_dirty()));
+        assert_eq!(
+            view.read_with(cx, |view, _| view.settings().tab()),
+            crate::settings::SettingsTab::Appearance
+        );
+
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.save_settings(window, cx);
+        });
+        let saved_values = {
+            let intents = intents.lock().expect("intents");
+            intents
+                .iter()
+                .find_map(|intent| match intent {
+                    ShellIntent::SaveSettings(values) => Some((**values).clone()),
+                    _ => None,
+                })
+                .expect("save intent")
+        };
+        assert_eq!(saved_values.theme, crate::theme::ThemeMode::Dark);
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.apply_settings_saved(saved_values, Some("Search GIPHY".to_owned()), cx);
+        });
+        assert!(!view.read_with(cx, |view, _| view.settings().is_dirty()));
+        assert_eq!(
+            view.read_with(cx, |view, _| view.settings().status().clone()),
+            crate::settings::SettingsStatus::Saved
+        );
+    }
+
+    #[gpui::test]
+    fn settings_shortcut_opens_and_escape_closes(cx: &mut gpui::TestAppContext) {
+        cx.update(bind_shell_keys);
+        let (view, cx) = cx.add_window_view(|_, cx| ShellView::new(state(), cx));
+        redraw(cx);
+        cx.update(|window, cx| {
+            let focus = view.read(cx).focus_handle().clone();
+            window.focus(&focus);
+        });
+        cx.simulate_keystrokes("ctrl-,");
+        assert!(view.read_with(cx, |view, _| view.settings().is_open()));
+        redraw(cx);
+        cx.simulate_keystrokes("ctrl-shift-3");
+        assert_eq!(
+            view.read_with(cx, |view, _| view.settings().tab()),
+            crate::settings::SettingsTab::Video
+        );
+        cx.simulate_keystrokes("escape");
+        assert!(!view.read_with(cx, |view, _| view.settings().is_open()));
     }
 
     #[gpui::test]

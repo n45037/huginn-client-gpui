@@ -24,11 +24,13 @@ use std::{sync::Arc, time::Instant};
 
 use gpui::{App, Entity, Timer};
 use huginn_api::{NestClient, Timestamp};
+use huginn_audio::AudioDeviceKind;
 use huginn_gateway::{GatewayConfig, GatewayEvent, GatewayStatus};
 use huginn_gif::{GifClient, GifProvider, GifRequest};
 use huginn_identity::StoredSession;
 use huginn_ui::{
-    ChatStatus, ConnectionState, GifTab, ShellIntent, ShellStatus, ShellView, VoiceSessionView,
+    AboutInfo, ChatStatus, ConnectionState, DeviceChoice, GifTab, ShellIntent, ShellStatus,
+    ShellView, VoiceSessionView,
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::mpsc;
@@ -37,6 +39,7 @@ use tracing::{debug, info, warn};
 use crate::{
     chat::{self, ChatBootstrap, ChatCommand, ChatUpdate},
     services::AppServices,
+    settings,
     voice::{self, VoiceBootstrap, VoiceCommand, VoiceUpdate},
 };
 
@@ -67,8 +70,10 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
     let weak = shell.downgrade();
     let gif_weak = weak.clone();
     let gif_services = services.clone();
+    let settings_services = services.clone();
     let intent_tx = chat_tx.clone();
     let intent_voice = voice_tx.clone();
+    let settings_voice = intent_voice.clone();
     shell.update(cx, |view, _| {
         view.set_intent_handler(move |intent, _window, cx| match intent {
             ShellIntent::GifSearch { tab, query, cursor } => {
@@ -119,6 +124,112 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
                     camera_device,
                     screen_source,
                 });
+            }
+            ShellIntent::SaveSettings(values) => {
+                let services = settings_services.clone();
+                let voice = settings_voice.clone();
+                cx.spawn(async move |weak, cx| {
+                    let values = *values;
+                    let task_services = services.clone();
+                    let task_values = values.clone();
+                    let task_voice = voice.clone();
+                    let result = services
+                        .runtime()
+                        .spawn(async move {
+                            let store = task_services.cache().clone();
+                            let saved = tokio::task::spawn_blocking(move || {
+                                settings::save(&store, &task_values)
+                            })
+                            .await
+                            .map_err(|error| format!("Settings task failed: {error}"))?
+                            .map_err(|error| error.to_string())?;
+                            task_services.configure_settings(saved.clone());
+                            task_services.configure_gif(settings::gif_config(&saved));
+                            task_services.configure_voice(settings::voice_config(&saved));
+                            task_services.configure_video(settings::video_config(&saved));
+                            task_services.configure_notifications(
+                                crate::config::NotificationsConfig {
+                                    desktop: saved.desktop_notifications,
+                                },
+                            );
+                            let _ = task_voice.send(VoiceCommand::Configure {
+                                voice: settings::voice_config(&saved),
+                                video: settings::video_config(&saved),
+                            });
+                            Ok::<_, String>(saved)
+                        })
+                        .await;
+                    let result = match result {
+                        Ok(result) => result,
+                        Err(error) => Err(format!("Settings task failed: {error}")),
+                    };
+                    let _ = weak.update(cx, |view, cx| match result {
+                        Ok(values) => {
+                            cx.set_global(huginn_ui::Theme::for_mode(values.theme));
+                            let placeholder = GifProvider::parse(&values.gif_provider)
+                                .map(|provider| provider.search_placeholder().to_owned());
+                            view.apply_settings_saved(values, placeholder, cx);
+                        }
+                        Err(message) => view.apply_settings_failed(message, cx),
+                    });
+                })
+                .detach();
+            }
+            ShellIntent::LoadSettingsDevices => {
+                let services = settings_services.clone();
+                cx.spawn(async move |weak, cx| {
+                    let audio = services
+                        .runtime()
+                        .spawn_blocking(huginn_audio::list_devices)
+                        .await;
+                    let video = services
+                        .runtime()
+                        .spawn_blocking(|| {
+                            (
+                                huginn_media::enumerate_cameras(),
+                                huginn_media::enumerate_screens(),
+                            )
+                        })
+                        .await;
+                    let _ = weak.update(cx, |view, cx| {
+                        if let Ok(Ok(devices)) = audio {
+                            let mut inputs = Vec::new();
+                            let mut outputs = Vec::new();
+                            for device in devices {
+                                let choice = DeviceChoice {
+                                    id: device.id,
+                                    name: device.name,
+                                };
+                                match device.kind {
+                                    AudioDeviceKind::Input => inputs.push(choice),
+                                    AudioDeviceKind::Output => outputs.push(choice),
+                                }
+                            }
+                            view.set_settings_audio_devices(inputs, outputs, cx);
+                        }
+                        if let Ok((Ok(cameras), Ok(screens))) = video {
+                            let cameras = cameras
+                                .into_iter()
+                                .map(|camera| huginn_ui::CameraChoice {
+                                    id: camera.id,
+                                    name: camera.name,
+                                })
+                                .collect();
+                            let screens = screens
+                                .into_iter()
+                                .map(|screen| huginn_ui::ScreenChoice {
+                                    id: screen.id,
+                                    name: screen.name,
+                                    width: screen.width,
+                                    height: screen.height,
+                                    primary: screen.primary,
+                                })
+                                .collect();
+                            view.set_settings_video_devices(cameras, screens, cx);
+                        }
+                    });
+                })
+                .detach();
             }
             other => {
                 if let Some(command) = chat_command(other) {
@@ -199,6 +310,17 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
         };
         let _ = weak.update(cx, |view, cx| {
             view.set_voice_supported(voice_enabled, cx);
+        });
+        let about = AboutInfo {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            spec_version: huginn_api::spec_version().to_owned(),
+            data_dir: services.data_dir().display().to_string(),
+            crash_log: services.data_dir().join("crash.log").display().to_string(),
+        };
+        let settings_values = services.settings_values();
+        let user_id = bootstrap.chat.user_id.clone();
+        let _ = weak.update(cx, |view, cx| {
+            view.configure_settings(settings_values, user_id, about, cx);
         });
 
         let (handle, mut events) =
@@ -597,7 +719,9 @@ fn chat_command(intent: ShellIntent) -> Option<ChatCommand> {
         | ShellIntent::LeaveVoice { .. }
         | ShellIntent::UpdateVoice { .. }
         | ShellIntent::SetVoiceVolume { .. }
-        | ShellIntent::UpdateVideo { .. } => None,
+        | ShellIntent::UpdateVideo { .. }
+        | ShellIntent::SaveSettings(_)
+        | ShellIntent::LoadSettingsDevices => None,
         ShellIntent::EditMessage {
             channel_id,
             message_id,
@@ -1210,5 +1334,7 @@ mod tests {
             volume_percent: 100
         })
         .is_none());
+        assert!(chat_command(ShellIntent::SaveSettings(Box::default())).is_none());
+        assert!(chat_command(ShellIntent::LoadSettingsDevices).is_none());
     }
 }
