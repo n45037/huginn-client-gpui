@@ -24,7 +24,12 @@ Updated: 2026-12-09 by OpenCode (C11 Video)
   - `feat(media): add camera, screen, and VP8 capture`
   - `feat(rtc): negotiate camera and screen video tracks`
   - `feat: add video stage and camera/screen orchestration`
+  - `fix(media): treat an empty camera device as the default`
   - `docs: complete C11 video hand-off`
+  - `ci: install video capture system dependencies`
+  - `fix(video): drop stale previews and sync self flags`
+  - `fix(media): cap the remote VP8 decoder at 4K`
+  - `fix(video): keep audio when the video config is invalid`
 
 ### What works
 
