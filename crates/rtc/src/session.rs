@@ -28,18 +28,24 @@ use std::{
 use crate::RtcError;
 use async_trait::async_trait;
 use huginn_audio::{AudioFrame, OpusDecoder, OpusEncoder, PlaybackFrame};
+use huginn_media::{
+    EncodedVideoFrame, VideoFrame, Vp8Decoder, MAX_BITRATE_BPS, MAX_HEIGHT, MAX_PIXELS, MAX_WIDTH,
+    MIN_BITRATE_BPS, MIN_DIMENSION,
+};
 use rtc::{
     media::Sample,
     media_stream::MediaStreamTrack,
     peer_connection::{
         configuration::{
             interceptor_registry::register_default_interceptors,
-            media_engine::{MediaEngine, MIME_TYPE_OPUS},
+            media_engine::{MediaEngine, MIME_TYPE_OPUS, MIME_TYPE_VP8},
             RTCConfigurationBuilder,
         },
         sdp::RTCSessionDescription,
         transport::{RTCIceCandidateInit, RTCIceServer},
     },
+    rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication,
+    rtp::{codec::vp8::Vp8Packet, packetizer::Depacketizer},
     rtp_transceiver::{
         rtp_sender::{RTCRtpCodec, RTCRtpCodingParameters, RTCRtpEncodingParameters, RtpCodecKind},
         PayloadType, SSRC,
@@ -57,6 +63,7 @@ use webrtc::{
         PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCIceGatheringState,
         RTCPeerConnectionIceEvent, RTCPeerConnectionState,
     },
+    rtp_transceiver::RtpSender,
     runtime::{default_runtime, Runtime},
 };
 
@@ -69,6 +76,59 @@ pub struct RtcIceServer {
     pub username: Option<String>,
     /// TURN credential.
     pub credential: Option<String>,
+}
+
+/// Local camera and screen publishing settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RtcVideoConfig {
+    /// Coded width in pixels.
+    pub width: u32,
+    /// Coded height in pixels.
+    pub height: u32,
+    /// Target frame rate.
+    pub fps: u32,
+    /// Camera VP8 bitrate ceiling.
+    pub camera_bitrate_bps: u32,
+    /// Screen-share VP8 bitrate ceiling.
+    pub screen_bitrate_bps: u32,
+    /// Publish a camera track at peer start.
+    pub camera: bool,
+    /// Publish a screen track at peer start.
+    pub screen: bool,
+}
+
+impl RtcVideoConfig {
+    /// Validates video track bounds.
+    pub fn validate(&self) -> Result<(), RtcError> {
+        if self.width < MIN_DIMENSION
+            || self.height < MIN_DIMENSION
+            || self.width > MAX_WIDTH
+            || self.height > MAX_HEIGHT
+            || u64::from(self.width) * u64::from(self.height) > MAX_PIXELS
+        {
+            return Err(RtcError::InvalidConfig("video dimensions are invalid"));
+        }
+        if self.fps == 0 || self.fps > 60 {
+            return Err(RtcError::InvalidConfig("video frame rate is invalid"));
+        }
+        for bitrate in [self.camera_bitrate_bps, self.screen_bitrate_bps] {
+            if !(MIN_BITRATE_BPS..=MAX_BITRATE_BPS).contains(&bitrate) {
+                return Err(RtcError::InvalidConfig("video bitrate is invalid"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One decoded remote video frame.
+#[derive(Clone, Debug)]
+pub struct RemoteVideoFrame {
+    /// Author user ID parsed from the SFU track ID.
+    pub user_id: String,
+    /// SFU track ID. v1 has no camera/screen source label.
+    pub track_id: String,
+    /// Decoded RGBA frame, downscaled for the UI.
+    pub frame: VideoFrame,
 }
 
 /// Peer configuration from a `VoiceSession`.
@@ -88,6 +148,10 @@ pub struct RtcConfig {
     pub polite: bool,
     /// Decoded remote audio destination.
     pub playback: mpsc::UnboundedSender<PlaybackFrame>,
+    /// Local video publishing settings, or `None` when video is unsupported.
+    pub video: Option<RtcVideoConfig>,
+    /// Decoded remote video destination.
+    pub video_frames: mpsc::UnboundedSender<RemoteVideoFrame>,
 }
 
 /// One local ICE candidate.
@@ -136,6 +200,13 @@ pub enum RtcEvent {
         /// Author user ID parsed from the SFU track ID.
         user_id: String,
     },
+    /// A remote video track ended.
+    VideoTrackEnded {
+        /// Author user ID parsed from the SFU track ID.
+        user_id: String,
+        /// SFU track ID.
+        track_id: String,
+    },
     /// A peer operation failed.
     Error(String),
 }
@@ -156,6 +227,12 @@ enum RtcCommand {
         candidate: Option<RtcCandidate>,
     },
     Audio(AudioFrame),
+    VideoCamera(EncodedVideoFrame),
+    VideoScreen(EncodedVideoFrame),
+    SetVideoTracks {
+        camera: bool,
+        screen: bool,
+    },
     Mute(bool),
     Close,
 }
@@ -201,6 +278,23 @@ impl RtcHandle {
         let _ = self.commands.send(RtcCommand::Audio(frame));
     }
 
+    /// Queues one encoded camera frame for packetization.
+    pub fn push_camera_frame(&self, frame: EncodedVideoFrame) {
+        let _ = self.commands.send(RtcCommand::VideoCamera(frame));
+    }
+
+    /// Queues one encoded screen frame for packetization.
+    pub fn push_screen_frame(&self, frame: EncodedVideoFrame) {
+        let _ = self.commands.send(RtcCommand::VideoScreen(frame));
+    }
+
+    /// Adds or removes the camera and screen tracks and renegotiates.
+    pub fn set_video_tracks(&self, camera: bool, screen: bool) {
+        let _ = self
+            .commands
+            .send(RtcCommand::SetVideoTracks { camera, screen });
+    }
+
     /// Mutes or unmutes the local track.
     pub fn set_muted(&self, muted: bool) {
         let _ = self.commands.send(RtcCommand::Mute(muted));
@@ -227,6 +321,9 @@ impl Drop for RtcHandle {
 pub async fn start(config: RtcConfig) -> Result<RtcHandle, RtcError> {
     if !matches!(config.channels, 1 | 2) {
         return Err(RtcError::InvalidConfig("Opus channels must be 1 or 2"));
+    }
+    if let Some(video) = &config.video {
+        video.validate()?;
     }
     let runtime = default_runtime().ok_or(RtcError::Runtime)?;
     let (events_tx, events_rx) = mpsc::unbounded_channel();
@@ -259,6 +356,7 @@ pub async fn start(config: RtcConfig) -> Result<RtcHandle, RtcError> {
         negotiation: negotiation.clone(),
         playback: config.playback.clone(),
         channels: config.channels,
+        video_frames: config.video_frames.clone(),
     });
     let peer = PeerConnectionBuilder::new()
         .with_configuration(configuration)
@@ -302,6 +400,17 @@ pub async fn start(config: RtcConfig) -> Result<RtcHandle, RtcError> {
         .await
         .map_err(|error| RtcError::Build(error.to_string()))?;
 
+    let mut camera = None;
+    let mut screen = None;
+    if let Some(video) = &config.video {
+        if video.camera {
+            camera = Some(add_video_track(&peer, video, VideoKind::Camera).await?);
+        }
+        if video.screen {
+            screen = Some(add_video_track(&peer, video, VideoKind::Screen).await?);
+        }
+    }
+
     tokio::spawn(run(
         peer,
         track,
@@ -311,6 +420,8 @@ pub async fn start(config: RtcConfig) -> Result<RtcHandle, RtcError> {
         events_tx,
         negotiation,
         runtime,
+        camera,
+        screen,
     ));
 
     Ok(RtcHandle {
@@ -329,6 +440,8 @@ async fn run(
     events: mpsc::UnboundedSender<RtcEvent>,
     negotiation: Arc<Mutex<Option<String>>>,
     _runtime: Arc<dyn Runtime>,
+    mut camera: Option<LocalVideoTrack>,
+    mut screen: Option<LocalVideoTrack>,
 ) {
     let mut encoder = match OpusEncoder::new(
         config.channels,
@@ -488,6 +601,36 @@ async fn run(
                     debug!(%error, "voice sample could not be written");
                 }
             }
+            RtcCommand::VideoCamera(frame) => {
+                if let Some(track) = &camera {
+                    write_video(track, &frame).await;
+                }
+            }
+            RtcCommand::VideoScreen(frame) => {
+                if let Some(track) = &screen {
+                    write_video(track, &frame).await;
+                }
+            }
+            RtcCommand::SetVideoTracks {
+                camera: want_camera,
+                screen: want_screen,
+            } => {
+                if let Err(error) = set_video_tracks(
+                    &peer,
+                    config.video.as_ref(),
+                    &mut camera,
+                    &mut screen,
+                    want_camera,
+                    want_screen,
+                    &events,
+                    &negotiation,
+                    &mut local_offer,
+                )
+                .await
+                {
+                    let _ = events.send(RtcEvent::Error(error.to_string()));
+                }
+            }
             RtcCommand::Mute(value) => {
                 muted = value;
                 track.set_muted(value).await;
@@ -499,6 +642,287 @@ async fn run(
     let _ = events.send(RtcEvent::Disconnected);
 }
 
+/// One local video source track.
+struct LocalVideoTrack {
+    track: Arc<TrackLocalStaticSample>,
+    sender: Arc<dyn RtpSender>,
+    ssrc: u32,
+}
+
+/// Which local video source a track carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VideoKind {
+    Camera,
+    Screen,
+}
+
+impl VideoKind {
+    fn track_id(self) -> &'static str {
+        match self {
+            Self::Camera => "camera-local",
+            Self::Screen => "screen-local",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Camera => "Camera",
+            Self::Screen => "Screen",
+        }
+    }
+
+    fn bitrate(self, config: &RtcVideoConfig) -> u32 {
+        match self {
+            Self::Camera => config.camera_bitrate_bps,
+            Self::Screen => config.screen_bitrate_bps,
+        }
+    }
+}
+
+/// The standard dynamic payload type used for VP8 in this client.
+const VIDEO_PAYLOAD_TYPE: PayloadType = 96;
+
+async fn add_video_track(
+    peer: &(impl PeerConnection + ?Sized),
+    config: &RtcVideoConfig,
+    kind: VideoKind,
+) -> Result<LocalVideoTrack, RtcError> {
+    let ssrc = rand::random::<u32>();
+    let track = Arc::new(
+        TrackLocalStaticSample::new(
+            Instant::now(),
+            MediaStreamTrack::new(
+                "voice".to_owned(),
+                kind.track_id().to_owned(),
+                kind.label().to_owned(),
+                RtpCodecKind::Video,
+                vec![RTCRtpEncodingParameters {
+                    rtp_coding_parameters: RTCRtpCodingParameters {
+                        ssrc: Some(ssrc),
+                        ..Default::default()
+                    },
+                    codec: RTCRtpCodec {
+                        mime_type: MIME_TYPE_VP8.to_owned(),
+                        clock_rate: 90_000,
+                        channels: 0,
+                        sdp_fmtp_line: String::new(),
+                        rtcp_feedback: Vec::new(),
+                    },
+                    max_bitrate: kind.bitrate(config),
+                    ..Default::default()
+                }],
+            ),
+        )
+        .map_err(|error| RtcError::Video(error.to_string()))?,
+    );
+    let sender = peer
+        .add_track(track.clone() as Arc<dyn TrackLocal>)
+        .await
+        .map_err(|error| RtcError::Video(error.to_string()))?;
+    Ok(LocalVideoTrack {
+        track,
+        sender,
+        ssrc,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn set_video_tracks(
+    peer: &(impl PeerConnection + ?Sized),
+    config: Option<&RtcVideoConfig>,
+    camera: &mut Option<LocalVideoTrack>,
+    screen: &mut Option<LocalVideoTrack>,
+    want_camera: bool,
+    want_screen: bool,
+    events: &mpsc::UnboundedSender<RtcEvent>,
+    negotiation: &Arc<Mutex<Option<String>>>,
+    local_offer: &mut bool,
+) -> Result<(), RtcError> {
+    let Some(config) = config else {
+        if want_camera || want_screen {
+            return Err(RtcError::Video(
+                "video is not configured for this session".to_owned(),
+            ));
+        }
+        return Ok(());
+    };
+    let mut changed = false;
+    if want_camera && camera.is_none() {
+        *camera = Some(add_video_track(peer, config, VideoKind::Camera).await?);
+        changed = true;
+    } else if !want_camera {
+        if let Some(track) = camera.take() {
+            if let Err(error) = peer.remove_track(&track.sender).await {
+                debug!(%error, "camera track could not be removed");
+            }
+            changed = true;
+        }
+    }
+    if want_screen && screen.is_none() {
+        *screen = Some(add_video_track(peer, config, VideoKind::Screen).await?);
+        changed = true;
+    } else if !want_screen {
+        if let Some(track) = screen.take() {
+            if let Err(error) = peer.remove_track(&track.sender).await {
+                debug!(%error, "screen track could not be removed");
+            }
+            changed = true;
+        }
+    }
+    if changed {
+        create_offer(peer, events, negotiation, local_offer).await?;
+    }
+    Ok(())
+}
+
+async fn write_video(track: &LocalVideoTrack, frame: &EncodedVideoFrame) {
+    let sample = Sample {
+        data: frame.data.clone().into(),
+        timestamp: frame.timestamp,
+        duration: frame.duration,
+        packet_timestamp: 0,
+        prev_dropped_packets: 0,
+        prev_padding_packets: 0,
+    };
+    if let Err(error) = track
+        .track
+        .write_sample(track.ssrc as SSRC, VIDEO_PAYLOAD_TYPE, &sample, &[])
+        .await
+    {
+        debug!(%error, "video sample could not be written");
+    }
+}
+
+/// Parses the SFU's `video-<user_id>-<mid>` track ID. The mid is opaque and is
+/// not a camera/screen label; v1 has no source metadata on the wire.
+fn parse_video_track_id(track_id: &str) -> Option<(String, String)> {
+    let rest = track_id.strip_prefix("video-")?;
+    if rest.is_empty() {
+        return None;
+    }
+    match rest.rsplit_once('-') {
+        Some((user_id, mid)) if !user_id.is_empty() => Some((user_id.to_owned(), mid.to_owned())),
+        _ => Some((rest.to_owned(), String::new())),
+    }
+}
+
+fn spawn_remote_video(
+    track: Arc<dyn TrackRemote>,
+    track_id: String,
+    user_id: String,
+    events: mpsc::UnboundedSender<RtcEvent>,
+    frames: mpsc::UnboundedSender<RemoteVideoFrame>,
+) {
+    tokio::spawn(async move {
+        let mut depacketizer = Vp8Packet::default();
+        let mut buffer = Vec::new();
+        let mut decoder = Vp8Decoder::new();
+        let mut last_pli: Option<Instant> = None;
+        while let Some(event) = track.poll().await {
+            match event {
+                TrackRemoteEvent::OnRtpPacket(packet) => {
+                    let ssrc = packet.header.ssrc;
+                    let codec = track.codec(ssrc).await;
+                    if !codec
+                        .as_ref()
+                        .is_some_and(|codec| codec.mime_type.eq_ignore_ascii_case("video/vp8"))
+                    {
+                        continue;
+                    }
+                    let payload = match depacketizer.depacketize(&packet.payload) {
+                        Ok(payload) => payload,
+                        Err(error) => {
+                            debug!(%error, "VP8 packet could not be depacketized");
+                            request_keyframe(&track, ssrc, &mut last_pli).await;
+                            continue;
+                        }
+                    };
+                    if depacketizer.s == 1 && depacketizer.pid == 0 && !buffer.is_empty() {
+                        let frame = std::mem::take(&mut buffer);
+                        decode_remote_video(
+                            &mut decoder,
+                            &frame,
+                            &user_id,
+                            &track_id,
+                            &frames,
+                            &track,
+                            ssrc,
+                            &mut last_pli,
+                        )
+                        .await;
+                    }
+                    buffer.extend_from_slice(&payload);
+                    if packet.header.marker {
+                        let frame = std::mem::take(&mut buffer);
+                        decode_remote_video(
+                            &mut decoder,
+                            &frame,
+                            &user_id,
+                            &track_id,
+                            &frames,
+                            &track,
+                            ssrc,
+                            &mut last_pli,
+                        )
+                        .await;
+                    }
+                }
+                TrackRemoteEvent::OnEnded => break,
+                _ => {}
+            }
+        }
+        let _ = events.send(RtcEvent::VideoTrackEnded { user_id, track_id });
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn decode_remote_video(
+    decoder: &mut Vp8Decoder,
+    data: &[u8],
+    user_id: &str,
+    track_id: &str,
+    frames: &mpsc::UnboundedSender<RemoteVideoFrame>,
+    track: &Arc<dyn TrackRemote>,
+    ssrc: SSRC,
+    last_pli: &mut Option<Instant>,
+) {
+    match decoder.decode(data) {
+        Ok(Some(frame)) => {
+            if let Ok(frame) = frame.fit_within(640, 360) {
+                let _ = frames.send(RemoteVideoFrame {
+                    user_id: user_id.to_owned(),
+                    track_id: track_id.to_owned(),
+                    frame,
+                });
+            }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            debug!(%error, "remote video frame could not be decoded");
+            request_keyframe(track, ssrc, last_pli).await;
+        }
+    }
+}
+
+async fn request_keyframe(
+    track: &Arc<dyn TrackRemote>,
+    ssrc: SSRC,
+    last_pli: &mut Option<Instant>,
+) {
+    if last_pli.is_some_and(|instant| instant.elapsed() < Duration::from_secs(1)) {
+        return;
+    }
+    *last_pli = Some(Instant::now());
+    let pli = PictureLossIndication {
+        sender_ssrc: 0,
+        media_ssrc: ssrc,
+    };
+    if let Err(error) = track.write_rtcp(vec![Box::new(pli)]).await {
+        debug!(%error, "video keyframe request failed");
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn create_offer(
     peer: &(impl PeerConnection + ?Sized),
     events: &mpsc::UnboundedSender<RtcEvent>,
@@ -563,6 +987,70 @@ pub fn validate_sdp_profile(sdp: &str) -> Result<(), RtcError> {
             )));
         }
     }
+    validate_video_sections(sdp)
+}
+
+#[derive(Default)]
+struct VideoSection {
+    rtcp_mux: bool,
+    mid: bool,
+    vp8: bool,
+}
+
+impl VideoSection {
+    fn verify(self) -> Result<(), RtcError> {
+        if !self.rtcp_mux {
+            return Err(RtcError::Sdp(
+                "a video section is missing a=rtcp-mux".to_owned(),
+            ));
+        }
+        if !self.mid {
+            return Err(RtcError::Sdp("a video section is missing a=mid".to_owned()));
+        }
+        if !self.vp8 {
+            return Err(RtcError::Sdp(
+                "a video section offers no VP8 codec".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn validate_video_sections(sdp: &str) -> Result<(), RtcError> {
+    let mut in_video = false;
+    let mut section = VideoSection::default();
+    for line in sdp.lines() {
+        let line = line.trim_end_matches('\r');
+        if let Some(media) = line.strip_prefix("m=") {
+            if in_video {
+                section.verify()?;
+            }
+            in_video = media.starts_with("video ");
+            section = VideoSection::default();
+            if in_video && !line.to_ascii_lowercase().contains("udp/tls/rtp/savpf") {
+                return Err(RtcError::Sdp(
+                    "a video section does not use UDP/TLS/RTP/SAVPF".to_owned(),
+                ));
+            }
+            continue;
+        }
+        if !in_video {
+            continue;
+        }
+        if line.eq_ignore_ascii_case("a=rtcp-mux") {
+            section.rtcp_mux = true;
+        }
+        if line.starts_with("a=mid:") {
+            section.mid = true;
+        }
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("a=rtpmap:") && lower.contains("vp8/90000") {
+            section.vp8 = true;
+        }
+    }
+    if in_video {
+        section.verify()?;
+    }
     Ok(())
 }
 
@@ -588,6 +1076,7 @@ struct PeerHandler {
     negotiation: Arc<Mutex<Option<String>>>,
     playback: mpsc::UnboundedSender<PlaybackFrame>,
     channels: u8,
+    video_frames: mpsc::UnboundedSender<RemoteVideoFrame>,
 }
 
 #[async_trait]
@@ -641,6 +1130,20 @@ impl PeerConnectionEventHandler for PeerHandler {
 
     async fn on_track(&self, track: Arc<dyn TrackRemote>) {
         let track_id = track.track_id().await;
+        if track.kind().await == RtpCodecKind::Video {
+            if let Some((user_id, _mid)) = parse_video_track_id(&track_id) {
+                spawn_remote_video(
+                    track.clone(),
+                    track_id,
+                    user_id,
+                    self.events.clone(),
+                    self.video_frames.clone(),
+                );
+            } else {
+                debug!(%track_id, "unknown video track ID");
+            }
+            return;
+        }
         let user_id = track_id
             .strip_prefix("audio-")
             .unwrap_or(&track_id)
@@ -689,9 +1192,12 @@ mod tests {
 
     const SDP: &str = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\na=ice-options:trickle\r\na=fingerprint:sha-256 AA\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtcp-mux\r\na=setup:actpass\r\n";
 
+    const VIDEO_SDP: &str = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=ice-options:trickle\r\na=fingerprint:sha-256 AA\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\na=rtcp-mux\r\na=setup:actpass\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:1\r\na=rtcp-mux\r\na=rtpmap:96 VP8/90000\r\n";
+
     #[test]
     fn sdp_profile_validation_accepts_the_pinned_elements() {
         assert!(validate_sdp_profile(SDP).is_ok());
+        assert!(validate_sdp_profile(VIDEO_SDP).is_ok());
     }
 
     #[test]
@@ -709,6 +1215,32 @@ mod tests {
     }
 
     #[test]
+    fn video_sdp_requires_section_profile_elements() {
+        for broken in [
+            VIDEO_SDP.replace("a=mid:1\r\n", ""),
+            VIDEO_SDP.replace("a=rtcp-mux\r\n", ""),
+            VIDEO_SDP.replace("a=rtpmap:96 VP8/90000\r\n", ""),
+            VIDEO_SDP.replace("m=video 9 UDP/TLS/RTP/SAVPF 96", "m=video 9 RTP/AVP 96"),
+        ] {
+            assert!(validate_sdp_profile(&broken).is_err(), "{broken:?}");
+        }
+    }
+
+    #[test]
+    fn video_track_ids_are_parsed() {
+        assert_eq!(
+            parse_video_track_id("video-usr_01ARZ3NDEKTSV4RRFFQ69G5FAV-2"),
+            Some(("usr_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned(), "2".to_owned()))
+        );
+        assert_eq!(
+            parse_video_track_id("video-usr_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+            Some(("usr_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned(), String::new()))
+        );
+        assert!(parse_video_track_id("audio-usr_01ARZ3NDEKTSV4RRFFQ69G5FAV").is_none());
+        assert!(parse_video_track_id("video-").is_none());
+    }
+
+    #[test]
     fn negotiation_ids_are_url_safe() {
         let id = new_negotiation_id();
         assert!((8..=64).contains(&id.len()));
@@ -720,6 +1252,7 @@ mod tests {
     #[tokio::test]
     async fn peer_creates_a_profile_offer() {
         let (playback, _playback_rx) = mpsc::unbounded_channel();
+        let (video_frames, _video_rx) = mpsc::unbounded_channel();
         let config = RtcConfig {
             ice_servers: Vec::new(),
             channels: 1,
@@ -728,6 +1261,8 @@ mod tests {
             dtx: true,
             polite: true,
             playback,
+            video: None,
+            video_frames,
         };
         let mut handle = start(config).await.expect("peer");
         handle.create_offer();
@@ -743,6 +1278,48 @@ mod tests {
                 assert!(negotiation_id.starts_with("negotiation-"));
                 assert!(validate_sdp_profile(&sdp).is_ok());
                 assert!(sdp.to_ascii_lowercase().contains("a=setup:"));
+                assert!(!sdp.to_ascii_lowercase().contains("m=video"));
+            }
+            other => panic!("expected local offer, got {other:?}"),
+        }
+        handle.close();
+    }
+
+    #[tokio::test]
+    async fn peer_offers_camera_and_screen_video_tracks() {
+        let (playback, _playback_rx) = mpsc::unbounded_channel();
+        let (video_frames, _video_rx) = mpsc::unbounded_channel();
+        let config = RtcConfig {
+            ice_servers: Vec::new(),
+            channels: 1,
+            max_bitrate_bps: 64_000,
+            fec: true,
+            dtx: true,
+            polite: true,
+            playback,
+            video: Some(RtcVideoConfig {
+                width: 640,
+                height: 360,
+                fps: 30,
+                camera_bitrate_bps: 800_000,
+                screen_bitrate_bps: 1_200_000,
+                camera: true,
+                screen: true,
+            }),
+            video_frames,
+        };
+        let mut handle = start(config).await.expect("peer");
+        handle.create_offer();
+        let event = tokio::time::timeout(Duration::from_secs(10), handle.recv())
+            .await
+            .expect("offer timeout")
+            .expect("event");
+        match event {
+            RtcEvent::LocalOffer { sdp, .. } => {
+                assert!(validate_sdp_profile(&sdp).is_ok());
+                let lower = sdp.to_ascii_lowercase();
+                assert_eq!(lower.matches("m=video").count(), 2);
+                assert!(lower.contains("vp8/90000"));
             }
             other => panic!("expected local offer, got {other:?}"),
         }

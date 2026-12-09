@@ -300,6 +300,11 @@ impl Worker {
             dtx: session.media.opus.dtx,
             polite: session.polite,
             playback: audio.playback_sender(),
+            video: None,
+            video_frames: {
+                let (frames, _receiver) = mpsc::unbounded_channel();
+                frames
+            },
         };
         let rtc = match huginn_rtc::start(rtc_config).await {
             Ok(rtc) => rtc,
@@ -451,6 +456,7 @@ impl Worker {
                 ));
             }
             MediaEvent::Rtc(RtcEvent::TrackEnded { .. })
+            | MediaEvent::Rtc(RtcEvent::VideoTrackEnded { .. })
             | MediaEvent::Rtc(RtcEvent::Connected)
             | MediaEvent::Rtc(RtcEvent::LocalOffer { .. })
             | MediaEvent::Rtc(RtcEvent::LocalAnswer { .. })
@@ -612,6 +618,12 @@ fn spawn_media(
                         }
                         RtcEvent::TrackEnded { user_id } => {
                             let _ = events.send(MediaEvent::Rtc(RtcEvent::TrackEnded { user_id }));
+                        }
+                        RtcEvent::VideoTrackEnded { user_id, track_id } => {
+                            let _ = events.send(MediaEvent::Rtc(RtcEvent::VideoTrackEnded {
+                                user_id,
+                                track_id,
+                            }));
                         }
                     }
                 }

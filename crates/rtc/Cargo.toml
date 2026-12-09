@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 async-trait.workspace = true
 huginn-audio.workspace = true
+huginn-media.workspace = true
 rand.workspace = true
 rtc.workspace = true
 thiserror.workspace = true

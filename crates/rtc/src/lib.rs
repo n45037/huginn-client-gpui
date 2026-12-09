@@ -22,7 +22,8 @@
 mod session;
 
 pub use session::{
-    start, validate_sdp_profile, RtcCandidate, RtcConfig, RtcEvent, RtcHandle, RtcIceServer,
+    start, validate_sdp_profile, RemoteVideoFrame, RtcCandidate, RtcConfig, RtcEvent, RtcHandle,
+    RtcIceServer, RtcVideoConfig,
 };
 
 use thiserror::Error;
@@ -42,4 +43,7 @@ pub enum RtcError {
     /// The configuration was invalid.
     #[error("the voice peer configuration is invalid: {0}")]
     InvalidConfig(&'static str),
+    /// A video track could not be configured.
+    #[error("the video track is invalid: {0}")]
+    Video(String),
 }

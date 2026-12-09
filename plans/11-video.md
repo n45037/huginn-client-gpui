@@ -22,7 +22,7 @@ Normative reminders:
 - [x] **Task 1 — Media capture and VP8 codec crate.**
   Flesh out `huginn-media` with validated video frames, RGBA→I420 conversion and scaling, camera device and screen source enumeration, a dedicated capture thread for camera and screen polling, typed permission/device errors, and pure-Rust VP8 encode/decode wrappers with keyframe requests and decoded-frame events. Capture work is cancellable and never runs on the foreground thread. Tests cover frame validation/conversion, encoder/decoder round trips, keyframe handling, capture error typing, and device enumeration failure paths without requiring real hardware.
 
-- [ ] **Task 2 — WebRTC video tracks and SDP.**
+- [x] **Task 2 — WebRTC video tracks and SDP.**
   Extend `huginn-rtc` with optional local camera and screen VP8 tracks, encoded-frame commands, remote video track detection by the SFU track ID (`video-<user_id>-<mid>`), VP8 RTP depacketization, decode to RGBA frames, keyframe requests on decode gaps, and `VideoFrame`/`VideoTrackEnded` events. Validate video m-lines and the VP8 payload in the SDP profile while keeping the audio-only path working. Tests cover local offers with zero, one, and two video m-lines, VP8 SDP validation, track ID parsing, and encode/decode event routing.
 
 - [ ] **Task 3 — Video model and rendering in GPUI.**
