@@ -24,7 +24,7 @@ Normative reminders:
 - [x] **Task 3 — Shell view layout and states.**
   Build `ShellView` from the model: nest rail with selection indicator, room/channel sidebar with group headings, main pane header and body, bottom user panel, optional member column, and connection banner. Render explicit empty (no nest, no channels, no channel selected), loading, and error states. Compute responsive widths from the window viewport: rail 56–72 px, sidebar 190–240 px, members only when the window is wide enough. The view is presentational and performs no I/O. Tests use GPUI's test support to render the view, assert layout bounds at wide and compact widths, and verify that empty/error content is present.
 
-- [ ] **Task 4 — Keyboard shortcuts and app wiring.**
+- [x] **Task 4 — Keyboard shortcuts and app wiring.**
   Add GPUI actions and key bindings for previous/next channel (`alt-up` / `alt-down`), previous/next nest (`ctrl-alt-up` / `ctrl-alt-down`), and member-panel toggle (`ctrl-shift-m`). Route the onboarding `Continue` intent, carrying the signed-in profile, into `Window::replace_root` with the shell and focus the shell root. Keep the onboarding flow for first run and restored sessions. Tests cover action dispatch through the keymap and the onboarding intent payload.
 
 - [ ] **Task 5 — Docs and verification.**

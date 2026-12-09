@@ -35,6 +35,7 @@ use crate::{
         button::Button,
         text_input::TextInput,
     },
+    shell::SessionProfile,
     theme::{active_theme, Theme},
 };
 
@@ -103,7 +104,10 @@ pub enum OnboardingIntent {
         invite_code: String,
     },
     /// The signed-in screen's continue action.
-    Continue,
+    Continue {
+        /// The authenticated session summary to hand to the shell.
+        profile: SessionProfile,
+    },
 }
 
 type IntentHandler =
@@ -342,6 +346,26 @@ impl OnboardingView {
         cx.notify();
     }
 
+    /// The session summary shown by the signed-in screen.
+    fn done_profile(&self) -> SessionProfile {
+        let user = self
+            .done_user
+            .as_ref()
+            .map(SharedString::as_str)
+            .unwrap_or("your identity");
+        let nest = self
+            .done_nest
+            .as_ref()
+            .map(SharedString::as_str)
+            .unwrap_or("the nest");
+        let versions = self
+            .versions
+            .as_ref()
+            .map(SharedString::as_str)
+            .unwrap_or("");
+        SessionProfile::new(user, nest, versions)
+    }
+
     fn emit(&self, intent: OnboardingIntent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(handler) = &self.on_intent {
             handler(intent, window, cx);
@@ -360,19 +384,6 @@ impl OnboardingView {
         self.status = Some(status.into());
         cx.notify();
         self.emit(intent, window, cx);
-    }
-
-    fn intent_button(
-        &self,
-        label: impl Into<SharedString>,
-        intent: OnboardingIntent,
-        cx: &mut Context<Self>,
-    ) -> Button {
-        let this = cx.weak_entity();
-        Button::new(label).on_click(move |_, window, cx| {
-            this.update(cx, |view, cx| view.emit(intent.clone(), window, cx))
-                .ok();
-        })
     }
 
     fn io_button(
@@ -938,6 +949,10 @@ impl OnboardingView {
                     .versions
                     .clone()
                     .unwrap_or_else(|| SharedString::from(""));
+                let this = cx.weak_entity();
+                let continue_intent = OnboardingIntent::Continue {
+                    profile: self.done_profile(),
+                };
                 div()
                     .flex()
                     .flex_col()
@@ -968,9 +983,14 @@ impl OnboardingView {
                         div()
                             .text_sm()
                             .text_color(theme.text_muted)
-                            .child("The community shell and chat arrive in the next update."),
+                            .child("Open the community shell to see your nest."),
                     )
-                    .child(self.intent_button("Continue", OnboardingIntent::Continue, cx))
+                    .child(Button::new("Open shell").on_click(move |_, window, cx| {
+                        this.update(cx, |view, cx| {
+                            view.emit(continue_intent.clone(), window, cx)
+                        })
+                        .ok();
+                    }))
                     .into_any_element()
             }
         }
@@ -1097,5 +1117,22 @@ mod tests {
     fn phases_are_distinct() {
         assert_ne!(OnboardingPhase::Welcome, OnboardingPhase::Done);
         assert_ne!(OnboardingPhase::Account, OnboardingPhase::AddNest);
+    }
+
+    #[test]
+    fn done_profile_carries_the_signed_in_summary() {
+        let app = gpui::TestAppContext::single();
+        let view = app.update(|cx| {
+            cx.new(|cx| {
+                let mut view = OnboardingView::new("1.0.0", OnboardingPhase::Welcome, cx);
+                view.complete("Ada", "Nest One", "REST v1 · gateway 1", cx);
+                view
+            })
+        });
+        let profile = view.read_with(&app, |view, _| view.done_profile());
+        assert_eq!(
+            profile,
+            SessionProfile::new("Ada", "Nest One", "REST v1 · gateway 1")
+        );
     }
 }

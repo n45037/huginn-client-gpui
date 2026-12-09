@@ -20,7 +20,8 @@
 //! and cache chunks; this view never performs I/O.
 
 use gpui::{
-    div, prelude::*, px, Context, Div, FocusHandle, FontWeight, Render, SharedString, Window,
+    div, prelude::*, px, App, Context, Div, FocusHandle, FontWeight, KeyBinding, Render,
+    SharedString, Window,
 };
 
 use crate::{
@@ -33,6 +34,44 @@ use crate::{
     shell::{ChannelKind, ConnectionState, SessionProfile, ShellLayout, ShellState, ShellStatus},
     theme::{active_theme, Theme},
 };
+
+/// Moves the channel selection up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
+#[action(namespace = huginn_shell, no_json)]
+pub struct PreviousChannel;
+
+/// Moves the channel selection down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
+#[action(namespace = huginn_shell, no_json)]
+pub struct NextChannel;
+
+/// Moves to the previous nest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
+#[action(namespace = huginn_shell, no_json)]
+pub struct PreviousNest;
+
+/// Moves to the next nest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
+#[action(namespace = huginn_shell, no_json)]
+pub struct NextNest;
+
+/// Shows or hides the member column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
+#[action(namespace = huginn_shell, no_json)]
+pub struct ToggleMembers;
+
+/// Installs the shell keyboard shortcuts.
+///
+/// The app calls this once at startup. Tests call it before simulating keys.
+pub fn bind_shell_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("alt-up", PreviousChannel, None),
+        KeyBinding::new("alt-down", NextChannel, None),
+        KeyBinding::new("ctrl-alt-up", PreviousNest, None),
+        KeyBinding::new("ctrl-alt-down", NextNest, None),
+        KeyBinding::new("ctrl-shift-m", ToggleMembers, None),
+    ]);
+}
 
 /// The main community window shown after onboarding.
 pub struct ShellView {
@@ -623,6 +662,11 @@ impl Render for ShellView {
             .bg(theme.background)
             .text_color(theme.text)
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|view, _: &PreviousChannel, _, cx| view.previous_channel(cx)))
+            .on_action(cx.listener(|view, _: &NextChannel, _, cx| view.next_channel(cx)))
+            .on_action(cx.listener(|view, _: &PreviousNest, _, cx| view.previous_nest(cx)))
+            .on_action(cx.listener(|view, _: &NextNest, _, cx| view.next_nest(cx)))
+            .on_action(cx.listener(|view, _: &ToggleMembers, _, cx| view.toggle_members(cx)))
             .child(rail)
             .child(sidebar)
             .child(content_area)
@@ -651,6 +695,29 @@ mod tests {
                     ],
                 )],
             )],
+            ConnectionState::Offline,
+        )
+    }
+
+    fn two_nests() -> ShellState {
+        ShellState::with_nests(
+            profile(),
+            vec![
+                NestEntry::with_rooms(
+                    "Nest One",
+                    vec![RoomEntry::with_channels(
+                        "General",
+                        vec![ChannelEntry::text("general"), ChannelEntry::text("random")],
+                    )],
+                ),
+                NestEntry::with_rooms(
+                    "Nest Two",
+                    vec![RoomEntry::with_channels(
+                        "Lobby",
+                        vec![ChannelEntry::text("welcome")],
+                    )],
+                ),
+            ],
             ConnectionState::Offline,
         )
     }
@@ -764,6 +831,45 @@ mod tests {
         });
         redraw(cx);
         assert!(cx.debug_bounds("huginn-content-error").is_some());
+    }
+
+    #[gpui::test]
+    fn keyboard_shortcuts_navigate_the_shell(cx: &mut gpui::TestAppContext) {
+        cx.update(bind_shell_keys);
+        let (view, cx) = cx.add_window_view(|_, cx| ShellView::new(two_nests(), cx));
+        redraw(cx);
+        cx.update(|window, cx| {
+            let focus = view.read(cx).focus_handle().clone();
+            window.focus(&focus);
+        });
+
+        cx.simulate_keystrokes("alt-down");
+        assert_eq!(
+            view.read_with(cx, |view, _| view.state().selected_channel_index()),
+            Some(1)
+        );
+
+        cx.simulate_keystrokes("ctrl-alt-down");
+        assert_eq!(
+            view.read_with(cx, |view, _| view.state().selected_nest_index()),
+            1
+        );
+        assert_eq!(
+            view.read_with(cx, |view, _| view
+                .state()
+                .selected_channel()
+                .map(|channel| channel.name.clone())),
+            Some("welcome".to_owned())
+        );
+
+        cx.simulate_keystrokes("ctrl-shift-m");
+        assert!(!view.read_with(cx, |view, _| view.state().members_open()));
+
+        cx.simulate_keystrokes("alt-up");
+        assert_eq!(
+            view.read_with(cx, |view, _| view.state().selected_channel_index()),
+            Some(0)
+        );
     }
 
     #[gpui::test]

@@ -54,6 +54,7 @@ pub fn run() -> anyhow::Result<()> {
 
     Application::new().run(move |cx: &mut App| {
         cx.set_global(theme);
+        huginn_ui::bind_shell_keys(cx);
         if let Err(error) = open_main_window(cx, services, startup) {
             error!(%error, "failed to open the main window");
             cx.quit();

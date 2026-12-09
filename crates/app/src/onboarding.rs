@@ -23,11 +23,10 @@
 
 use std::sync::Arc;
 
-use gpui::{App, Context, Entity};
+use gpui::{App, Context, Entity, Window};
 use huginn_api::{ApiError, AuthSession, NegotiatedVersions, NestClient, RegistrationProfile};
 use huginn_identity::{EncryptedFileStore, Identity, KeychainStore, RecoveryPhrase, StoredSession};
-use huginn_ui::{OnboardingIntent, OnboardingPhase, OnboardingView};
-use tracing::info;
+use huginn_ui::{ConnectionState, OnboardingIntent, OnboardingPhase, OnboardingView, ShellView};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -92,8 +91,8 @@ pub fn start(
 
     let handler_services = services.clone();
     view.update(cx, |view, _| {
-        view.set_intent_handler(move |intent, _window, cx| {
-            handle_intent(intent, handler_services.clone(), cx);
+        view.set_intent_handler(move |intent, window, cx| {
+            handle_intent(intent, handler_services.clone(), window, cx);
         });
     });
 
@@ -129,6 +128,7 @@ fn spawn_startup_load(services: Arc<AppServices>, view: Entity<OnboardingView>, 
 fn handle_intent(
     intent: OnboardingIntent,
     services: Arc<AppServices>,
+    window: &mut Window,
     cx: &mut Context<OnboardingView>,
 ) {
     match intent {
@@ -264,8 +264,12 @@ fn handle_intent(
             .detach();
         }
 
-        OnboardingIntent::Continue => {
-            info!("onboarding signed-in screen reached; shell arrives in C03");
+        OnboardingIntent::Continue { profile } => {
+            let shell = window.replace_root(cx, |_, cx| {
+                ShellView::from_profile(profile, ConnectionState::Offline, cx)
+            });
+            let focus = shell.read(cx).focus_handle().clone();
+            window.focus(&focus);
         }
     }
 }
@@ -644,5 +648,27 @@ mod tests {
     fn flatten_surfaces_the_inner_error() {
         let result: Result<Result<(), String>, tokio::task::JoinError> = Ok(Err("nope".to_owned()));
         assert_eq!(flatten(result), Err("nope".to_owned()));
+    }
+
+    #[gpui::test]
+    fn continue_replaces_the_onboarding_root_with_the_shell(cx: &mut gpui::TestAppContext) {
+        use gpui::VisualContext as _;
+        use huginn_ui::SessionProfile;
+
+        let directory = tempfile::tempdir().expect("temp dir");
+        let services = Arc::new(AppServices::new(directory.path()).expect("services"));
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            OnboardingView::new(huginn_api::spec_version(), OnboardingPhase::Done, cx)
+        });
+        let intent = OnboardingIntent::Continue {
+            profile: SessionProfile::new("Ada", "Nest One", "REST v1 · gateway 1"),
+        };
+
+        cx.update_window_entity(&view, |_, window, cx| {
+            handle_intent(intent, services, window, cx)
+        });
+
+        let root_is_shell = cx.update(|window, _| window.root::<ShellView>().flatten().is_some());
+        assert!(root_is_shell);
     }
 }

@@ -20,4 +20,4 @@ pub mod onboarding;
 pub mod shell;
 
 pub use onboarding::{OnboardingIntent, OnboardingPhase, OnboardingView};
-pub use shell::ShellView;
+pub use shell::{bind_shell_keys, ShellView};
