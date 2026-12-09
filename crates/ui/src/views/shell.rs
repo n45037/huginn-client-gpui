@@ -1718,10 +1718,22 @@ impl Render for ShellView {
             .bg(theme.background)
             .text_color(theme.text)
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|view, _: &PreviousChannel, _, cx| view.previous_channel(cx)))
-            .on_action(cx.listener(|view, _: &NextChannel, _, cx| view.next_channel(cx)))
-            .on_action(cx.listener(|view, _: &PreviousNest, _, cx| view.previous_nest(cx)))
-            .on_action(cx.listener(|view, _: &NextNest, _, cx| view.next_nest(cx)))
+            .on_action(cx.listener(|view, _: &PreviousChannel, window, cx| {
+                view.previous_channel(cx);
+                view.emit_selected_channel(window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &NextChannel, window, cx| {
+                view.next_channel(cx);
+                view.emit_selected_channel(window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &PreviousNest, window, cx| {
+                view.previous_nest(cx);
+                view.emit_selected_channel(window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &NextNest, window, cx| {
+                view.next_nest(cx);
+                view.emit_selected_channel(window, cx);
+            }))
             .on_action(cx.listener(|view, _: &ToggleMembers, _, cx| view.toggle_members(cx)))
             .child(rail)
             .child(sidebar)
@@ -1961,6 +1973,63 @@ mod tests {
             view.read_with(cx, |view, _| view.state().selected_channel_index()),
             Some(0)
         );
+    }
+
+    #[gpui::test]
+    fn keyboard_navigation_emits_channel_selection(cx: &mut gpui::TestAppContext) {
+        cx.update(bind_shell_keys);
+        let intents = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = intents.clone();
+        let state = ShellState::with_nests(
+            profile(),
+            vec![NestEntry::with_rooms(
+                "Nest One",
+                vec![RoomEntry::with_channels(
+                    "General",
+                    vec![
+                        ChannelEntry::text("general")
+                            .with_ids("chn_1", "rm_1")
+                            .with_unread(2),
+                        ChannelEntry::text("random").with_ids("chn_2", "rm_1"),
+                    ],
+                )],
+            )],
+            ConnectionState::Online,
+        );
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = ShellView::new(state, cx);
+            let captured = captured.clone();
+            view.set_intent_handler(move |intent, _, _| {
+                captured.lock().expect("intents").push(intent);
+            });
+            view
+        });
+        redraw(cx);
+        cx.update(|window, cx| {
+            let focus = view.read(cx).focus_handle().clone();
+            window.focus(&focus);
+        });
+
+        cx.simulate_keystrokes("alt-down");
+        assert_eq!(
+            view.read_with(cx, |view, _| view.state().selected_channel_index()),
+            Some(1)
+        );
+        assert_eq!(
+            view.read_with(cx, |view, _| view
+                .state()
+                .selected_channel()
+                .map(|channel| channel.unread)),
+            Some(0)
+        );
+        assert!(intents
+            .lock()
+            .expect("intents")
+            .iter()
+            .any(|intent| matches!(
+                intent,
+                ShellIntent::ChannelSelected { channel_id } if channel_id == "chn_2"
+            )));
     }
 
     #[gpui::test]

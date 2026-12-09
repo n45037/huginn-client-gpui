@@ -47,10 +47,10 @@ Normative reminders:
 
 ## Verification
 
-- `make check` — green locally on macOS arm64; 303 tests, 1 ignored.
+- `make check` — green locally on macOS arm64; 304 tests, 1 ignored.
 - `cargo test -p huginn-api` — 83 passed, including member/role cursor routes.
 - `cargo test -p huginn-store` — 15 passed, including the v1→v2 migration.
-- `cargo test -p huginn-ui` — 101 passed, including member grouping, profile
+- `cargo test -p huginn-ui` — 102 passed, including member grouping, profile
   card, typing, and unread rendering.
 - `cargo test -p huginn-client` — 39 passed, including member/role cache
   round-trips, presence ordering, typing expiry, and unread targeting.

@@ -16,7 +16,7 @@ Updated: 2026-12-09 by OpenCode (C06 members, presence, typing)
 - **Exact next task:** create `plans/07-discovery-invites.md`, then C07 task 1.
   Do not start C07 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
-  303 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
+  304 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
   0. C05 and C06 CI have not reported yet at hand-off time; run CI before
   assuming Linux/Windows are green. New cross-platform risk is unchanged:
   bundled SQLite (`rusqlite`) plus the new schema v2 migration.
@@ -64,6 +64,8 @@ Updated: 2026-12-09 by OpenCode (C06 members, presence, typing)
   - The composer shows `X is typing…`, two-name labels, or
     `Several people are typing…` from unexpired entries.
   - Sidebar rows show unread badges; selecting a channel clears the badge.
+  Keyboard channel and nest navigation now emits `ChannelSelected` so the
+  worker actually opens the newly selected channel.
 - App member orchestration:
   - The chat worker hydrates members and roles cache-first, refetches them on a
     fresh `READY` or an empty/invalid cache, and emits `MembersLoaded`.
@@ -312,5 +314,5 @@ cargo test -p huginn-ui views::shell::
 - Extended the chat worker to hydrate members/roles cache-first, apply
   member/role/presence/typing events before acknowledgement, expire typing, and
   reset ephemeral state on a full resync.
-- `make check` green; 303 tests, 1 ignored. Process smoke test stayed alive and
+- `make check` green; 304 tests, 1 ignored. Process smoke test stayed alive and
   logged no panic. CI result pending at hand-off.
