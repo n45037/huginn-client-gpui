@@ -1225,6 +1225,7 @@ impl Worker {
     }
 
     fn expire_typing(&mut self) {
+        self.uploads.retain(|_, handle| !handle.is_finished());
         let now = OffsetDateTime::now_utc();
         if self.typing.expire(now) {
             if let Some(channel) = self.active_channel.clone() {
@@ -1362,16 +1363,16 @@ impl Worker {
                             });
                         }
                         _ => {
-                            let _ = updates.send(ChatUpdate::UploadFailed {
-                                upload_id: attachment_id,
+                            let _ = updates.send(ChatUpdate::Error {
+                                channel_id: None,
                                 message: "The attachment could not be saved.".to_owned(),
                             });
                         }
                     }
                 }
                 Err(error) => {
-                    let _ = updates.send(ChatUpdate::UploadFailed {
-                        upload_id: attachment_id,
+                    let _ = updates.send(ChatUpdate::Error {
+                        channel_id: None,
                         message: error.user_message(),
                     });
                 }
@@ -1669,6 +1670,10 @@ async fn perform_upload(
             (filename, content_type, bytes)
         }
         UploadSource::Pasted { bytes, extension } => {
+            if let Err(message) = ensure_upload_size(bytes.len() as u64, limit) {
+                let _ = updates.send(ChatUpdate::UploadFailed { upload_id, message });
+                return;
+            }
             let filename = format!("pasted-{upload_id}.{extension}");
             let content_type = guess_content_type(&filename).to_owned();
             let _ = updates.send(ChatUpdate::UploadStarted {

@@ -1482,7 +1482,10 @@ impl ShellView {
                 ));
             }
             let picker_open = picker_target.as_deref() == Some(message.id.as_str());
-            if !message.reactions.is_empty() || picker_open {
+            if !message.reactions.is_empty()
+                || picker_open
+                || message.state == crate::chat::ChatMessageState::Sent
+            {
                 body = body.child(Self::render_message_reactions(
                     this.clone(),
                     &message,
