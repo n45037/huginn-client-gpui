@@ -55,8 +55,7 @@ Normative reminders:
 - `cargo test -p huginn-ui` — 76 passed.
 - Process smoke test — `target/debug/huginn-client` stayed alive for six
   seconds in file key-store mode and produced no panic.
-- CI — pending at hand-off; the new gateway stack is the main cross-platform
-  risk.
+- CI — green on macOS, Linux, and Windows (run `48302744880`).
 - `git status` clean after the final task commit.
 
 ## Stop rule

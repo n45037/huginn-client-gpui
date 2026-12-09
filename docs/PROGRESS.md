@@ -15,10 +15,9 @@ Updated: 2026-12-09 by OpenCode (C04 gateway client)
   start C05 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
   228 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
-  0. C04 CI has not reported yet at hand-off time; run it before assuming
-  Linux/Windows are green. The new gateway stack adds `tokio-tungstenite`,
-  `tungstenite`, `webpki-roots`, and an integration test that binds a loopback
-  TCP listener.
+  0. CI is green on macOS, Linux, and Windows (run `48302744880`). This run
+  confirms the new `tokio-tungstenite`/rustls stack and the loopback WebSocket
+  integration tests on all three hosts.
 - **Git:** main has the C01–C03 history plus these C04 commits:
   - `feat(api): add gateway v1 frame types`
   - `feat(gateway): add backoff, sequencing, heartbeat, and session state`
@@ -192,8 +191,7 @@ cargo test -p huginn-client gateway
   or wait for a settings/auth flow in C12?
 - Should `media.v1` be advertised only after the voice chunk lands? C04 sends
   no capabilities.
-- CI has not yet run the new gateway stack on Linux/Windows; check the first C04
-  run before assuming it is green.
+- CI for C04 is green on macOS, Linux, and Windows (run `48302744880`).
 - No unresolved protocol gaps. The implementation follows the pinned gateway
   docs and schemas; no opcodes or fields were invented.
 
@@ -214,7 +212,7 @@ cargo test -p huginn-client gateway
 | Gateway lifecycle | handshake, heartbeat, dispatch order, resume, backoff |
 | Gateway event bridge | status and dispatch events update the app/shell |
 | SQLite / chat | not started |
-| CI | C04 run pending |
+| CI | green on macOS, Linux, and Windows (run `48302744880`) |
 | Next chunk | C05 — text chat |
 
 ## Session log
@@ -280,4 +278,4 @@ cargo test -p huginn-client gateway
 - Wired app bootstrap: stored session, 60-second refresh window, rediscovery,
   gateway start after **Open shell**, and shell banner updates.
 - `make check` green; 228 tests, 1 ignored. Process smoke test stayed alive and
-  logged no panic. CI result pending at hand-off.
+  logged no panic. CI green on macOS, Linux, and Windows (run `48302744880`).
