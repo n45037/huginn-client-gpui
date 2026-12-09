@@ -31,6 +31,7 @@ Updated: 2026-12-09 by OpenCode (C09 GIF picker and provider integration)
   - `feat(ui): add the GIF picker and embed rendering`
   - `feat: wire GIF providers into config and chat sends`
   - `fix(config): redact the GIF provider key from debug output`
+  - `fix: construct the GIF provider client on Tokio`
   - `docs: complete C09 GIF picker hand-off`
 
 ### What works
