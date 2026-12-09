@@ -27,7 +27,10 @@ pub use client::{
     parse_api_base_url, parse_gateway_url, parse_nest_url, DiscoveredNest, NestClient,
 };
 pub use error::ApiError;
-pub use protocol::{spec_version, RegistrationProfile};
+pub use protocol::{
+    spec_version, DispatchPayload, GatewayClientMessage, GatewayMessage, GatewayToken,
+    HeartbeatPayload, HelloPayload, IdentifyPayload, ReadyPayload, RegistrationProfile,
+};
 pub use session::AuthSession;
 pub use version::{
     negotiate, NegotiatedVersions, SUPPORTED_API_VERSIONS, SUPPORTED_GATEWAY_VERSIONS,
