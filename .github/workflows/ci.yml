@@ -45,8 +45,10 @@ jobs:
             libx11-dev \
             libx11-xcb-dev \
             libxcb1-dev \
+            libxcb-randr0-dev \
             libxcb-render0-dev \
             libxcb-shape0-dev \
+            libxcb-shm0-dev \
             libxcb-xfixes0-dev \
             libxcb-xkb-dev \
             libxkbcommon-dev \
