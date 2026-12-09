@@ -26,7 +26,7 @@ Normative reminders:
 - [x] **Task 2 — Cache schema and shell model.**
   Bump `huginn-store` to schema v2 with versioned migrations and add cached `members`, `roles`, and `unread_counts` tables plus replace/upsert/remove/list and unread increment/clear/read methods. Add a pure `huginn-ui::members` model: roles by ID, members by user ID, presence replacement with unknown-status preservation, five-minute typing expiry helpers, nickname/display-name resolution, highest-role color, and online/offline grouping. Add an unread count to `ChannelEntry` and `ShellState::set_channel_unread`. Tests cover migrations from v1, member/role cache round-trips, event ordering, stale presence, unknown presence, typing expiry, role-color precedence, and unread clamping.
 
-- [ ] **Task 3 — Member column, profile card, typing, unread badges.**
+- [x] **Task 3 — Member column, profile card, typing, unread badges.**
   Render the member column from the model: online/offline groups, avatar, nickname-or-display-name, role color, presence dot, and owner badge; empty/loading states stay explicit. Clicking a member opens a presentational profile card (joined date, roles with colors, owner/timeout state, close action). Render a typing indicator above the composer (`X is typing…`, two names, or `Several people are typing…`) driven by unexpired entries. Render per-channel unread badges in the sidebar and clear them on selection. Tests cover rendering, grouping, role colors, profile card open/close, typing labels, and unread badge visibility.
 
 - [ ] **Task 4 — App member orchestration.**

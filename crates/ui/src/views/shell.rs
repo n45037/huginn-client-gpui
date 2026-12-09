@@ -19,21 +19,27 @@
 //! The view is presentational. Channel and member data arrive from the gateway
 //! and cache chunks; this view never performs I/O.
 
+use std::collections::HashMap;
+
 use gpui::{
     div, list, prelude::*, px, App, Context, Div, FocusHandle, FontWeight, KeyBinding,
-    ListAlignment, ListOffset, ListState, Render, SharedString, Window,
+    ListAlignment, ListOffset, ListState, Render, Rgba, SharedString, Window,
 };
+
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{
     chat::{new_nonce, ChatMessage, ChatState, ChatStatus},
     components::{
         avatar::{Avatar, AvatarSize},
+        badge::{Badge, BadgeTone},
         button::Button,
         channel_item::ChannelItem,
         connection_banner::ConnectionBanner,
         icon_button::IconButton,
         text_input::TextInput,
     },
+    members::{MemberProfile, MembersState, Presence, RoleInfo},
     shell::{ChannelKind, ConnectionState, SessionProfile, ShellLayout, ShellState, ShellStatus},
     theme::{active_theme, Theme},
 };
@@ -132,6 +138,9 @@ pub struct ShellView {
     state: ShellState,
     focus_handle: FocusHandle,
     chat: ChatState,
+    members: MembersState,
+    selected_member: Option<String>,
+    typing: HashMap<String, Vec<String>>,
     composer: gpui::Entity<TextInput>,
     chat_list: ListState,
     on_intent: Option<IntentHandler>,
@@ -153,6 +162,9 @@ impl ShellView {
             state,
             focus_handle: cx.focus_handle(),
             chat: ChatState::new(),
+            members: MembersState::new(),
+            selected_member: None,
+            typing: HashMap::new(),
             composer,
             chat_list: ListState::new(0, ListAlignment::Bottom, px(400.0)),
             on_intent: None,
@@ -176,6 +188,119 @@ impl ShellView {
     /// The chat timeline.
     pub fn chat(&self) -> &ChatState {
         &self.chat
+    }
+
+    /// The loaded members, roles, presence, and typing state.
+    pub fn members(&self) -> &MembersState {
+        &self.members
+    }
+
+    /// The member whose profile card is open.
+    pub fn selected_member(&self) -> Option<&MemberProfile> {
+        self.selected_member
+            .as_deref()
+            .and_then(|user_id| self.members.member(user_id))
+    }
+
+    /// Replaces all members.
+    pub fn set_members(&mut self, members: Vec<MemberProfile>, cx: &mut Context<Self>) {
+        self.members.set_members(members);
+        self.prune_selected_member();
+        cx.notify();
+    }
+
+    /// Inserts or replaces one member.
+    pub fn upsert_member(&mut self, member: MemberProfile, cx: &mut Context<Self>) {
+        self.members.upsert_member(member);
+        cx.notify();
+    }
+
+    /// Removes a member.
+    pub fn remove_member(&mut self, user_id: &str, cx: &mut Context<Self>) {
+        self.members.remove_member(user_id);
+        self.prune_selected_member();
+        cx.notify();
+    }
+
+    /// Replaces all roles.
+    pub fn set_roles(&mut self, roles: Vec<RoleInfo>, cx: &mut Context<Self>) {
+        self.members.set_roles(roles);
+        cx.notify();
+    }
+
+    /// Inserts or replaces one role.
+    pub fn upsert_role(&mut self, role: RoleInfo, cx: &mut Context<Self>) {
+        self.members.upsert_role(role);
+        cx.notify();
+    }
+
+    /// Removes a role and strips it from cached members.
+    pub fn remove_role(&mut self, role_id: &str, cx: &mut Context<Self>) {
+        self.members.remove_role(role_id);
+        cx.notify();
+    }
+
+    /// Replaces one member's presence.
+    pub fn set_presence(
+        &mut self,
+        user_id: impl Into<String>,
+        presence: Presence,
+        cx: &mut Context<Self>,
+    ) {
+        self.members.set_presence(user_id, presence);
+        cx.notify();
+    }
+
+    /// Clears presence after a full resync.
+    pub fn clear_presence(&mut self, cx: &mut Context<Self>) {
+        self.members.clear_presence();
+        cx.notify();
+    }
+
+    /// Replaces the typing users for a channel.
+    pub fn set_typing(
+        &mut self,
+        channel_id: impl Into<String>,
+        users: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.typing.insert(channel_id.into(), users);
+        cx.notify();
+    }
+
+    /// Opens a member profile card.
+    pub fn select_member(&mut self, user_id: &str, cx: &mut Context<Self>) -> bool {
+        if self.members.member(user_id).is_none()
+            || self.selected_member.as_deref() == Some(user_id)
+        {
+            return false;
+        }
+        self.selected_member = Some(user_id.to_owned());
+        cx.notify();
+        true
+    }
+
+    /// Closes the member profile card.
+    pub fn close_member_profile(&mut self, cx: &mut Context<Self>) {
+        if self.selected_member.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn prune_selected_member(&mut self) {
+        if self
+            .selected_member
+            .as_deref()
+            .is_some_and(|user_id| self.members.member(user_id).is_none())
+        {
+            self.selected_member = None;
+        }
+    }
+
+    fn typing_label(&self) -> Option<String> {
+        let channel = self.chat.channel_id()?;
+        let users = self.typing.get(channel)?;
+        self.members.typing_label_for(users)
     }
 
     /// Installs the chat/navigation intent handler.
@@ -313,6 +438,16 @@ impl ShellView {
             .filter(|channel| channel.kind == ChannelKind::Text && !channel.id.is_empty())
     }
 
+    fn clear_selected_unread(&mut self) {
+        if let Some(channel_id) = self
+            .state
+            .selected_channel()
+            .map(|channel| channel.id.clone())
+        {
+            self.state.set_channel_unread(&channel_id, 0);
+        }
+    }
+
     fn submit_composer(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let content = text.trim().to_owned();
         if content.is_empty() {
@@ -422,6 +557,7 @@ impl ShellView {
     /// Selects a nest by index.
     pub fn select_nest(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.state.select_nest(index) {
+            self.clear_selected_unread();
             cx.notify();
         }
     }
@@ -429,6 +565,7 @@ impl ShellView {
     /// Selects a channel by its flattened index.
     pub fn select_channel(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.state.select_channel(index) {
+            self.clear_selected_unread();
             cx.notify();
         }
     }
@@ -481,6 +618,7 @@ impl ShellView {
     /// Moves to the next nest.
     pub fn next_nest(&mut self, cx: &mut Context<Self>) {
         if self.state.next_nest() {
+            self.clear_selected_unread();
             cx.notify();
         }
     }
@@ -488,6 +626,7 @@ impl ShellView {
     /// Moves to the previous nest.
     pub fn previous_nest(&mut self, cx: &mut Context<Self>) {
         if self.state.previous_nest() {
+            self.clear_selected_unread();
             cx.notify();
         }
     }
@@ -495,6 +634,7 @@ impl ShellView {
     /// Moves to the next channel.
     pub fn next_channel(&mut self, cx: &mut Context<Self>) {
         if self.state.next_channel() {
+            self.clear_selected_unread();
             cx.notify();
         }
     }
@@ -502,6 +642,7 @@ impl ShellView {
     /// Moves to the previous channel.
     pub fn previous_channel(&mut self, cx: &mut Context<Self>) {
         if self.state.previous_channel() {
+            self.clear_selected_unread();
             cx.notify();
         }
     }
@@ -676,6 +817,7 @@ impl ShellView {
                             channel.kind.clone(),
                         )
                         .selected(selected)
+                        .unread(channel.unread)
                         .on_click(move |_, window, cx| {
                             this.update(cx, |view, cx| {
                                 view.select_channel_from_ui(index, window, cx)
@@ -910,6 +1052,9 @@ impl ShellView {
         }
 
         if self.chat.messages().is_empty() {
+            if let Some(typing) = self.render_typing(theme) {
+                container = container.child(typing);
+            }
             return container
                 .child(
                     Self::centered_message(
@@ -1080,7 +1225,26 @@ impl ShellView {
 
         container
             .child(list_element.flex_1().min_h_0())
+            .when_some(self.render_typing(theme), |container, typing| {
+                container.child(typing)
+            })
             .child(self.render_composer(theme, cx))
+    }
+
+    fn render_typing(&self, theme: &Theme) -> Option<gpui::AnyElement> {
+        let label = self.typing_label()?;
+        Some(
+            div()
+                .id("huginn-typing")
+                .debug_selector(|| "huginn-typing".to_owned())
+                .flex_shrink_0()
+                .px_4()
+                .pb_1()
+                .text_xs()
+                .text_color(theme.text_muted)
+                .child(label)
+                .into_any_element(),
+        )
     }
 
     fn render_composer(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1252,8 +1416,13 @@ impl ShellView {
             )
     }
 
-    fn render_members(&self, layout: ShellLayout, theme: Theme) -> impl IntoElement {
-        div()
+    fn render_members(
+        &self,
+        layout: ShellLayout,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut panel = div()
             .id("huginn-members-panel")
             .debug_selector(|| "huginn-members-panel".to_owned())
             .flex()
@@ -1266,25 +1435,245 @@ impl ShellView {
             .border_color(theme.border)
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .flex_shrink_0()
                     .px_3()
                     .py_2()
                     .border_b_1()
                     .border_color(theme.border)
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text_muted)
-                    .child("MEMBERS"),
-            )
-            .child(
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_muted)
+                            .child("MEMBERS"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .child(self.members.member_count().to_string()),
+                    ),
+            );
+
+        if let Some(member) = self.selected_member() {
+            let roles = self.members.member_roles(member);
+            let this = cx.weak_entity();
+            let mut card = div()
+                .id("huginn-member-profile")
+                .debug_selector(|| "huginn-member-profile".to_owned())
+                .flex()
+                .flex_col()
+                .gap_1()
+                .flex_shrink_0()
+                .p_3()
+                .border_b_1()
+                .border_color(theme.border)
+                .bg(theme.surface_hover)
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .child(Avatar::new(member.label().to_owned()).size(AvatarSize::Large))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.text)
+                                        .truncate()
+                                        .child(member.label().to_owned()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.text_muted)
+                                        .truncate()
+                                        .child(
+                                            self.members
+                                                .presence(&member.user_id)
+                                                .label()
+                                                .to_owned(),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("huginn-member-profile-close")
+                                .debug_selector(|| "huginn-member-profile-close".to_owned())
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(theme.text_muted)
+                                .child("Close")
+                                .on_click(move |_, _, cx| {
+                                    this.update(cx, |view, cx| view.close_member_profile(cx))
+                                        .ok();
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child(format_joined(&member.joined_at)),
+                );
+
+            if member.is_owner {
+                card = card.child(div().child(Badge::new("Owner").tone(BadgeTone::Accent)));
+            }
+            if member.timeout_until.is_some() {
+                card = card.child(div().child(Badge::new("Timed out").tone(BadgeTone::Danger)));
+            }
+            for role in roles {
+                let color = resolved_role_color(role.color.as_deref(), &theme);
+                card = card.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(color))
+                        .child(format!("@{}", role.name)),
+                );
+            }
+            panel = panel.child(card);
+        }
+
+        let mut list = div()
+            .id("huginn-member-list")
+            .debug_selector(|| "huginn-member-list".to_owned())
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .py_1();
+
+        if !self.members.has_members() {
+            list = list.child(
                 div()
                     .px_3()
                     .py_3()
                     .text_sm()
                     .text_color(theme.text_muted)
                     .child("No members loaded yet."),
-            )
+            );
+        } else {
+            for group in self.members.groups() {
+                let count = group.members.len();
+                list = list.child(
+                    div()
+                        .px_3()
+                        .pt_2()
+                        .pb_1()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_muted)
+                        .child(format!("{} — {count}", group.label.to_uppercase())),
+                );
+                for row in group.members {
+                    let user_id = row.member.user_id.clone();
+                    let selector_id = user_id.clone();
+                    let name = row.member.label().to_owned();
+                    let owner = row.member.is_owner;
+                    let name_color = resolved_role_color(row.color.as_deref(), &theme);
+                    let dot = presence_color(&row.presence, &theme);
+                    let hover = theme.surface_hover;
+                    let this = cx.weak_entity();
+                    let mut member_row = div()
+                        .id(SharedString::from(format!("huginn-member-{user_id}")))
+                        .debug_selector(move || format!("huginn-member-{selector_id}"))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .mx_1()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(hover))
+                        .on_click(move |_, _, cx| {
+                            this.update(cx, |view, cx| {
+                                view.select_member(&user_id, cx);
+                            })
+                            .ok();
+                        })
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(8.0))
+                                .h(px(8.0))
+                                .rounded_full()
+                                .bg(dot),
+                        )
+                        .child(Avatar::new(name.clone()).size(AvatarSize::Small))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .text_color(name_color)
+                                .child(name),
+                        );
+                    if owner {
+                        member_row = member_row.child(Badge::new("Owner").tone(BadgeTone::Accent));
+                    }
+                    list = list.child(member_row);
+                }
+            }
+        }
+
+        panel.child(list)
     }
+}
+
+fn presence_color(presence: &Presence, theme: &Theme) -> Rgba {
+    match presence {
+        Presence::Online => theme.success,
+        Presence::Idle => theme.warning,
+        Presence::Dnd => theme.danger,
+        Presence::Offline => theme.text_muted,
+        Presence::Unknown(_) => theme.accent,
+    }
+}
+
+fn resolved_role_color(color: Option<&str>, theme: &Theme) -> Rgba {
+    let Some(hex) = color.and_then(|color| color.strip_prefix('#')) else {
+        return theme.text;
+    };
+    let Ok(value) = u32::from_str_radix(hex, 16) else {
+        return theme.text;
+    };
+    let color = gpui::rgb(value);
+    if Theme::contrast_ratio(color, theme.surface) >= 3.0 {
+        color
+    } else {
+        theme.text
+    }
+}
+
+fn format_joined(value: &str) -> String {
+    OffsetDateTime::parse(value, &Rfc3339)
+        .map(|joined| {
+            format!(
+                "Joined {}-{:02}-{:02}",
+                joined.year(),
+                u8::from(joined.month()),
+                joined.day()
+            )
+        })
+        .unwrap_or_else(|_| "Joined date unavailable".to_owned())
 }
 
 impl Render for ShellView {
@@ -1310,7 +1699,7 @@ impl Render for ShellView {
             .min_h_0()
             .child(self.render_main_pane(theme, cx));
         if self.state.members_visible(layout) {
-            content_row = content_row.child(self.render_members(layout, theme));
+            content_row = content_row.child(self.render_members(layout, theme, cx));
         }
         content_area = content_area.child(content_row);
 
@@ -1648,6 +2037,156 @@ mod tests {
 
     fn message_id_label() -> &'static str {
         "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+
+    fn member_profile(user_id: &str, name: &str, roles: &[&str], is_owner: bool) -> MemberProfile {
+        MemberProfile {
+            user_id: user_id.to_owned(),
+            display_name: name.to_owned(),
+            nickname: None,
+            avatar_url: None,
+            roles: roles.iter().map(|role| (*role).to_owned()).collect(),
+            joined_at: "2026-12-09T12:00:00.000Z".to_owned(),
+            timeout_until: None,
+            is_owner,
+        }
+    }
+
+    fn role_info(id: &str, name: &str, color: Option<&str>, position: u32) -> RoleInfo {
+        RoleInfo {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            color: color.map(str::to_owned),
+            position,
+            hoist: false,
+            is_default: false,
+        }
+    }
+
+    #[gpui::test]
+    fn member_column_renders_groups_and_opens_the_profile_card(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| ShellView::new(chat_state(), cx));
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.set_roles(
+                vec![role_info(
+                    "role_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                    "Moderator",
+                    Some("#3BA55D"),
+                    10,
+                )],
+                cx,
+            );
+            view.set_members(
+                vec![
+                    member_profile(
+                        "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                        "Ada",
+                        &["role_01ARZ3NDEKTSV4RRFFQ69G5FAV"],
+                        false,
+                    ),
+                    member_profile("usr_01ARZ3NDEKTSV4RRFFQ69G5FAW", "Grace", &[], true),
+                ],
+                cx,
+            );
+            view.set_presence("usr_01ARZ3NDEKTSV4RRFFQ69G5FAV", Presence::Online, cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-members-panel").is_some());
+        assert!(cx
+            .debug_bounds("huginn-member-usr_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+            .is_some());
+        assert!(cx
+            .debug_bounds("huginn-member-usr_01ARZ3NDEKTSV4RRFFQ69G5FAW")
+            .is_some());
+        assert!(cx.debug_bounds("huginn-member-profile").is_none());
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            assert!(view.select_member("usr_01ARZ3NDEKTSV4RRFFQ69G5FAV", cx));
+            assert!(!view.select_member("usr_missing", cx));
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-member-profile").is_some());
+        assert!(cx.debug_bounds("huginn-member-profile-close").is_some());
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.close_member_profile(cx);
+        });
+        assert!(view.read_with(cx, |view, _| view.selected_member().is_none()));
+        redraw(cx);
+        // Debug bounds accumulate across frames in GPUI 0.2.2, so the closed
+        // card is asserted through state rather than a missing selector.
+    }
+
+    #[gpui::test]
+    fn typing_and_unread_badges_follow_member_state(cx: &mut gpui::TestAppContext) {
+        let channel = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let other = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        let user = "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let state = ShellState::with_nests(
+            profile(),
+            vec![NestEntry::with_rooms(
+                "Nest One",
+                vec![RoomEntry::with_channels(
+                    "General",
+                    vec![
+                        ChannelEntry::text("general")
+                            .with_ids(channel, "rm_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+                        ChannelEntry::text("random")
+                            .with_ids(other, "rm_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+                            .with_unread(4),
+                    ],
+                )],
+            )],
+            ConnectionState::Online,
+        );
+        let (view, cx) = cx.add_window_view(|_, cx| ShellView::new(state, cx));
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.set_members(vec![member_profile(user, "Ada", &[], false)], cx);
+            view.begin_chat_channel(channel, cx);
+            view.set_chat_history(vec![], false, None, cx);
+            view.set_typing(channel, vec![user.to_owned()], cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-typing").is_some());
+        assert_eq!(
+            view.read_with(cx, |view, _| view.typing_label()),
+            Some("Ada is typing…".to_owned())
+        );
+        assert!(cx
+            .debug_bounds("huginn-channel-unread-Nest One-1")
+            .is_some());
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.select_channel(1, cx);
+        });
+        assert_eq!(
+            view.read_with(cx, |view, _| view
+                .state()
+                .selected_channel()
+                .map(|channel| channel.unread)),
+            Some(0)
+        );
+        redraw(cx);
+        // The badge element existed earlier in this window and GPUI keeps old
+        // debug bounds, so the cleared count is asserted through the state.
+    }
+
+    #[test]
+    fn joined_dates_and_role_colors_are_safe() {
+        assert_eq!(
+            format_joined("2026-12-09T12:00:00.000Z"),
+            "Joined 2026-12-09"
+        );
+        assert_eq!(format_joined("tomorrow"), "Joined date unavailable");
+
+        let theme = Theme::dark();
+        assert_eq!(resolved_role_color(None, &theme), theme.text);
+        assert_eq!(resolved_role_color(Some("not-a-color"), &theme), theme.text);
+        assert_eq!(
+            resolved_role_color(Some("#3BA55D"), &theme),
+            gpui::rgb(0x3BA55D)
+        );
+        assert_eq!(resolved_role_color(Some("#010101"), &theme), theme.text);
     }
 
     #[gpui::test]

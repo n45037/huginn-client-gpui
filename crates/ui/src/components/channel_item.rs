@@ -29,6 +29,7 @@ pub struct ChannelItem {
     name: SharedString,
     kind: ChannelKind,
     selected: bool,
+    unread: u32,
     on_click: Option<ClickHandler>,
 }
 
@@ -47,6 +48,7 @@ impl ChannelItem {
             name: name.into(),
             kind,
             selected: false,
+            unread: 0,
             on_click: None,
         }
     }
@@ -54,6 +56,12 @@ impl ChannelItem {
     /// Marks the row as the selected channel.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Sets the advisory unread badge count.
+    pub fn unread(mut self, unread: u32) -> Self {
+        self.unread = unread;
         self
     }
 
@@ -84,6 +92,11 @@ impl ChannelItem {
     /// Whether the row is selected.
     pub fn is_selected(&self) -> bool {
         self.selected
+    }
+
+    /// The advisory unread count.
+    pub fn unread_count(&self) -> u32 {
+        self.unread
     }
 }
 
@@ -127,7 +140,24 @@ impl RenderOnce for ChannelItem {
                     .text_color(theme.text_muted)
                     .child(glyph),
             )
-            .child(div().min_w_0().truncate().child(self.name));
+            .child(div().flex_1().min_w_0().truncate().child(self.name));
+
+        if self.unread > 0 {
+            let key = self.key.clone();
+            row = row.child(
+                div()
+                    .debug_selector(move || format!("huginn-channel-unread-{key}"))
+                    .flex_none()
+                    .min_w(px(18.0))
+                    .px_1()
+                    .rounded_full()
+                    .bg(theme.accent)
+                    .text_color(theme.accent_text)
+                    .text_xs()
+                    .text_center()
+                    .child(self.unread.min(99).to_string()),
+            );
+        }
 
         if let Some(handler) = self.on_click {
             row = row.on_click(handler);
@@ -161,5 +191,15 @@ mod tests {
         let item = ChannelItem::new("forum", "forum", ChannelKind::parse("forum"));
         assert!(item.kind().is_unknown());
         assert_eq!(item.kind().glyph(), "◇");
+    }
+
+    #[test]
+    fn channel_item_carries_an_unread_count() {
+        let item = ChannelItem::new("general", "general", ChannelKind::Text).unread(7);
+        assert_eq!(item.unread_count(), 7);
+        assert_eq!(
+            ChannelItem::new("x", "x", ChannelKind::Text).unread_count(),
+            0
+        );
     }
 }

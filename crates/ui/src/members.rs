@@ -446,8 +446,12 @@ impl MembersState {
 
     /// The one-line typing label for a channel.
     pub fn typing_label(&self, channel_id: &str, now: OffsetDateTime) -> Option<String> {
-        let users = self.typing_users(channel_id, now);
-        match users.as_slice() {
+        self.typing_label_for(&self.typing_users(channel_id, now))
+    }
+
+    /// The one-line typing label for an already-filtered user list.
+    pub fn typing_label_for(&self, users: &[String]) -> Option<String> {
+        match users {
             [] => None,
             [one] => Some(format!("{} is typing…", self.typing_name(one))),
             [one, two] => Some(format!(
