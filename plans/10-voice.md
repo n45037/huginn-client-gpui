@@ -1,6 +1,6 @@
 # C10 — Voice
 
-Status: not started
+Status: complete
 Goal: add voice channels end to end: REST session lifecycle, `VOICE_SIGNAL` gateway signaling, a roster/self-state model and UI, a WebRTC peer connection with Opus audio capture/playback, and app orchestration with mute/deafen, speaking indicators, and device handling.
 Prerequisites: C09 complete and `make check` green.
 Read first: `AGENTS.md`, `docs/PLAN.md`, this file, `docs/PROGRESS.md`, `docs/architecture.md`, `docs/security.md`, `spec/docs/media.md`, `spec/docs/errors.md` §6, `spec/docs/gateway.md`, the voice/ICE/media schemas, `spec/fixtures/golden/gateway/voice-*`, and the nest voice behavior in `../nest/docs/voice.md`.
