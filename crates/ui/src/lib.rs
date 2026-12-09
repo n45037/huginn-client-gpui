@@ -28,6 +28,7 @@ pub mod root;
 pub mod shell;
 pub mod theme;
 pub mod views;
+pub mod voice;
 
 pub use chat::{
     format_bytes, format_clock, is_https_url, new_nonce, split_links, ChatAttachment, ChatEmbed,
@@ -58,3 +59,4 @@ pub use shell::{
 pub use theme::{Theme, ThemeMode};
 pub use views::onboarding::{OnboardingIntent, OnboardingPhase, OnboardingView};
 pub use views::shell::{bind_shell_keys, ShellIntent, ShellView};
+pub use voice::{VoiceModel, VoiceParticipant, VoiceSessionView, VoiceStatus, SPEAKING_TTL};

@@ -46,6 +46,7 @@ use crate::{
     members::{MemberProfile, MembersState, Presence, RoleInfo},
     shell::{ChannelKind, ConnectionState, SessionProfile, ShellLayout, ShellState, ShellStatus},
     theme::{active_theme, Theme},
+    voice::{VoiceModel, VoiceParticipant, VoiceStatus},
 };
 
 /// Actions the chat and navigation UI asks the app to perform.
@@ -77,6 +78,32 @@ pub enum ShellIntent {
         query: String,
         /// Opaque provider cursor for the next page.
         cursor: Option<String>,
+    },
+    /// Join or move to a voice channel.
+    JoinVoice {
+        /// Target voice or video channel.
+        channel_id: String,
+    },
+    /// Leave the current voice channel.
+    LeaveVoice {
+        /// Channel to leave.
+        channel_id: String,
+    },
+    /// Update the local voice flags.
+    UpdateVoice {
+        /// Active voice channel.
+        channel_id: String,
+        /// Whether the microphone should be muted.
+        self_mute: Option<bool>,
+        /// Whether incoming audio should be deafened.
+        self_deaf: Option<bool>,
+    },
+    /// Change one participant's playback volume.
+    SetVoiceVolume {
+        /// Participant user ID.
+        user_id: String,
+        /// Playback volume in percent, 0–200.
+        volume_percent: u8,
     },
     /// Edit an existing message.
     EditMessage {
@@ -229,6 +256,7 @@ pub struct ShellView {
     focus_handle: FocusHandle,
     chat: ChatState,
     members: MembersState,
+    voice: VoiceModel,
     selected_member: Option<String>,
     typing: HashMap<String, Vec<String>>,
     attachment_note: Option<SharedString>,
@@ -266,6 +294,7 @@ impl ShellView {
             focus_handle: cx.focus_handle(),
             chat: ChatState::new(),
             members: MembersState::new(),
+            voice: VoiceModel::new(),
             selected_member: None,
             typing: HashMap::new(),
             attachment_note: None,
@@ -438,6 +467,107 @@ impl ShellView {
     /// The loaded members, roles, presence, and typing state.
     pub fn members(&self) -> &MembersState {
         &self.members
+    }
+
+    /// The voice roster and self state.
+    pub fn voice(&self) -> &VoiceModel {
+        &self.voice
+    }
+
+    /// Enables or disables the voice surface from discovery metadata.
+    pub fn set_voice_supported(&mut self, supported: bool, cx: &mut Context<Self>) {
+        self.voice.set_supported(supported);
+        cx.notify();
+    }
+
+    /// Stores a channel's authoritative voice roster.
+    pub fn set_voice_roster(
+        &mut self,
+        channel_id: &str,
+        participants: Vec<VoiceParticipant>,
+        cx: &mut Context<Self>,
+    ) {
+        self.voice.set_roster(channel_id, participants);
+        cx.notify();
+    }
+
+    /// Applies a successful voice join.
+    pub fn apply_voice_session(
+        &mut self,
+        session: crate::voice::VoiceSessionView,
+        cx: &mut Context<Self>,
+    ) {
+        self.voice.apply_session(
+            session.channel_id,
+            session.session_id,
+            session.own_user_id,
+            session.self_mute,
+            session.self_deaf,
+            session.participants,
+        );
+        cx.notify();
+    }
+
+    /// Applies one `voice.state` roster record, or removes a departed member.
+    pub fn apply_voice_state(
+        &mut self,
+        channel_id: Option<String>,
+        participant: VoiceParticipant,
+        cx: &mut Context<Self>,
+    ) {
+        match channel_id {
+            Some(channel_id) => self.voice.upsert_participant(&channel_id, participant),
+            None => self.voice.mark_left(&participant.user_id),
+        }
+        cx.notify();
+    }
+
+    /// Applies an advisory speaking transition.
+    pub fn apply_voice_speaking(
+        &mut self,
+        user_id: &str,
+        speaking: bool,
+        now: std::time::Instant,
+        cx: &mut Context<Self>,
+    ) {
+        self.voice.set_speaking(user_id, speaking, now);
+        cx.notify();
+    }
+
+    /// Clears speaking indicators that have expired.
+    pub fn expire_voice_speaking(&mut self, now: std::time::Instant, cx: &mut Context<Self>) {
+        self.voice.expire_speaking(now);
+        cx.notify();
+    }
+
+    /// Marks the local voice session as ended.
+    pub fn end_voice_session(&mut self, cx: &mut Context<Self>) {
+        self.voice.end_session();
+        cx.notify();
+    }
+
+    /// Shows a safe voice error and ends the local session.
+    pub fn fail_voice(&mut self, message: String, cx: &mut Context<Self>) {
+        self.voice.fail(message);
+        cx.notify();
+    }
+
+    /// Updates the local mute/deafen mirrors from a REST response.
+    pub fn set_voice_self_flags(
+        &mut self,
+        self_mute: bool,
+        self_deaf: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.voice.set_self_mute(self_mute);
+        self.voice.set_self_deaf(self_deaf);
+        cx.notify();
+    }
+
+    /// Sets one participant's per-user volume without emitting an intent.
+    pub fn set_voice_volume(&mut self, user_id: &str, volume: f32, cx: &mut Context<Self>) {
+        self.voice.set_volume(user_id, volume);
+        cx.notify();
     }
 
     /// The member whose profile card is open.
@@ -1139,6 +1269,108 @@ impl ShellView {
         }
     }
 
+    /// Joins or moves to a voice channel.
+    pub fn join_voice_channel(
+        &mut self,
+        channel_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.voice.is_supported() || channel_id.is_empty() {
+            return;
+        }
+        self.voice.begin_join(channel_id);
+        self.emit(
+            ShellIntent::JoinVoice {
+                channel_id: channel_id.to_owned(),
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Leaves the active voice channel.
+    pub fn leave_voice_channel(
+        &mut self,
+        channel_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.voice.end_session();
+        self.emit(
+            ShellIntent::LeaveVoice {
+                channel_id: channel_id.to_owned(),
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Toggles the local microphone mute flag.
+    pub fn toggle_self_mute(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(channel_id) = self.voice.active_channel().map(str::to_owned) else {
+            return;
+        };
+        let muted = !self.voice.self_mute();
+        self.voice.set_self_mute(muted);
+        self.emit(
+            ShellIntent::UpdateVoice {
+                channel_id,
+                self_mute: Some(muted),
+                self_deaf: None,
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Toggles the local deafen flag.
+    pub fn toggle_self_deaf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(channel_id) = self.voice.active_channel().map(str::to_owned) else {
+            return;
+        };
+        let deafened = !self.voice.self_deaf();
+        self.voice.set_self_deaf(deafened);
+        self.emit(
+            ShellIntent::UpdateVoice {
+                channel_id,
+                self_mute: None,
+                self_deaf: Some(deafened),
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Changes one participant's playback volume and emits the audio update.
+    pub fn change_voice_volume(
+        &mut self,
+        user_id: &str,
+        volume: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.voice.set_volume(user_id, volume);
+        let volume = self
+            .voice
+            .participant(user_id)
+            .map(|participant| participant.volume)
+            .unwrap_or(1.0);
+        self.emit(
+            ShellIntent::SetVoiceVolume {
+                user_id: user_id.to_owned(),
+                volume_percent: (volume * 100.0).round().clamp(0.0, 200.0) as u8,
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
     /// Moves to the next nest.
     pub fn next_nest(&mut self, cx: &mut Context<Self>) {
         if self.state.next_nest() {
@@ -1356,6 +1588,18 @@ impl ShellView {
                             .ok();
                         }),
                     );
+                    if matches!(channel.kind, ChannelKind::Voice | ChannelKind::Video)
+                        && self.voice.is_supported()
+                    {
+                        let participants = self.voice.participants(&channel.id).to_vec();
+                        if !participants.is_empty() {
+                            list = list.child(Self::render_sidebar_voice(
+                                &theme,
+                                &channel.id,
+                                &participants,
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -1433,6 +1677,70 @@ impl ShellView {
             .child(user_panel)
     }
 
+    fn render_sidebar_voice(
+        theme: &Theme,
+        channel_id: &str,
+        participants: &[VoiceParticipant],
+    ) -> impl IntoElement {
+        let mut column = div()
+            .id(SharedString::from(format!("huginn-voice-{channel_id}")))
+            .debug_selector(|| "huginn-voice-sidebar".to_owned())
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .pl(px(26.0))
+            .pr_2()
+            .pb_1();
+        for participant in participants {
+            let indicator = if participant.speaking {
+                theme.success
+            } else if participant.is_deafened() || participant.is_muted() {
+                theme.danger
+            } else {
+                theme.text_muted
+            };
+            let status = if participant.is_deafened() {
+                "🔇"
+            } else if participant.is_muted() {
+                "🔈"
+            } else {
+                ""
+            };
+            column = column.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "huginn-voice-sidebar-{}",
+                        participant.user_id
+                    )))
+                    .debug_selector(|| "huginn-voice-sidebar-participant".to_owned())
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .py_0p5()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(6.0))
+                            .h(px(6.0))
+                            .rounded_full()
+                            .bg(indicator),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(participant.display_name.clone()),
+                    )
+                    .when(!status.is_empty(), |row| {
+                        row.child(div().flex_none().child(status))
+                    }),
+            );
+        }
+        column
+    }
+
     fn render_main_pane(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let mut pane = div()
             .id("huginn-main-pane")
@@ -1493,6 +1801,8 @@ impl ShellView {
                                 .debug_selector(|| "huginn-chat-unloaded".to_owned()),
                             );
                         }
+                    } else if matches!(channel.kind, ChannelKind::Voice | ChannelKind::Video) {
+                        pane = pane.child(self.render_voice_channel(channel, &theme, cx));
                     } else {
                         pane = pane.child(
                             Self::channel_body(&channel.kind, &theme)
@@ -1527,6 +1837,265 @@ impl ShellView {
         }
 
         pane
+    }
+
+    fn render_voice_channel(
+        &self,
+        channel: &crate::shell::ChannelEntry,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        if !self.voice.is_supported() {
+            return Self::centered_message(
+                theme,
+                "Voice is unavailable",
+                "This nest does not advertise voice support.",
+                false,
+            )
+            .id("huginn-voice-unavailable")
+            .debug_selector(|| "huginn-voice-unavailable".to_owned())
+            .into_any_element();
+        }
+
+        let active = self.voice.active_channel() == Some(channel.id.as_str());
+        let participants = self.voice.participants(&channel.id).to_vec();
+        let (status_color, status_text) = match self.voice.status() {
+            VoiceStatus::Idle => (theme.text_muted, "Not connected".to_owned()),
+            VoiceStatus::Joining => (theme.warning, "Connecting to voice…".to_owned()),
+            VoiceStatus::Connected if active => (theme.success, "Connected".to_owned()),
+            VoiceStatus::Connected => (
+                theme.text_muted,
+                "Connected to another voice channel".to_owned(),
+            ),
+            VoiceStatus::Error { message } => (theme.danger, message.clone()),
+        };
+
+        let this = cx.weak_entity();
+        let channel_id = channel.id.clone();
+        let mut panel = div()
+            .id("huginn-voice-panel")
+            .debug_selector(|| "huginn-voice-panel".to_owned())
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_1()
+            .min_h_0()
+            .p_4();
+
+        panel = panel.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(8.0))
+                        .h(px(8.0))
+                        .rounded_full()
+                        .bg(status_color),
+                )
+                .child(
+                    div()
+                        .id("huginn-voice-status")
+                        .debug_selector(|| "huginn-voice-status".to_owned())
+                        .text_sm()
+                        .text_color(status_color)
+                        .child(status_text),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new(if active { "Leave" } else { "Join" })
+                        .variant(crate::components::button::ButtonVariant::Secondary)
+                        .on_click(move |_, window, cx| {
+                            let channel_id = channel_id.clone();
+                            this.update(cx, |view, cx| {
+                                if active {
+                                    view.leave_voice_channel(&channel_id, window, cx);
+                                } else {
+                                    view.join_voice_channel(&channel_id, window, cx);
+                                }
+                            })
+                            .ok();
+                        }),
+                ),
+        );
+
+        if active {
+            let self_mute = self.voice.self_mute();
+            let self_deaf = self.voice.self_deaf();
+            let mute_this = cx.weak_entity();
+            let deafen_this = cx.weak_entity();
+            panel = panel.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new(if self_mute { "Unmute" } else { "Mute" })
+                            .variant(crate::components::button::ButtonVariant::Secondary)
+                            .on_click(move |_, window, cx| {
+                                mute_this
+                                    .update(cx, |view, cx| view.toggle_self_mute(window, cx))
+                                    .ok();
+                            }),
+                    )
+                    .child(
+                        Button::new(if self_deaf { "Undeafen" } else { "Deafen" })
+                            .variant(crate::components::button::ButtonVariant::Secondary)
+                            .on_click(move |_, window, cx| {
+                                deafen_this
+                                    .update(cx, |view, cx| view.toggle_self_deaf(window, cx))
+                                    .ok();
+                            }),
+                    ),
+            );
+        }
+
+        let mut list = div()
+            .id("huginn-voice-roster")
+            .debug_selector(|| "huginn-voice-roster".to_owned())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
+        if participants.is_empty() {
+            list = list.child(
+                div()
+                    .id("huginn-voice-empty")
+                    .debug_selector(|| "huginn-voice-empty".to_owned())
+                    .py_2()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("No one is connected to this channel."),
+            );
+        }
+        for participant in participants {
+            let down_this = cx.weak_entity();
+            let up_this = cx.weak_entity();
+            let down_user = participant.user_id.clone();
+            let up_user = participant.user_id.clone();
+            let down_volume = (participant.volume - 0.1).max(0.0);
+            let up_volume = (participant.volume + 0.1).min(2.0);
+            let status = if participant.is_deafened() {
+                "Deafened"
+            } else if participant.is_muted() {
+                "Muted"
+            } else if participant.speaking {
+                "Speaking"
+            } else {
+                "Listening"
+            };
+            let mut row = div()
+                .id(SharedString::from(format!(
+                    "huginn-voice-participant-{}",
+                    participant.user_id
+                )))
+                .debug_selector(|| "huginn-voice-participant".to_owned())
+                .flex()
+                .items_center()
+                .gap_2()
+                .p_2()
+                .rounded_md()
+                .bg(theme.surface);
+            if participant.speaking {
+                row = row.child(
+                    div()
+                        .debug_selector(|| "huginn-voice-speaking".to_owned())
+                        .w(px(0.0)),
+                );
+            }
+            row = row
+                .child(
+                    div()
+                        .p(px(1.0))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(if participant.speaking {
+                            theme.success
+                        } else {
+                            gpui::rgba(0x0000_0000)
+                        })
+                        .child(
+                            Avatar::new(participant.display_name.clone()).size(AvatarSize::Small),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(theme.text)
+                                .truncate()
+                                .child(participant.display_name.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(if participant.speaking {
+                                    theme.success
+                                } else {
+                                    theme.text_muted
+                                })
+                                .child(status),
+                        ),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "huginn-voice-volume-down-{}",
+                            participant.user_id
+                        )))
+                        .cursor_pointer()
+                        .px_1()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child("−")
+                        .on_click(move |_, window, cx| {
+                            down_this
+                                .update(cx, |view, cx| {
+                                    view.change_voice_volume(&down_user, down_volume, window, cx)
+                                })
+                                .ok();
+                        }),
+                )
+                .child(
+                    div()
+                        .w(px(40.0))
+                        .text_xs()
+                        .text_center()
+                        .text_color(theme.text_muted)
+                        .child(format!("{}%", (participant.volume * 100.0).round() as u32)),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "huginn-voice-volume-up-{}",
+                            participant.user_id
+                        )))
+                        .cursor_pointer()
+                        .px_1()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child("+")
+                        .on_click(move |_, window, cx| {
+                            up_this
+                                .update(cx, |view, cx| {
+                                    view.change_voice_volume(&up_user, up_volume, window, cx)
+                                })
+                                .ok();
+                        }),
+                );
+            list = list.child(row);
+        }
+        panel = panel.child(list);
+        panel.into_any_element()
     }
 
     fn render_chat(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3337,6 +3906,30 @@ mod tests {
         )
     }
 
+    fn voice_shell_state() -> ShellState {
+        ShellState::with_nests(
+            profile(),
+            vec![NestEntry::with_rooms(
+                "Nest One",
+                vec![RoomEntry::with_channels(
+                    "General",
+                    vec![ChannelEntry::new("general", ChannelKind::Voice)
+                        .with_ids(
+                            "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                            "rm_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                        )
+                        .with_topic("Voice")],
+                )],
+            )
+            .with_id("nst_01ARZ3NDEKTSV4RRFFQ69G5FAV")],
+            ConnectionState::Online,
+        )
+    }
+
+    fn voice_participant(user: &str, name: &str) -> VoiceParticipant {
+        VoiceParticipant::new(user, name)
+    }
+
     fn chat_message(id: &str, author: &str, content: &str) -> ChatMessage {
         ChatMessage {
             id: id.to_owned(),
@@ -4178,5 +4771,115 @@ mod tests {
         assert!(cx.debug_bounds("huginn-gif-picker").is_some());
         cx.simulate_keystrokes("escape");
         assert!(!view.read_with(cx, |view, _| view.chat().gif().is_open()));
+    }
+
+    #[gpui::test]
+    fn voice_channel_renders_roster_controls_and_intents(cx: &mut gpui::TestAppContext) {
+        let intents = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = intents.clone();
+        let channel = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let user = "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let other = "usr_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = ShellView::new(voice_shell_state(), cx);
+            let captured = captured.clone();
+            view.set_intent_handler(move |intent, _, _| {
+                captured.lock().expect("intents").push(intent);
+            });
+            view
+        });
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.set_voice_supported(true, cx);
+            view.set_voice_roster(
+                channel,
+                vec![
+                    voice_participant(user, "Ada"),
+                    voice_participant(other, "Grace"),
+                ],
+                cx,
+            );
+            view.apply_voice_speaking(user, true, std::time::Instant::now(), cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-voice-panel").is_some());
+        assert!(cx.debug_bounds("huginn-voice-roster").is_some());
+        assert!(cx
+            .debug_bounds("huginn-voice-sidebar-participant")
+            .is_some());
+        assert!(cx.debug_bounds("huginn-voice-speaking").is_some());
+
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.join_voice_channel(channel, window, cx);
+        });
+        assert!(intents
+            .lock()
+            .expect("intents")
+            .iter()
+            .any(|intent| matches!(intent, ShellIntent::JoinVoice { .. })));
+        assert!(view.read_with(cx, |view, _| view.voice().is_active()));
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.apply_voice_session(
+                crate::voice::VoiceSessionView {
+                    channel_id: channel.to_owned(),
+                    session_id: "test-only-voice-session-0001".to_owned(),
+                    own_user_id: user.to_owned(),
+                    self_mute: false,
+                    self_deaf: false,
+                    participants: vec![
+                        voice_participant(user, "Ada"),
+                        voice_participant(other, "Grace"),
+                    ],
+                },
+                cx,
+            );
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-voice-status").is_some());
+
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.toggle_self_mute(window, cx);
+            view.toggle_self_deaf(window, cx);
+            view.change_voice_volume(other, 1.5, window, cx);
+            view.leave_voice_channel(channel, window, cx);
+        });
+        let intents = intents.lock().expect("intents");
+        assert!(intents.iter().any(|intent| matches!(
+            intent,
+            ShellIntent::UpdateVoice {
+                self_mute: Some(true),
+                ..
+            }
+        )));
+        assert!(intents.iter().any(|intent| matches!(
+            intent,
+            ShellIntent::UpdateVoice {
+                self_deaf: Some(true),
+                ..
+            }
+        )));
+        assert!(intents.iter().any(|intent| matches!(
+            intent,
+            ShellIntent::SetVoiceVolume {
+                volume_percent: 150,
+                ..
+            }
+        )));
+        assert!(intents
+            .iter()
+            .any(|intent| matches!(intent, ShellIntent::LeaveVoice { .. })));
+        assert!(!view.read_with(cx, |view, _| view.voice().is_active()));
+    }
+
+    #[gpui::test]
+    fn voice_is_hidden_when_the_nest_does_not_support_it(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| ShellView::new(voice_shell_state(), cx));
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.set_voice_supported(false, cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-voice-unavailable").is_some());
+        assert!(cx.debug_bounds("huginn-voice-panel").is_none());
+        assert!(cx.debug_bounds("huginn-voice-sidebar").is_none());
     }
 }

@@ -27,7 +27,7 @@ Normative reminders:
 - [x] **Task 2 — Gateway VOICE_SIGNAL transport.**
   Add `GatewayMessage::VoiceSignal` / `GatewayClientMessage::VoiceSignal`, `GatewayEvent::VoiceSignal`, and `GatewayHandle::send_voice_signal` with client-direction validation. Handle inbound signaling without sequencing or resume state, validate before emitting, and close on malformed frames. Advertise `media.v1` in `IDENTIFY` capabilities. Loopback gateway tests cover offer/answer/ICE round trips, no sequence consumption, stale/duplicate signals, invalid frames, and connection close behavior.
 
-- [ ] **Task 3 — Voice roster model and UI.**
+- [x] **Task 3 — Voice roster model and UI.**
   Add a pure `huginn-ui::voice` state: roster upsert/remove by user, self flags, server mute/deafen, speaking expiry, active channel, join/leave/update intents, and connection/error status. Render voice channel rows with participant counts and speaking rings, a voice panel with self mute/deafen controls, participant rows with mute/deafen icons, and explicit connecting/error/unsupported states. Voice UI is hidden when the effective feature flag is false. Tests cover roster replacement, moves, speaking expiry, self-state changes, feature gating, and rendering.
 
 - [ ] **Task 4 — WebRTC peer and audio pipeline.**
