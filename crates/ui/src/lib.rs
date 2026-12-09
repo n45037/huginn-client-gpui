@@ -20,12 +20,16 @@
 //! already-resolved data and send intent back to the app through callbacks or
 //! channels owned by the app crate.
 
+pub mod chat;
 pub mod components;
 pub mod root;
 pub mod shell;
 pub mod theme;
 pub mod views;
 
+pub use chat::{
+    format_clock, new_nonce, ChatMessage, ChatMessageState, ChatRow, ChatState, ChatStatus,
+};
 pub use components::{
     avatar::{Avatar, AvatarSize},
     badge::{Badge, BadgeTone},
@@ -44,4 +48,4 @@ pub use shell::{
 };
 pub use theme::{Theme, ThemeMode};
 pub use views::onboarding::{OnboardingIntent, OnboardingPhase, OnboardingView};
-pub use views::shell::{bind_shell_keys, ShellView};
+pub use views::shell::{bind_shell_keys, ShellIntent, ShellView};

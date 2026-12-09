@@ -201,6 +201,10 @@ impl ChannelKind {
 /// A channel shown in the sidebar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChannelEntry {
+    /// Channel ID with the `chn_` prefix. Empty for local-only fixtures.
+    pub id: String,
+    /// Owning room ID. Empty for local-only fixtures.
+    pub room_id: String,
     /// Display name without a leading glyph.
     pub name: String,
     /// Channel kind.
@@ -213,6 +217,8 @@ impl ChannelEntry {
     /// Builds a channel of any kind.
     pub fn new(name: impl Into<String>, kind: ChannelKind) -> Self {
         Self {
+            id: String::new(),
+            room_id: String::new(),
             name: name.into(),
             kind,
             topic: None,
@@ -222,6 +228,13 @@ impl ChannelEntry {
     /// Builds a text channel.
     pub fn text(name: impl Into<String>) -> Self {
         Self::new(name, ChannelKind::Text)
+    }
+
+    /// Sets the protocol channel and room IDs.
+    pub fn with_ids(mut self, id: impl Into<String>, room_id: impl Into<String>) -> Self {
+        self.id = id.into();
+        self.room_id = room_id.into();
+        self
     }
 
     /// Sets the optional topic.
@@ -234,6 +247,8 @@ impl ChannelEntry {
 /// A group of channels inside a nest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoomEntry {
+    /// Room ID with the `rm_` prefix. Empty for local-only fixtures.
+    pub id: String,
     /// Display name of the group.
     pub name: String,
     /// Channels in display order.
@@ -244,6 +259,7 @@ impl RoomEntry {
     /// Builds an empty room.
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            id: String::new(),
             name: name.into(),
             channels: Vec::new(),
         }
@@ -252,9 +268,16 @@ impl RoomEntry {
     /// Builds a room with channels.
     pub fn with_channels(name: impl Into<String>, channels: Vec<ChannelEntry>) -> Self {
         Self {
+            id: String::new(),
             name: name.into(),
             channels,
         }
+    }
+
+    /// Sets the protocol room ID.
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        self.id = id.into();
+        self
     }
 
     /// Number of channels in this room.
@@ -266,6 +289,8 @@ impl RoomEntry {
 /// A nest shown in the left rail.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NestEntry {
+    /// Nest ID with the `nst_` prefix. Empty for local-only fixtures.
+    pub id: String,
     /// Display name.
     pub name: String,
     /// Rooms in display order.
@@ -276,6 +301,7 @@ impl NestEntry {
     /// Builds a nest with no rooms.
     pub fn named(name: impl Into<String>) -> Self {
         Self {
+            id: String::new(),
             name: name.into(),
             rooms: Vec::new(),
         }
@@ -284,9 +310,16 @@ impl NestEntry {
     /// Builds a nest with rooms.
     pub fn with_rooms(name: impl Into<String>, rooms: Vec<RoomEntry>) -> Self {
         Self {
+            id: String::new(),
             name: name.into(),
             rooms,
         }
+    }
+
+    /// Sets the protocol nest ID.
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        self.id = id.into();
+        self
     }
 
     /// Every channel in the nest, flattened in display order.

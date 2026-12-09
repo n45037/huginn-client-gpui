@@ -207,7 +207,10 @@ pub struct TextInput {
     buffer: TextBuffer,
     placeholder: SharedString,
     masked: bool,
+    on_submit: Option<SubmitHandler>,
 }
+
+type SubmitHandler = Box<dyn Fn(&str, &mut Window, &mut App) + 'static>;
 
 impl TextInput {
     /// Creates an empty input with a placeholder.
@@ -217,7 +220,14 @@ impl TextInput {
             buffer: TextBuffer::new(),
             placeholder: placeholder.into(),
             masked: false,
+            on_submit: None,
         }
+    }
+
+    /// Calls the handler when Enter is pressed (without Shift).
+    pub fn on_submit(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
+        self.on_submit = Some(Box::new(handler));
+        self
     }
 
     /// Limits the number of characters.
@@ -305,7 +315,15 @@ impl TextInput {
                 }
                 return;
             }
-            "enter" | "return" => return,
+            "enter" | "return" => {
+                if !keystroke.modifiers.shift {
+                    if let Some(handler) = &self.on_submit {
+                        let value = self.buffer.value().to_owned();
+                        handler(&value, window, cx);
+                    }
+                }
+                return;
+            }
             _ => {
                 if let Some(text) = &keystroke.key_char {
                     self.buffer.insert(text);
@@ -453,5 +471,24 @@ mod tests {
         buffer.set_value("abcdef");
         assert_eq!(buffer.value(), "abc");
         assert_eq!(buffer.cursor(), 3);
+    }
+
+    #[gpui::test]
+    fn enter_invokes_the_submit_handler(cx: &mut gpui::TestAppContext) {
+        let submitted = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = submitted.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let captured = captured.clone();
+            TextInput::new("Message", cx).on_submit(move |text, _, _| {
+                captured.lock().expect("submitted").push(text.to_owned());
+            })
+        });
+        cx.update_window_entity(&view, |input, window, _| input.focus(window));
+        cx.simulate_input("hello");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            submitted.lock().expect("submitted").as_slice(),
+            ["hello".to_owned()]
+        );
     }
 }

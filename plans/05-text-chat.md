@@ -25,7 +25,7 @@ Normative reminders:
 - [x] **Task 2 — Chat API.**
   Add `huginn-api` room/channel/message/page/embed/attachment/reaction types, validation, and authenticated REST methods for listing rooms and channels (cursor loop), listing messages with one cursor selector, sending with a nonce, editing, and deleting. Tests with `wiremock` cover pagination, bearer auth, cursor queries, create replay/nonce conflict, edit/delete success and errors, and malformed responses.
 
-- [ ] **Task 3 — Chat model and UI.**
+- [x] **Task 3 — Chat model and UI.**
   Add a pure `ChatState` (message rows, five-minute/author grouping, clock formatting, pending/failed sends, edit state, unread boundary, prune) and a virtualized GPUI message list with a single-line composer (Enter sends), send button, load-older action, failed-send label, edit/delete actions for own messages, and empty/loading/error states. Add protocol IDs to shell nest/room/channel entries and emit `ShellIntent::{ChannelSelected, SendMessage, EditMessage, DeleteMessage, LoadOlder}`. The view remains I/O-free. Tests cover grouping, timestamps, pending replacement, prune, composer nonce/submit rules, and GPUI rendering.
 
 - [ ] **Task 4 — App chat orchestration.**

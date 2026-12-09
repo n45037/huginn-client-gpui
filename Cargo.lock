@@ -2950,6 +2950,7 @@ name = "huginn-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "time",
 ]
 
 [[package]]
