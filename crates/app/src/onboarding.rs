@@ -391,7 +391,7 @@ fn open_encrypted_store(services: &AppServices, passphrase: &str) -> Result<(), 
         .map_err(|error| error.to_string())
 }
 
-async fn connect_nest(
+pub(crate) async fn connect_nest(
     services: Arc<AppServices>,
     url: String,
     invite_code: String,
@@ -439,7 +439,7 @@ async fn connect_nest(
     }
 }
 
-async fn register(
+pub(crate) async fn register(
     services: Arc<AppServices>,
     username: String,
     display_name: String,
@@ -497,7 +497,12 @@ async fn save_authenticated(
     let worker = services.clone();
     let result = services
         .runtime()
-        .spawn_blocking(move || worker.save_session(&record))
+        .spawn_blocking(move || {
+            worker
+                .save_session(&record)
+                .map_err(|error| error.to_string())?;
+            worker.remember_nest(&record.nest_url, &record.nest_name)
+        })
         .await;
     match result {
         Ok(Ok(())) => {}
@@ -528,7 +533,7 @@ fn session_record(session: &AuthSession, public_key: &str) -> StoredSession {
     )
 }
 
-enum ConnectOutcome {
+pub(crate) enum ConnectOutcome {
     Authenticated {
         display: String,
         nest: String,
@@ -563,7 +568,7 @@ fn apply_connect_outcome(
     }
 }
 
-fn versions_text(versions: NegotiatedVersions) -> String {
+pub(crate) fn versions_text(versions: NegotiatedVersions) -> String {
     format!("REST v{} · gateway {}", versions.api, versions.gateway)
 }
 
@@ -592,6 +597,12 @@ fn load_startup_state(services: &AppServices) -> StartupState {
                     Ok(Some(session))
                         if session.public_key == expected_key || session.public_key.is_empty() =>
                     {
+                        let name = if session.nest_name.is_empty() {
+                            session.nest_url.as_str()
+                        } else {
+                            session.nest_name.as_str()
+                        };
+                        let _ = services.remember_nest(&session.nest_url, name);
                         StartupState::Ready {
                             session: Some(Box::new(session)),
                         }
@@ -647,9 +658,9 @@ fn flatten<T>(result: Result<Result<T, String>, tokio::task::JoinError>) -> Resu
     }
 }
 
-struct SearchOutcome {
-    flocks: Vec<FlockHealthOutcome>,
-    results: Vec<DiscoveryResult>,
+pub(crate) struct SearchOutcome {
+    pub(crate) flocks: Vec<FlockHealthOutcome>,
+    pub(crate) results: Vec<DiscoveryResult>,
 }
 
 impl SearchOutcome {
@@ -658,13 +669,13 @@ impl SearchOutcome {
     }
 }
 
-struct FlockHealthOutcome {
-    url: String,
-    name: Option<String>,
-    health: FlockHealth,
+pub(crate) struct FlockHealthOutcome {
+    pub(crate) url: String,
+    pub(crate) name: Option<String>,
+    pub(crate) health: FlockHealth,
 }
 
-async fn search_flocks(
+pub(crate) async fn search_flocks(
     services: Arc<AppServices>,
     query: String,
     tags: Vec<String>,
@@ -741,7 +752,10 @@ async fn search_flocks(
     Ok(outcome)
 }
 
-async fn add_flock(services: Arc<AppServices>, url: String) -> Result<(String, String), String> {
+pub(crate) async fn add_flock(
+    services: Arc<AppServices>,
+    url: String,
+) -> Result<(String, String), String> {
     let client = FlockClient::new(&url).map_err(|error| error.user_message())?;
     let discovered = client
         .discover()

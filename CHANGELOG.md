@@ -41,9 +41,17 @@ No release has been tagged from this tree yet. The release process is in
   zip, and per-release SHA-256 checksums.
 - Documentation integrity checks for links, anchors, the 21 guide sections, and
   the pinned protocol version.
+- Discord-style add-nest screen with URL + invite joins, merged flock search,
+  per-flock health, inline flock management, and a registration step.
+- Remembered nest rail with origin + display-name persistence and identity
+  re-authentication when switching nests.
 
 ### Changed
 
+- Refreshed the interface again for C15: charcoal/blurple Discord-like surfaces,
+  round server avatars, a cleaner sidebar and user panel, a member toolbar
+  toggle, raised selected channels, hover-only message actions, and a
+  single-box composer.
 - Refreshed the interface: deeper layered surfaces, an indigo/violet highlight
   palette, accent-tinted selection states, softer cards and shadows, and larger
   default window bounds.

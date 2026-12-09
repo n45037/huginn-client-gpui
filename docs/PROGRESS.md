@@ -1,28 +1,43 @@
 # PROGRESS.md — Huginn Client
 
-Updated: 2026-12-09 by OpenCode (C14 integration feedback)
+Updated: 2026-12-09 by OpenCode (C15 interface and nest discovery)
 
 ## Hand-off
 
-- **Last session:** 2026-12-09 — completed C14 integration feedback.
-- **Current chunk:** C14 — Integration feedback. **Status: complete.**
-- **Next chunk:** none planned. Do not create a C15 file from this hand-off.
-- **Exact next task:** review the C14 UI against a live nest RC.2 build, then
-  cut `v0.1.0` following [`release.md`](release.md). No release tag or GitHub
-  release was published in this session.
-- **Build/test:** `make check` is green locally on macOS arm64. `make docs-check`
-  is green with 6 integration tests. The workspace includes the RC.2 snapshot,
-  room/channel CRUD tests, the Server settings tab, typing sends, and structure
-  event handling. CI has still not run C05–C14 on Linux/Windows; the main
-  cross-platform risks remain `notify-rust`, `objc2`, `xcap`, `nokhwa`, and the
-  release PowerShell path.
-- **Smoke tests:** no live nest/gateway/UI smoke was performed in this session.
-  The new Server tab and typing path are covered by unit/widget tests, not a
-  real socket.
-- **Git:** main has C01–C14 history. No release tag was cut.
+- **Last session:** 2026-12-09 — completed C15 interface and nest discovery.
+- **Current chunk:** C15 — Interface and nest discovery. **Status: complete.**
+- **Next chunk:** none planned. Review the C15 UI against a live nest, then cut
+  `v0.1.0` following [`release.md`](release.md).
+- **Exact next task:** run a disposable nest RC.2 and a flock, then exercise
+  the rail plus → flock search → join/registration → switch path. After that,
+  review the tree and cut `v0.1.0`.
+- **Build/test:** `make check` is green locally on macOS arm64; `cargo test
+  --workspace` reports 496 passed, 0 failed, 1 ignored. `make docs-check` is
+  green with 6 integration tests. CI has still not run C05–C15 on Linux/Windows.
+- **Smoke tests:** the debug binary stayed alive for six seconds with no panic.
+  No live nest, flock, gateway, or UI interaction was performed; the join,
+  registration, and switch paths are covered by model/widget tests, not a real
+  socket.
+- **Git:** main has C01–C15 history. No release tag was cut.
 
 ### What works
 
+- **Discord-style shell.** Both themes now use a charcoal/blurple palette. The
+  nest rail uses round server avatars with a left selection pill, the sidebar
+  header has an inline create-channel action, category rows have carets, the
+  user panel is a Discord-style bottom bar, the channel header has a member
+  toggle, selected channels use the raised row treatment, message avatars are
+  32 px, own-message actions are hover-only, and the composer is one raised box
+  with a bare input, GIF action, and send button.
+- **Add-nest screen.** The previously disabled rail plus opens an in-shell
+  screen with URL + invite join, a working flock search (sort, per-flock health,
+  partial failures), inline flock add/remove, and result cards with Join
+  buttons. It is rendered by `ShellView` and emits `ShellIntent` values only.
+- **Remembered nests and switching.** The app persists an origin + display-name
+  `KnownNest` list (`nests.known`) and renders it in the rail. Selecting another
+  rail item re-runs challenge/verify with the portable identity, stores the new
+  session, stops the old gateway generation, and opens a fresh shell. A new
+  identity reaches the username step in the shell and finishes registration.
 - **RC.2 adoption.** `make sync-spec` vendors the complete
   `1.0.0-rc.2` snapshot. The sync script now writes `SPEC_SOURCE` with the
   source tag, commit, and manifest SHA-256
@@ -53,6 +68,15 @@ Updated: 2026-12-09 by OpenCode (C14 integration feedback)
 
 ### What is broken or stubbed
 
+- **No live add-nest/switch run.** The plus screen, flock search, custom URL
+  join, registration step, and nest switching were not exercised against a
+  running nest/flock. They are covered by widget and service tests only.
+- **One active gateway.** Only the selected nest holds a gateway and chat
+  worker. Switching tears the old one down and reconnects; inactive rails do not
+  receive live events or unread counts yet.
+- **Known nests cannot be forgotten.** There is no rail context menu or forget
+  action yet. A failed switch leaves the add-nest screen open with the server
+  error.
 - **No live end-to-end run.** The Server tab, typing, and structure refresh were
   not exercised against a running nest RC.2 or a real gateway in this session.
 - **Chat REST 401 refresh remains.** Chat REST calls still do not transparently
@@ -72,6 +96,22 @@ Updated: 2026-12-09 by OpenCode (C14 integration feedback)
 
 ### Traps and environment quirks
 
+- **`nests.known` stores public metadata only.** It is a JSON array of origin +
+  display name. Never add tokens or session records to it; sessions stay in the
+  secret vault.
+- **Known nests are cached in memory.** `AppServices::install_known_nests` runs
+  at startup so `known_nests()` is safe on the GPUI thread. Do not turn it back
+  into a SQLite read from the foreground.
+- **The rail prefers `known_nests`; tests may use `ShellState::nests`.** When the
+  known list is empty the rail falls back to the state's nests, which keeps the
+  keyboard-navigation fixtures working.
+- **Switching stops the old gateway by generation.** `gateway::start` calls
+  `begin_gateway_start`, which stops the stored `GatewayHandle`; the old event
+  loop checks `is_gateway_current` before applying events. Keep that guard.
+- **Join/registration helpers are shared with onboarding.** `connect_nest`,
+  `register`, `search_flocks`, `add_flock`, `ConnectOutcome`, and the search
+  outcome types are `pub(crate)` so the shell can reuse them. Do not duplicate
+  the challenge/verify flow.
 - **`SPEC_SOURCE` is generated by `scripts/sync-spec.sh`.** Do not hand-edit
   it; rerun `make sync-spec` after a new protocol tag.
 - **The protocol contract CI job is pinned to an exact tag.** Update the
@@ -110,12 +150,21 @@ make sync-spec
 
 cargo test -p huginn-api room_channel_crud
 cargo test -p huginn-ui server_settings_create_and_delete_emit_intents
+cargo test -p huginn-ui known_nests
+cargo test -p huginn-ui nest_flow
+cargo test -p huginn-client known_nests_persist
 cargo test -p huginn-client --test docs
 ```
 
 ### Open questions and gaps
 
-- Review C14 against a disposable nest RC.2 before tagging `v0.1.0`.
+- Review C15 against a disposable nest RC.2 and flock before tagging `v0.1.0`.
+- Should the rail allow forgetting a nest, or renaming a saved display name?
+- Should inactive rail entries show unread counts when only one gateway is
+  connected? That likely needs a notification/badge strategy, not another
+  socket.
+- Should switching preserve the old nest's draft and last channel selection per
+  nest instead of the shared cache defaults?
 - Should the Server tab hide when the member lacks `MANAGE_CHANNELS`, or show
   the server's 403? A local permission resolver would improve the UX.
 - Should reordering, topics, NSFW, and slowmode become editable in the Server
@@ -123,7 +172,7 @@ cargo test -p huginn-client --test docs
 - Should chat REST retry once after a token refresh? The gateway already
   refreshes before connecting, but long sessions can outlive the access token.
 - Should resume state persist across restarts?
-- CI still needs C05–C14 on Linux and Windows.
+- CI still needs C05–C15 on Linux and Windows.
 - `member.remove` remains defined but unproduced by the nest; the client handles
   it if a future removal flow emits it.
 
@@ -131,14 +180,15 @@ cargo test -p huginn-client --test docs
 
 | Item | State |
 |---|---|
-| Git repository | `main`, C01–C14 commits; no release tag |
+| Git repository | `main`, C01–C15 commits; no release tag |
 | Protocol snapshot | `1.0.0-rc.2`, `SPEC_SOURCE` recorded |
 | Cargo workspace | complete, 10 crates plus `vendor/xattr` |
 | App window | 1180×760 default, 720×520 minimum; onboarding → shell |
 | Identity / recovery / keychain | implemented and tested |
-| Discovery / flocks / invites | implemented |
+| Discovery / flocks / invites | implemented in onboarding and the shell add-nest screen |
 | Auth / token refresh | login/register/refresh tested; gateway pre-connect refresh |
-| Shell navigation | implemented; rooms/channels and live structure refresh |
+| Shell navigation | implemented; Discord-style rail, channels, add-nest screen |
+| Remembered nests | origin + name persisted; switch re-authenticates and restarts the gateway |
 | Gateway lifecycle | handshake, heartbeat, dispatch order, resume, backoff |
 | SQLite cache | schema v2 plus local settings JSON |
 | Chat UI | virtualized timeline, composer, edit/delete, unread divider |
@@ -159,6 +209,23 @@ cargo test -p huginn-client --test docs
 | Next work | live review, then `v0.1.0` |
 
 ## Session log
+
+### 2026-12-09 — C15 interface and nest discovery
+- Moved both themes to a charcoal/blurple Discord-like palette.
+- Reshaped the nest rail, sidebar header, user panel, channel header, selected
+  channel row, message avatars, and composer.
+- Added the in-shell add-nest screen: URL + invite join, flock search and sort,
+  per-flock health, inline flock add/remove, result cards, and a registration
+  step.
+- Added `KnownNest` persistence (`nests.known`, origin + name only), rail
+  rendering, identity re-authentication on switch, and gateway generation
+  hand-off so the old connection stops.
+- Added `ShellIntent` values for switch/join/register/search/add-flock/
+  remove-flock and shared the onboarding auth/search helpers with the shell.
+- Added model, widget, and service tests; `cargo test --workspace` is 496
+  passed, 0 failed, 1 ignored. `make check` and `make docs-check` are green.
+- The debug binary stayed alive for six seconds with no panic. No live
+  nest/flock/UI interaction was performed.
 
 ### 2026-12-09 — C14 integration feedback
 - Vendored protocol `1.0.0-rc.2`; updated `SPEC_SOURCE`, current docs, and the

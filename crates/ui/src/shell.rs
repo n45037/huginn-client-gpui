@@ -23,6 +23,35 @@
 //! Channel and nest identifiers arrive with the gateway and cache chunks. Until
 //! then selection is index-based and the protocol shapes are not invented here.
 
+use serde::{Deserialize, Serialize};
+
+/// One nest remembered in the shell's server rail.
+///
+/// Only the public origin and display name are stored. Tokens and other secrets
+/// stay in the session vault and are never part of this record.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownNest {
+    /// Canonical nest origin, for example `https://nest.example/`.
+    pub url: String,
+    /// Display name shown by the rail and the add-nest flow.
+    pub name: String,
+}
+
+impl KnownNest {
+    /// Builds a remembered nest.
+    pub fn new(url: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            name: name.into(),
+        }
+    }
+
+    /// Whether two records point at the same origin.
+    pub fn same_origin(&self, url: &str) -> bool {
+        self.url.trim_end_matches('/') == url.trim_end_matches('/')
+    }
+}
+
 /// A summary of the authenticated session shown in the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionProfile {
@@ -902,6 +931,15 @@ mod tests {
         assert_eq!(state.selected_nest_index(), 0);
         assert_eq!(state.selected_channel_index(), Some(0));
         assert!(!state.set_nests(state.nests().to_vec()));
+    }
+
+    #[test]
+    fn known_nests_match_origins_with_optional_trailing_slash() {
+        let nest = KnownNest::new("https://nest.example/", "Nest");
+        assert!(nest.same_origin("https://nest.example"));
+        assert!(nest.same_origin("https://nest.example/"));
+        assert!(!nest.same_origin("https://other.example/"));
+        assert!(KnownNest::new("https://nest.example", "Nest").same_origin(&nest.url));
     }
 
     #[test]

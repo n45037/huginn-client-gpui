@@ -22,14 +22,19 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
 };
 
 use huginn_api::{parse_flock_url, NegotiatedVersions, NestClient};
+use huginn_gateway::GatewayHandle;
 use huginn_identity::{
     Identity, IdentityVault, SecretStore, SessionVault, StoreError, StoredIdentity, StoredSession,
 };
 use huginn_store::Store;
+use huginn_ui::KnownNest;
 use tokio::runtime::Runtime;
 
 use crate::{
@@ -45,6 +50,9 @@ pub const CACHE_FILE_NAME: &str = "cache.sqlite";
 
 /// Local setting key holding the configured flock URLs as a JSON array.
 pub const DISCOVERY_FLOCKS_KEY: &str = "discovery.flocks";
+
+/// Local setting key holding remembered nest origins and display names.
+pub const KNOWN_NESTS_KEY: &str = "nests.known";
 
 /// A nest the onboarding flow has discovered and is about to register with.
 #[derive(Clone)]
@@ -120,7 +128,11 @@ pub struct AppServices {
     vault_path: PathBuf,
     cache: Arc<Store>,
     current_nest: Mutex<Option<ConnectedNest>>,
+    active_nest_url: Mutex<Option<String>>,
+    known_nests: Mutex<Vec<KnownNest>>,
     discovery_flocks: Mutex<Vec<String>>,
+    gateway_generation: AtomicU64,
+    gateway_handle: Mutex<Option<GatewayHandle>>,
     gif: Mutex<GifConfig>,
     voice: Mutex<VoiceConfig>,
     video: Mutex<VideoConfig>,
@@ -153,7 +165,11 @@ impl AppServices {
             vault_path: data_dir.as_ref().join(VAULT_FILE_NAME),
             cache,
             current_nest: Mutex::new(None),
+            active_nest_url: Mutex::new(None),
+            known_nests: Mutex::new(Vec::new()),
             discovery_flocks: Mutex::new(Vec::new()),
+            gateway_generation: AtomicU64::new(0),
+            gateway_handle: Mutex::new(None),
             gif: Mutex::new(GifConfig::default()),
             voice: Mutex::new(VoiceConfig::default()),
             video: Mutex::new(VideoConfig::default()),
@@ -298,19 +314,113 @@ impl AppServices {
         Ok(record)
     }
 
-    /// Loads the last session.
+    /// Loads the last session and records its origin as the active nest.
     pub fn load_session(&self) -> Result<Option<StoredSession>, StoreError> {
-        self.sessions.load()
+        let session = self.sessions.load()?;
+        if let Ok(mut active) = self.active_nest_url.lock() {
+            *active = session.as_ref().map(|session| session.nest_url.clone());
+        }
+        Ok(session)
     }
 
-    /// Saves a session.
+    /// Saves a session and records its origin as the active nest.
     pub fn save_session(&self, session: &StoredSession) -> Result<(), StoreError> {
-        self.sessions.save(session)
+        self.sessions.save(session)?;
+        if let Ok(mut active) = self.active_nest_url.lock() {
+            *active = Some(session.nest_url.clone());
+        }
+        Ok(())
     }
 
     /// Removes the saved session.
     pub fn clear_session(&self) -> Result<(), StoreError> {
-        self.sessions.clear()
+        self.sessions.clear()?;
+        if let Ok(mut active) = self.active_nest_url.lock() {
+            *active = None;
+        }
+        Ok(())
+    }
+
+    /// Origin of the nest the saved session belongs to.
+    pub fn active_nest_url(&self) -> Option<String> {
+        self.active_nest_url.lock().ok()?.clone()
+    }
+
+    /// Loads remembered nests into memory for foreground reads.
+    pub fn install_known_nests(&self) -> Result<(), huginn_store::StoreError> {
+        let nests = match self.cache.setting(KNOWN_NESTS_KEY)? {
+            Some(raw) => serde_json::from_str::<Vec<KnownNest>>(&raw).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        *self
+            .known_nests
+            .lock()
+            .map_err(|_| huginn_store::StoreError::Lock)? = nests;
+        Ok(())
+    }
+
+    /// Remembers a nest in the rail, replacing an entry with the same origin.
+    ///
+    /// Only the public origin and display name are persisted.
+    pub fn remember_nest(&self, url: &str, name: &str) -> Result<(), String> {
+        let url = url.trim();
+        let name = name.trim();
+        if url.is_empty() || name.is_empty() {
+            return Err("A nest needs a URL and a display name.".to_owned());
+        }
+        let mut nests = self
+            .known_nests
+            .lock()
+            .map_err(|_| "The nest list is unavailable.".to_owned())?;
+        let existing = nests.iter().position(|nest| nest.same_origin(url));
+        let entry = KnownNest::new(url, name);
+        if let Some(index) = existing {
+            nests[index] = entry;
+        } else {
+            nests.push(entry);
+        }
+        let encoded = serde_json::to_string(&*nests)
+            .map_err(|error| format!("Could not encode the nest list: {error}"))?;
+        self.cache
+            .set_setting(KNOWN_NESTS_KEY, &encoded)
+            .map_err(|error| format!("Could not save the nest list: {error}"))
+    }
+
+    /// Nests remembered in the rail, in insertion order.
+    pub fn known_nests(&self) -> Vec<KnownNest> {
+        self.known_nests
+            .lock()
+            .map(|nests| nests.clone())
+            .unwrap_or_default()
+    }
+
+    /// Stops the running gateway, if any, and invalidates its generation.
+    pub fn begin_gateway_start(&self) -> u64 {
+        let generation = self.gateway_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Ok(mut handle) = self.gateway_handle.lock() {
+            if let Some(handle) = handle.take() {
+                handle.stop();
+            }
+        }
+        generation
+    }
+
+    /// Whether a gateway generation is still the newest one.
+    pub fn is_gateway_current(&self, generation: u64) -> bool {
+        self.gateway_generation.load(Ordering::SeqCst) == generation
+    }
+
+    /// Stores the live gateway handle for a generation.
+    pub fn set_gateway_handle(&self, generation: u64, handle: GatewayHandle) {
+        if !self.is_gateway_current(generation) {
+            handle.stop();
+            return;
+        }
+        if let Ok(mut slot) = self.gateway_handle.lock() {
+            if let Some(previous) = slot.replace(handle) {
+                previous.stop();
+            }
+        }
     }
 
     /// Remembers the nest a registration is pending for.
@@ -491,6 +601,43 @@ mod tests {
             services.discovery_flocks(),
             vec!["https://late.example.test/".to_owned()]
         );
+    }
+
+    #[test]
+    fn known_nests_persist_and_dedupe_by_origin() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        {
+            let services = AppServices::new(directory.path()).expect("services");
+            services.install_known_nests().expect("install");
+            services
+                .remember_nest("https://nest.example/", "Nest One")
+                .expect("remember");
+            services
+                .remember_nest("https://nest.example", "Nest One Renamed")
+                .expect("replace");
+            services
+                .remember_nest("https://other.example/", "Other")
+                .expect("remember other");
+            assert_eq!(services.known_nests().len(), 2);
+            assert_eq!(services.known_nests()[0].name, "Nest One Renamed");
+            assert!(services.remember_nest("", "Nope").is_err());
+        }
+        {
+            let services = AppServices::new(directory.path()).expect("reopen");
+            assert!(services.known_nests().is_empty());
+            services.install_known_nests().expect("install again");
+            let nests = services.known_nests();
+            assert_eq!(nests.len(), 2);
+            assert!(nests[0].same_origin("https://nest.example/"));
+            assert_eq!(nests[0].name, "Nest One Renamed");
+            assert_eq!(nests[1].name, "Other");
+            let raw = services
+                .cache()
+                .setting(KNOWN_NESTS_KEY)
+                .expect("setting")
+                .expect("stored");
+            assert!(!raw.contains("token"));
+        }
     }
 
     #[test]

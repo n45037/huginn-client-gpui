@@ -23,14 +23,14 @@
 use std::{sync::Arc, time::Instant};
 
 use gpui::{App, Entity, Timer};
-use huginn_api::{NestClient, Timestamp};
+use huginn_api::{NegotiatedVersions, NestClient, Timestamp};
 use huginn_audio::AudioDeviceKind;
 use huginn_gateway::{GatewayConfig, GatewayEvent, GatewayStatus};
 use huginn_gif::{GifClient, GifProvider, GifRequest};
 use huginn_identity::StoredSession;
 use huginn_ui::{
-    AboutInfo, ChatStatus, ConnectionState, DeviceChoice, GifTab, ShellIntent, ShellStatus,
-    ShellView, VoiceSessionView,
+    AboutInfo, ChatStatus, ConnectionState, DeviceChoice, FlockHealth, GifTab, SessionProfile,
+    ShellIntent, ShellStatus, ShellView, VoiceSessionView,
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::mpsc;
@@ -39,6 +39,7 @@ use tracing::{debug, info, warn};
 use crate::{
     chat::{self, ChatBootstrap, ChatCommand, ChatUpdate},
     notifications::NotificationMessage,
+    onboarding,
     services::AppServices,
     settings,
     voice::{self, VoiceBootstrap, VoiceCommand, VoiceUpdate},
@@ -53,10 +54,16 @@ struct GatewayBootstrap {
 
 /// Starts the gateway and chat worker after the shell opens.
 pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App) {
+    let generation = services.begin_gateway_start();
     let gif_config = services.gif_config();
     let gif_provider = GifProvider::parse(&gif_config.provider);
+    let known_nests = services.known_nests();
+    let active_nest = services.active_nest_url();
+    let flocks = services.discovery_flocks();
     shell.update(cx, |view, cx| {
         view.set_connection(ConnectionState::Connecting, cx);
+        view.set_known_nests(known_nests, active_nest, cx);
+        view.set_discovery_flocks(flocks, cx);
         view.set_gif_autoplay(gif_config.autoplay);
         if let Some(provider) = gif_provider {
             view.set_gif_search_placeholder(provider.search_placeholder(), cx);
@@ -70,13 +77,14 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
 
     let weak = shell.downgrade();
     let gif_weak = weak.clone();
+    let nest_weak = weak.clone();
     let gif_services = services.clone();
     let settings_services = services.clone();
     let intent_tx = chat_tx.clone();
     let intent_voice = voice_tx.clone();
     let settings_voice = intent_voice.clone();
     shell.update(cx, |view, _| {
-        view.set_intent_handler(move |intent, _window, cx| match intent {
+        view.set_intent_handler(move |intent, window, cx| match intent {
             ShellIntent::GifSearch { tab, query, cursor } => {
                 start_gif_search(
                     gif_services.clone(),
@@ -125,6 +133,155 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
                     camera_device,
                     screen_source,
                 });
+            }
+            ShellIntent::SearchFlocks { query, sort } => {
+                let services = settings_services.clone();
+                let weak = nest_weak.clone();
+                cx.spawn(async move |_this, cx| {
+                    let worker = services.clone();
+                    let result = services
+                        .runtime()
+                        .spawn(async move {
+                            onboarding::search_flocks(worker, query, Vec::new(), Vec::new(), sort)
+                                .await
+                        })
+                        .await;
+                    match flatten(result) {
+                        Ok(outcome) => {
+                            let all_failed = !outcome.flocks.is_empty()
+                                && outcome.flocks.iter().all(|flock| flock.health.is_failed());
+                            let _ = weak.update(cx, |view, cx| {
+                                for flock in outcome.flocks {
+                                    view.set_discovery_flock(
+                                        &flock.url,
+                                        flock.name.as_deref(),
+                                        flock.health,
+                                        cx,
+                                    );
+                                }
+                                if all_failed {
+                                    view.fail_nest_discovery(
+                                        "Every configured flock failed. Check the URLs, \
+                                         or connect directly to a nest.",
+                                        cx,
+                                    );
+                                } else {
+                                    view.set_discovery_results(outcome.results, cx);
+                                }
+                            });
+                        }
+                        Err(message) => {
+                            let _ =
+                                weak.update(cx, |view, cx| view.fail_nest_discovery(message, cx));
+                        }
+                    }
+                })
+                .detach();
+            }
+            ShellIntent::AddFlock { url } => {
+                let services = settings_services.clone();
+                let weak = nest_weak.clone();
+                cx.spawn(async move |_this, cx| {
+                    let worker = services.clone();
+                    let result = services
+                        .runtime()
+                        .spawn(async move { onboarding::add_flock(worker, url).await })
+                        .await;
+                    match flatten(result) {
+                        Ok((url, name)) => {
+                            let flocks = services.discovery_flocks();
+                            let _ = weak.update(cx, |view, cx| {
+                                view.set_discovery_flocks(flocks, cx);
+                                view.set_discovery_flock(&url, Some(&name), FlockHealth::Ready, cx);
+                            });
+                        }
+                        Err(message) => {
+                            let _ =
+                                weak.update(cx, |view, cx| view.fail_nest_discovery(message, cx));
+                        }
+                    }
+                })
+                .detach();
+            }
+            ShellIntent::RemoveFlock { url } => {
+                let services = settings_services.clone();
+                let weak = nest_weak.clone();
+                cx.spawn(async move |_this, cx| {
+                    let worker = services.clone();
+                    let result = services
+                        .runtime()
+                        .spawn_blocking(move || worker.remove_discovery_flock(&url))
+                        .await;
+                    match flatten(result) {
+                        Ok(_) => {
+                            let flocks = services.discovery_flocks();
+                            let _ = weak.update(cx, |view, cx| {
+                                view.set_discovery_flocks(flocks, cx);
+                            });
+                        }
+                        Err(message) => {
+                            let flocks = services.discovery_flocks();
+                            let _ = weak.update(cx, |view, cx| {
+                                view.set_discovery_flocks(flocks, cx);
+                                view.fail_nest_discovery(message, cx);
+                            });
+                        }
+                    }
+                })
+                .detach();
+            }
+            ShellIntent::JoinNest { url, invite_code } => {
+                let services = settings_services.clone();
+                let weak = nest_weak.clone();
+                let handle = window.window_handle();
+                cx.spawn(async move |_this, cx| {
+                    let worker = services.clone();
+                    let result = services
+                        .runtime()
+                        .spawn(
+                            async move { onboarding::connect_nest(worker, url, invite_code).await },
+                        )
+                        .await;
+                    apply_nest_auth(cx, handle, weak, services, result);
+                })
+                .detach();
+            }
+            ShellIntent::SwitchNest { url, .. } => {
+                let services = settings_services.clone();
+                let weak = nest_weak.clone();
+                let handle = window.window_handle();
+                cx.spawn(async move |_this, cx| {
+                    let worker = services.clone();
+                    let result =
+                        services
+                            .runtime()
+                            .spawn(async move {
+                                onboarding::connect_nest(worker, url, String::new()).await
+                            })
+                            .await;
+                    apply_nest_auth(cx, handle, weak, services, result);
+                })
+                .detach();
+            }
+            ShellIntent::RegisterNest {
+                username,
+                display_name,
+                invite_code,
+            } => {
+                let services = settings_services.clone();
+                let weak = nest_weak.clone();
+                let handle = window.window_handle();
+                cx.spawn(async move |_this, cx| {
+                    let worker = services.clone();
+                    let result = services
+                        .runtime()
+                        .spawn(async move {
+                            onboarding::register(worker, username, display_name, invite_code).await
+                        })
+                        .await;
+                    apply_nest_auth(cx, handle, weak, services, result);
+                })
+                .detach();
             }
             ShellIntent::SaveSettings(values) => {
                 let services = settings_services.clone();
@@ -299,13 +456,18 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
         let bootstrap = match flatten(bootstrap) {
             Ok(bootstrap) => bootstrap,
             Err(message) => {
-                let _ = weak.update(cx, |view, cx| {
-                    view.set_connection(ConnectionState::Offline, cx);
-                    view.set_status(ShellStatus::error(message), cx);
-                });
+                if services.is_gateway_current(generation) {
+                    let _ = weak.update(cx, |view, cx| {
+                        view.set_connection(ConnectionState::Offline, cx);
+                        view.set_status(ShellStatus::error(message), cx);
+                    });
+                }
                 return;
             }
         };
+        if !services.is_gateway_current(generation) {
+            return;
+        }
 
         let voice_enabled = bootstrap.voice_enabled;
         let video_enabled = bootstrap.video_enabled;
@@ -337,13 +499,20 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
             match huginn_gateway::start(bootstrap.config, services.runtime().handle()) {
                 Ok(pair) => pair,
                 Err(error) => {
-                    let _ = weak.update(cx, |view, cx| {
-                        view.set_connection(ConnectionState::Offline, cx);
-                        view.set_status(ShellStatus::error(error.user_message()), cx);
-                    });
+                    if services.is_gateway_current(generation) {
+                        let _ = weak.update(cx, |view, cx| {
+                            view.set_connection(ConnectionState::Offline, cx);
+                            view.set_status(ShellStatus::error(error.user_message()), cx);
+                        });
+                    }
                     return;
                 }
             };
+        if !services.is_gateway_current(generation) {
+            handle.stop();
+            return;
+        }
+        services.set_gateway_handle(generation, handle.clone());
 
         voice::spawn(
             services.runtime().handle(),
@@ -362,6 +531,10 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
         );
 
         while let Some(event) = events.recv().await {
+            if !services.is_gateway_current(generation) {
+                handle.stop();
+                break;
+            }
             let alive = weak
                 .update(cx, |view, cx| {
                     apply_event(view, &event, &chat_tx, &voice_tx, cx)
@@ -374,6 +547,58 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
         }
     })
     .detach();
+}
+
+fn apply_nest_auth(
+    cx: &mut gpui::AsyncApp,
+    window: gpui::AnyWindowHandle,
+    weak: gpui::WeakEntity<ShellView>,
+    services: Arc<AppServices>,
+    result: Result<Result<onboarding::ConnectOutcome, String>, tokio::task::JoinError>,
+) {
+    match flatten(result) {
+        Ok(onboarding::ConnectOutcome::Authenticated {
+            display,
+            nest,
+            versions,
+        }) => open_shell_for_nest(cx, window, services, display, nest, versions),
+        Ok(onboarding::ConnectOutcome::RegistrationRequired { nest, versions }) => {
+            let versions = onboarding::versions_text(versions);
+            let _ = weak.update(cx, |view, cx| {
+                view.show_nest_registration(nest, versions, cx);
+            });
+        }
+        Err(message) => {
+            let _ = weak.update(cx, |view, cx| view.fail_nest_join(message, cx));
+        }
+    }
+}
+
+fn open_shell_for_nest(
+    cx: &mut gpui::AsyncApp,
+    window: gpui::AnyWindowHandle,
+    services: Arc<AppServices>,
+    display: String,
+    nest: String,
+    versions: NegotiatedVersions,
+) {
+    let profile = SessionProfile::new(display, nest, onboarding::versions_text(versions));
+    let known_nests = services.known_nests();
+    let active_nest = services.active_nest_url();
+    let gateway_services = services.clone();
+    let result = window.update(cx, move |_, window, cx| {
+        let shell = window.replace_root(cx, move |_, cx| {
+            let mut view = ShellView::from_profile(profile, ConnectionState::Offline, cx);
+            view.set_known_nests(known_nests, active_nest, cx);
+            view
+        });
+        let focus = shell.read(cx).focus_handle().clone();
+        window.focus(&focus);
+        start(gateway_services, shell, cx);
+    });
+    if let Err(error) = result {
+        warn!(%error, "could not open the switched nest");
+    }
 }
 
 fn apply_event(
@@ -765,6 +990,12 @@ fn chat_command(intent: ShellIntent) -> Option<ChatCommand> {
         | ShellIntent::UpdateVoice { .. }
         | ShellIntent::SetVoiceVolume { .. }
         | ShellIntent::UpdateVideo { .. }
+        | ShellIntent::SwitchNest { .. }
+        | ShellIntent::JoinNest { .. }
+        | ShellIntent::RegisterNest { .. }
+        | ShellIntent::SearchFlocks { .. }
+        | ShellIntent::AddFlock { .. }
+        | ShellIntent::RemoveFlock { .. }
         | ShellIntent::SaveSettings(_)
         | ShellIntent::LoadSettingsDevices => None,
         ShellIntent::EditMessage {
@@ -1381,5 +1612,34 @@ mod tests {
         .is_none());
         assert!(chat_command(ShellIntent::SaveSettings(Box::default())).is_none());
         assert!(chat_command(ShellIntent::LoadSettingsDevices).is_none());
+        assert!(chat_command(ShellIntent::SwitchNest {
+            url: "https://nest.example/".to_owned(),
+            name: "Nest".to_owned(),
+        })
+        .is_none());
+        assert!(chat_command(ShellIntent::JoinNest {
+            url: "https://nest.example/".to_owned(),
+            invite_code: String::new(),
+        })
+        .is_none());
+        assert!(chat_command(ShellIntent::RegisterNest {
+            username: "ada".to_owned(),
+            display_name: String::new(),
+            invite_code: String::new(),
+        })
+        .is_none());
+        assert!(chat_command(ShellIntent::SearchFlocks {
+            query: String::new(),
+            sort: huginn_ui::DiscoverySort::Name,
+        })
+        .is_none());
+        assert!(chat_command(ShellIntent::AddFlock {
+            url: "https://flock.example/".to_owned(),
+        })
+        .is_none());
+        assert!(chat_command(ShellIntent::RemoveFlock {
+            url: "https://flock.example/".to_owned(),
+        })
+        .is_none());
     }
 }

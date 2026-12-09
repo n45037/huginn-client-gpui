@@ -332,9 +332,10 @@ rollback.
   rendering, network, or database access.
 - `views::onboarding` — welcome, recovery phrase, confirmation, vault
   passphrase, nest URL, registration, working, and signed-in states.
-- `views::shell` — nest rail, room/channel sidebar, main pane, user panel,
-  member column, connection banner, and responsive layout. It also owns the
-  GPUI keyboard actions and their bindings.
+- `views::shell` — remembered-nest rail, room/channel sidebar, main pane, user
+  panel, member column, connection banner, and responsive layout. It also owns
+  the add-nest screen (URL join, flock discovery, registration), the GPUI
+  keyboard actions, and their bindings.
 - `root` — the static C01 foundation view. The app no longer uses it; removing
   it is deferred.
 

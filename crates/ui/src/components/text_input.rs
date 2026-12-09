@@ -207,6 +207,7 @@ pub struct TextInput {
     buffer: TextBuffer,
     placeholder: SharedString,
     masked: bool,
+    bare: bool,
     on_submit: Option<SubmitHandler>,
     on_change: Option<ChangeHandler>,
 }
@@ -222,9 +223,18 @@ impl TextInput {
             buffer: TextBuffer::new(),
             placeholder: placeholder.into(),
             masked: false,
+            bare: false,
             on_submit: None,
             on_change: None,
         }
+    }
+
+    /// Draws the input without its own border or background.
+    ///
+    /// This is used inside composite controls such as the chat composer.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
     }
 
     /// Calls the handler when Enter is pressed (without Shift).
@@ -408,6 +418,7 @@ impl Render for TextInput {
                 .child(self.buffer.after_caret(self.masked))
         };
 
+        let bare = self.bare;
         div()
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
@@ -417,12 +428,21 @@ impl Render for TextInput {
             .items_center()
             .h(px(36.0))
             .w_full()
-            .px_3()
+            .when(bare, |element| element.px_1())
+            .when(!bare, |element| element.px_3())
             .rounded_lg()
             .border_1()
-            .border_color(border)
-            .bg(theme.elevated)
-            .when(focused, |element| element.shadow_sm())
+            .border_color(if bare {
+                gpui::rgba(0x0000_0000)
+            } else {
+                border
+            })
+            .bg(if bare {
+                gpui::rgba(0x0000_0000)
+            } else {
+                theme.elevated
+            })
+            .when(focused && !bare, |element| element.shadow_sm())
             .overflow_hidden()
             .whitespace_nowrap()
             .text_sm()

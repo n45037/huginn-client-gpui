@@ -10,13 +10,15 @@ implements that contract; it does not define it.
 
 ## Status
 
-C14 (Integration feedback) is complete against protocol `1.0.0-rc.2`. The
-repository builds a Cargo workspace and provides Ed25519 identities, a 24-word
-BIP39 recovery phrase, keychain and encrypted-file storage, nest and flock
-discovery, version negotiation, challenge-response login/registration, token
-storage and refresh, the gateway client, a SQLite cache with an offline outbox,
-chat, members, presence, typing sends and display, room/channel management in
-the Server settings tab, room/channel event application, attachments,
+C15 (Interface and nest discovery) is complete against protocol `1.0.0-rc.2`.
+The repository builds a Cargo workspace and provides Ed25519 identities, a
+24-word BIP39 recovery phrase, keychain and encrypted-file storage, nest and
+flock discovery, version negotiation, challenge-response login/registration,
+token storage and refresh, a remembered-nest rail with identity-based nest
+switching and an in-shell add-nest screen, the gateway client, a SQLite cache
+with an offline outbox, chat, members, presence, typing sends and display,
+room/channel management in the Server settings tab, room/channel event
+application, attachments,
 reactions, safe links, client-side GIF search with Klipy (default) and Giphy
 (fallback), WebRTC voice with Opus capture/playback, camera/screen video with
 pure-Rust VP8 encode/decode, a persisted settings pane, desktop notifications,

@@ -42,10 +42,15 @@ use crate::{
         connection_banner::ConnectionBanner,
         icon_button::IconButton,
         text_input::TextInput,
+        tooltip::Tooltip,
     },
+    discovery::{DiscoveryResult, DiscoverySort, DiscoveryState, DiscoveryStatus, FlockHealth},
     members::{MemberProfile, MembersState, Presence, RoleInfo},
     settings::{AboutInfo, AccountInfo, DeviceChoice, SettingsModel, SettingsTab, SettingsValues},
-    shell::{ChannelKind, ConnectionState, SessionProfile, ShellLayout, ShellState, ShellStatus},
+    shell::{
+        ChannelKind, ConnectionState, KnownNest, SessionProfile, ShellLayout, ShellState,
+        ShellStatus,
+    },
     theme::{active_theme, Theme},
     video::{CameraChoice, ScreenChoice, VideoModel, VideoStatus},
     voice::{VoiceModel, VoiceParticipant, VoiceStatus},
@@ -160,6 +165,46 @@ pub enum ShellIntent {
     DeleteChannel {
         /// Channel ID.
         channel_id: String,
+    },
+    /// Open another remembered nest with the portable identity.
+    SwitchNest {
+        /// Canonical nest origin.
+        url: String,
+        /// Display name used in the progress screen.
+        name: String,
+    },
+    /// Join or sign in to a nest entered by URL.
+    JoinNest {
+        /// Canonical parent origin.
+        url: String,
+        /// Optional invite code.
+        invite_code: String,
+    },
+    /// Create an account on the pending nest.
+    RegisterNest {
+        /// Requested username.
+        username: String,
+        /// Optional display name.
+        display_name: String,
+        /// Optional invite code.
+        invite_code: String,
+    },
+    /// Search every configured flock for public nests.
+    SearchFlocks {
+        /// Case-insensitive text query.
+        query: String,
+        /// Result ordering.
+        sort: DiscoverySort,
+    },
+    /// Validate and persist one flock URL.
+    AddFlock {
+        /// User-entered flock URL.
+        url: String,
+    },
+    /// Remove one configured flock.
+    RemoveFlock {
+        /// Flock URL.
+        url: String,
     },
     /// Persist and apply the settings pane values.
     SaveSettings(Box<SettingsValues>),
@@ -343,6 +388,30 @@ pub fn bind_shell_keys(cx: &mut App) {
     ]);
 }
 
+/// The add-nest screen shown in the main pane.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum NestFlow {
+    /// The chat or another pane is showing.
+    #[default]
+    Closed,
+    /// Discovery, URL join, and flock management.
+    Add,
+    /// A network operation is in flight.
+    Working(String),
+    /// The identity is new on the pending nest.
+    Register { nest: String, versions: String },
+}
+
+impl NestFlow {
+    fn is_closed(&self) -> bool {
+        matches!(self, Self::Closed)
+    }
+
+    fn is_working(&self) -> bool {
+        matches!(self, Self::Working(_))
+    }
+}
+
 /// The main community window shown after onboarding.
 pub struct ShellView {
     state: ShellState,
@@ -355,6 +424,17 @@ pub struct ShellView {
     settings_api_key: gpui::Entity<TextInput>,
     room_name_input: gpui::Entity<TextInput>,
     channel_name_input: gpui::Entity<TextInput>,
+    nest_search_input: gpui::Entity<TextInput>,
+    nest_flock_input: gpui::Entity<TextInput>,
+    nest_url_input: gpui::Entity<TextInput>,
+    nest_invite_input: gpui::Entity<TextInput>,
+    nest_username_input: gpui::Entity<TextInput>,
+    nest_display_input: gpui::Entity<TextInput>,
+    discovery: DiscoveryState,
+    known_nests: Vec<KnownNest>,
+    active_nest_url: Option<String>,
+    nest_flow: NestFlow,
+    nest_error: Option<SharedString>,
     selected_member: Option<String>,
     hovered_message: Option<String>,
     typing: HashMap<String, Vec<String>>,
@@ -375,6 +455,7 @@ impl ShellView {
         let typing_this = cx.weak_entity();
         let composer = cx.new(|cx| {
             TextInput::new("Message", cx)
+                .bare()
                 .max_chars(4000)
                 .on_submit(move |text, window, cx| {
                     this.update(cx, |view, cx| view.submit_composer(text, window, cx))
@@ -410,6 +491,21 @@ impl ShellView {
         });
         let room_name_input = cx.new(|cx| TextInput::new("New room name", cx).max_chars(100));
         let channel_name_input = cx.new(|cx| TextInput::new("New channel name", cx).max_chars(100));
+        let nest_search_input =
+            cx.new(|cx| TextInput::new("Search public nests", cx).max_chars(200));
+        let nest_flock_input =
+            cx.new(|cx| TextInput::new("https://flock.example", cx).max_chars(2048));
+        let nest_url_input =
+            cx.new(|cx| TextInput::new("https://nest.example", cx).max_chars(2048));
+        let nest_invite_input =
+            cx.new(|cx| TextInput::new("Invite code (optional)", cx).max_chars(128));
+        let nest_username_input = cx.new(|cx| {
+            TextInput::new("username", cx)
+                .max_chars(32)
+                .lowercase_ascii()
+        });
+        let nest_display_input =
+            cx.new(|cx| TextInput::new("Display name (optional)", cx).max_chars(64));
         Self {
             state,
             focus_handle: cx.focus_handle(),
@@ -425,6 +521,17 @@ impl ShellView {
             settings_api_key,
             room_name_input,
             channel_name_input,
+            nest_search_input,
+            nest_flock_input,
+            nest_url_input,
+            nest_invite_input,
+            nest_username_input,
+            nest_display_input,
+            discovery: DiscoveryState::new(),
+            known_nests: Vec::new(),
+            active_nest_url: None,
+            nest_flow: NestFlow::Closed,
+            nest_error: None,
             selected_member: None,
             hovered_message: None,
             typing: HashMap::new(),
@@ -570,6 +677,12 @@ impl ShellView {
     pub fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
         if self.settings.is_open() {
             self.settings.close();
+        } else if !self.nest_flow.is_closed() {
+            if self.nest_flow.is_working() {
+                return;
+            }
+            self.nest_flow = NestFlow::Closed;
+            self.nest_error = None;
         } else if self.chat.lightbox().is_some() {
             self.chat.close_lightbox();
         } else if self.chat.gif().is_open() {
@@ -587,6 +700,312 @@ impl ShellView {
         cx: &mut Context<Self>,
     ) -> Self {
         Self::new(ShellState::from_profile(profile, connection), cx)
+    }
+
+    /// Nests remembered in the server rail.
+    pub fn known_nests(&self) -> &[KnownNest] {
+        &self.known_nests
+    }
+
+    /// Origin of the active nest, when the app supplied one.
+    pub fn active_nest_url(&self) -> Option<&str> {
+        self.active_nest_url.as_deref()
+    }
+
+    /// Replaces the remembered rail entries and marks the active origin.
+    pub fn set_known_nests(
+        &mut self,
+        mut nests: Vec<KnownNest>,
+        active_url: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(url) = active_url.as_ref() {
+            if !url.trim().is_empty() && !nests.iter().any(|nest| nest.same_origin(url)) {
+                nests.insert(
+                    0,
+                    KnownNest::new(url.clone(), self.state.profile().nest.clone()),
+                );
+            }
+        }
+        let active = active_url
+            .filter(|url| nests.iter().any(|nest| nest.same_origin(url)))
+            .or_else(|| {
+                nests
+                    .iter()
+                    .find(|nest| nest.name == self.state.profile().nest)
+                    .map(|nest| nest.url.clone())
+            })
+            .or_else(|| nests.first().map(|nest| nest.url.clone()));
+        self.known_nests = nests;
+        self.active_nest_url = active;
+        cx.notify();
+    }
+
+    /// The configured flock discovery state.
+    pub fn discovery(&self) -> &DiscoveryState {
+        &self.discovery
+    }
+
+    /// Whether the add-nest screen is open.
+    pub fn nest_flow_open(&self) -> bool {
+        !self.nest_flow.is_closed()
+    }
+
+    /// Replaces configured flock URLs without starting a search.
+    pub fn set_discovery_flocks(&mut self, flocks: Vec<String>, cx: &mut Context<Self>) {
+        self.discovery.set_flock_urls(flocks);
+        cx.notify();
+    }
+
+    /// Replaces the merged flock results and returns to the add screen.
+    pub fn set_discovery_results(&mut self, results: Vec<DiscoveryResult>, cx: &mut Context<Self>) {
+        self.discovery.set_results(results);
+        self.nest_flow = NestFlow::Add;
+        self.nest_error = None;
+        cx.notify();
+    }
+
+    /// Shows a discovery search in progress.
+    pub fn begin_discovery_search(&mut self, cx: &mut Context<Self>) {
+        self.discovery.begin_search();
+        self.nest_flow = NestFlow::Add;
+        self.nest_error = None;
+        cx.notify();
+    }
+
+    /// Shows a discovery failure while keeping the add screen usable.
+    pub fn fail_nest_discovery(
+        &mut self,
+        message: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let message = message.into();
+        self.discovery.fail_search(message.to_string());
+        self.nest_flow = NestFlow::Add;
+        self.nest_error = Some(message);
+        cx.notify();
+    }
+
+    /// Updates one flock's display name and health.
+    pub fn set_discovery_flock(
+        &mut self,
+        url: &str,
+        name: Option<&str>,
+        health: FlockHealth,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(name) = name {
+            self.discovery.set_flock_name(url, name);
+        }
+        self.discovery.set_flock_health(url, health);
+        cx.notify();
+    }
+
+    /// Opens the add-nest screen and starts a flock search when possible.
+    pub fn open_nest_flow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.close();
+        self.nest_flow = NestFlow::Add;
+        self.nest_error = None;
+        for input in [
+            &self.nest_url_input,
+            &self.nest_invite_input,
+            &self.nest_username_input,
+            &self.nest_display_input,
+        ] {
+            input.update(cx, |input, cx| input.clear(cx));
+        }
+        if self.discovery.has_flocks() {
+            self.nest_search_input
+                .update(cx, |input, _| input.focus(window));
+            self.search_nest_discovery(window, cx);
+        } else {
+            self.nest_url_input
+                .update(cx, |input, _| input.focus(window));
+            cx.notify();
+        }
+    }
+
+    /// Closes the add-nest screen unless a join is still in flight.
+    pub fn close_nest_flow(&mut self, cx: &mut Context<Self>) {
+        if self.nest_flow.is_working() {
+            return;
+        }
+        self.nest_flow = NestFlow::Closed;
+        self.nest_error = None;
+        cx.notify();
+    }
+
+    /// Returns from registration to the add screen, or closes it.
+    pub fn nest_flow_back(&mut self, cx: &mut Context<Self>) {
+        match self.nest_flow {
+            NestFlow::Register { .. } => {
+                self.nest_flow = NestFlow::Add;
+                self.nest_error = None;
+            }
+            NestFlow::Add => {
+                self.nest_flow = NestFlow::Closed;
+                self.nest_error = None;
+            }
+            NestFlow::Working(_) | NestFlow::Closed => return,
+        }
+        cx.notify();
+    }
+
+    /// Runs a flock search using the current query and sort order.
+    pub fn search_nest_discovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.nest_search_input.read(cx).value().trim().to_owned();
+        let sort = self.discovery.sort();
+        self.discovery.begin_search();
+        self.nest_flow = NestFlow::Add;
+        self.nest_error = None;
+        self.emit(ShellIntent::SearchFlocks { query, sort }, window, cx);
+        cx.notify();
+    }
+
+    /// Selects a discovery sort order and refreshes the results.
+    pub fn select_nest_sort(
+        &mut self,
+        sort: DiscoverySort,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.discovery.set_sort(sort);
+        self.search_nest_discovery(window, cx);
+    }
+
+    /// Validates and persists one flock URL.
+    pub fn submit_nest_flock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let url = self.nest_flock_input.read(cx).value().trim().to_owned();
+        if url.is_empty() {
+            self.nest_error = Some("Enter a flock URL.".into());
+            cx.notify();
+            return;
+        }
+        self.nest_error = None;
+        self.emit(ShellIntent::AddFlock { url }, window, cx);
+        cx.notify();
+    }
+
+    /// Removes one configured flock and its current results.
+    pub fn remove_nest_flock(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.discovery.remove_flock(url);
+        self.discovery.remove_flock_results(url);
+        self.emit(
+            ShellIntent::RemoveFlock {
+                url: url.to_owned(),
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Connects to the URL in the add-nest form.
+    pub fn submit_nest_join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let url = self.nest_url_input.read(cx).value().trim().to_owned();
+        if url.is_empty() {
+            self.nest_error = Some("Enter a nest URL.".into());
+            cx.notify();
+            return;
+        }
+        let invite_code = self.nest_invite_input.read(cx).value().trim().to_owned();
+        self.nest_flow = NestFlow::Working("Connecting to the nest…".to_owned());
+        self.nest_error = None;
+        self.emit(ShellIntent::JoinNest { url, invite_code }, window, cx);
+        cx.notify();
+    }
+
+    /// Joins the nest behind one discovery result.
+    pub fn select_nest_result(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.discovery.select(index) {
+            return;
+        }
+        let Some(result) = self.discovery.selected_result().cloned() else {
+            return;
+        };
+        self.nest_url_input
+            .update(cx, |input, cx| input.set_value(result.url, cx));
+        self.submit_nest_join(window, cx);
+    }
+
+    /// Creates an account on the pending nest.
+    pub fn submit_nest_registration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let username = self.nest_username_input.read(cx).value().trim().to_owned();
+        if username.is_empty() {
+            self.nest_error = Some("Choose a username.".into());
+            cx.notify();
+            return;
+        }
+        let display_name = self.nest_display_input.read(cx).value().trim().to_owned();
+        let invite_code = self.nest_invite_input.read(cx).value().trim().to_owned();
+        self.nest_flow = NestFlow::Working("Creating your account…".to_owned());
+        self.nest_error = None;
+        self.emit(
+            ShellIntent::RegisterNest {
+                username,
+                display_name,
+                invite_code,
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Shows the new-account step for a pending nest.
+    pub fn show_nest_registration(
+        &mut self,
+        nest: impl Into<String>,
+        versions: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.nest_flow = NestFlow::Register {
+            nest: nest.into(),
+            versions: versions.into(),
+        };
+        self.nest_error = None;
+        cx.notify();
+    }
+
+    /// Shows a failed join or switch and returns to the add screen.
+    pub fn fail_nest_join(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let message = message.into();
+        if matches!(self.nest_flow, NestFlow::Register { .. }) {
+            self.nest_error = Some(message);
+        } else {
+            self.nest_flow = NestFlow::Add;
+            self.nest_error = Some(message);
+        }
+        cx.notify();
+    }
+
+    /// Opens a remembered nest with the portable identity.
+    pub fn request_nest_switch(
+        &mut self,
+        url: impl Into<String>,
+        name: impl Into<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let url = url.into();
+        if self
+            .active_nest_url
+            .as_deref()
+            .is_some_and(|active| active.trim_end_matches('/') == url.trim_end_matches('/'))
+        {
+            return;
+        }
+        let name = name.into();
+        self.settings.close();
+        self.nest_flow = NestFlow::Working(format!("Opening {name}…"));
+        self.nest_error = None;
+        self.emit(ShellIntent::SwitchNest { url, name }, window, cx);
+        cx.notify();
     }
 
     /// The navigation state.
@@ -858,12 +1277,25 @@ impl ShellView {
 
     /// Opens the settings pane.
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.nest_flow = NestFlow::Closed;
+        self.nest_error = None;
         self.settings.open();
         let api_key = self.settings.values().gif_api_key.clone();
         self.settings_api_key
             .update(cx, |input, cx| input.set_value(api_key, cx));
         self.emit(ShellIntent::LoadSettingsDevices, window, cx);
         cx.notify();
+    }
+
+    /// Opens the settings pane on one tab.
+    pub fn open_settings_tab(
+        &mut self,
+        tab: SettingsTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.select_tab(tab);
+        self.open_settings(window, cx);
     }
 
     /// Closes the settings pane.
@@ -1942,6 +2374,7 @@ impl ShellView {
     pub fn select_nest(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.state.select_nest(index) {
             self.clear_selected_unread();
+            self.sync_composer_placeholder(cx);
             cx.notify();
         }
     }
@@ -1950,6 +2383,7 @@ impl ShellView {
     pub fn select_channel(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.state.select_channel(index) {
             self.clear_selected_unread();
+            self.sync_composer_placeholder(cx);
             cx.notify();
         }
     }
@@ -1974,6 +2408,7 @@ impl ShellView {
 
     fn select_nest_from_ui(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.select_nest(index, cx);
+        self.leave_nest_flow(cx);
         self.emit_selected_channel(window, cx);
     }
 
@@ -1984,7 +2419,26 @@ impl ShellView {
         cx: &mut Context<Self>,
     ) {
         self.select_channel(index, cx);
+        self.leave_nest_flow(cx);
         self.emit_selected_channel(window, cx);
+    }
+
+    fn leave_nest_flow(&mut self, cx: &mut Context<Self>) {
+        if !self.nest_flow.is_closed() && !self.nest_flow.is_working() {
+            self.nest_flow = NestFlow::Closed;
+            self.nest_error = None;
+            cx.notify();
+        }
+    }
+
+    fn sync_composer_placeholder(&mut self, cx: &mut Context<Self>) {
+        let placeholder = self
+            .state
+            .selected_channel()
+            .map(|channel| format!("Message #{}", channel.name))
+            .unwrap_or_else(|| "Message".to_owned());
+        self.composer
+            .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
     }
 
     fn emit_selected_channel(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2143,6 +2597,7 @@ impl ShellView {
     /// Replaces the nest list.
     pub fn set_nests(&mut self, nests: Vec<crate::shell::NestEntry>, cx: &mut Context<Self>) {
         if self.state.set_nests(nests) {
+            self.sync_composer_placeholder(cx);
             cx.notify();
         }
     }
@@ -2185,31 +2640,80 @@ impl ShellView {
             .w(px(layout.rail_width))
             .h_full()
             .py_3()
-            .bg(theme.rail)
-            .border_r_1()
-            .border_color(theme.border);
+            .bg(theme.rail);
 
-        for (index, nest) in self.state.nests().iter().enumerate() {
-            let selected = index == self.state.selected_nest_index();
-            let this = cx.weak_entity();
-            let name = nest.name.clone();
-            let hover = theme.surface_hover;
-            rail = rail.child(
-                div()
+        if self.known_nests.is_empty() {
+            for (index, nest) in self.state.nests().iter().enumerate() {
+                let selected = index == self.state.selected_nest_index();
+                let this = cx.weak_entity();
+                let name = nest.name.clone();
+                let hover = theme.surface_hover;
+                rail = rail.child(
+                    div()
+                        .id(SharedString::from(format!("huginn-nest-item-{index}")))
+                        .debug_selector(|| format!("huginn-nest-item-{index}"))
+                        .flex()
+                        .items_center()
+                        .w_full()
+                        .h(px(56.0))
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(hover))
+                        .on_click(move |_, window, cx| {
+                            this.update(cx, |view, cx| view.select_nest_from_ui(index, window, cx))
+                                .ok();
+                        })
+                        .child(div().flex_none().w(px(3.0)).h(px(28.0)).rounded_full().bg(
+                            if selected {
+                                theme.text
+                            } else {
+                                gpui::rgba(0x0000_0000)
+                            },
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(Avatar::new(name).size(AvatarSize::Large)),
+                        ),
+                );
+            }
+        } else {
+            for (index, nest) in self.known_nests.iter().enumerate() {
+                let selected = self
+                    .active_nest_url
+                    .as_deref()
+                    .is_some_and(|active| nest.same_origin(active));
+                let this = cx.weak_entity();
+                let url = nest.url.clone();
+                let name = nest.name.clone();
+                let label = nest.name.clone();
+                let hover = theme.surface_hover;
+                let button = div()
                     .id(SharedString::from(format!("huginn-nest-item-{index}")))
+                    .debug_selector(|| format!("huginn-nest-item-{index}"))
                     .flex()
                     .items_center()
                     .w_full()
-                    .h(px(52.0))
+                    .h(px(56.0))
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .on_click(move |_, window, cx| {
-                        this.update(cx, |view, cx| view.select_nest_from_ui(index, window, cx))
-                            .ok();
+                        let url = url.clone();
+                        let name = name.clone();
+                        this.update(cx, |view, cx| {
+                            if selected {
+                                view.select_nest_from_ui(0, window, cx);
+                            } else {
+                                view.request_nest_switch(url, name, window, cx);
+                            }
+                        })
+                        .ok();
                     })
-                    .child(div().flex_none().w(px(3.0)).h(px(24.0)).rounded_full().bg(
+                    .child(div().flex_none().w(px(3.0)).h(px(28.0)).rounded_full().bg(
                         if selected {
-                            theme.accent
+                            theme.text
                         } else {
                             gpui::rgba(0x0000_0000)
                         },
@@ -2220,15 +2724,44 @@ impl ShellView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(Avatar::new(name).size(AvatarSize::Large)),
-                    ),
-            );
+                            .child(Avatar::new(label.clone()).size(AvatarSize::Large)),
+                    );
+                rail = rail.child(Tooltip::new(label, button));
+            }
         }
 
+        let add_this = cx.weak_entity();
+        let add_hover = theme.surface_hover;
         rail.child(
             div()
                 .mt_auto()
-                .child(IconButton::new("+", "Add a nest (C07)").disabled(true)),
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .child(div().w(px(32.0)).h(px(1.0)).bg(theme.border))
+                .child(Tooltip::new(
+                    "Add a nest",
+                    div()
+                        .id("huginn-nest-add")
+                        .debug_selector(|| "huginn-nest-add".to_owned())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(48.0))
+                        .rounded_full()
+                        .bg(theme.surface)
+                        .text_color(theme.success)
+                        .text_2xl()
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(add_hover))
+                        .on_click(move |_, window, cx| {
+                            add_this
+                                .update(cx, |view, cx| view.open_nest_flow(window, cx))
+                                .ok();
+                        })
+                        .child("+"),
+                )),
         )
     }
 
@@ -2245,26 +2778,48 @@ impl ShellView {
             .map(|nest| nest.name.clone())
             .unwrap_or_else(|| profile.nest.clone());
 
+        let add_channel_this = cx.weak_entity();
+        let add_channel_hover = theme.surface_hover;
+        let add_channel = div()
+            .id("huginn-sidebar-add-channel")
+            .debug_selector(|| "huginn-sidebar-add-channel".to_owned())
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(24.0))
+            .rounded_md()
+            .cursor_pointer()
+            .text_lg()
+            .text_color(theme.text_muted)
+            .hover(move |style| style.bg(add_channel_hover))
+            .child("+")
+            .on_click(move |_, window, cx| {
+                add_channel_this
+                    .update(cx, |view, cx| {
+                        view.open_settings_tab(SettingsTab::Server, window, cx)
+                    })
+                    .ok();
+            });
         let header = div()
             .flex()
             .items_center()
             .gap_2()
             .flex_shrink_0()
+            .h(px(48.0))
             .px_3()
-            .py_2()
             .border_b_1()
             .border_color(theme.border)
             .child(Avatar::new(nest_name.clone()).size(AvatarSize::Small))
             .child(
                 div()
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .gap_1()
                     .flex_1()
                     .min_w_0()
-                    .gap_0p5()
                     .child(
                         div()
-                            .text_sm()
+                            .text_base()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
                             .truncate()
@@ -2272,12 +2827,13 @@ impl ShellView {
                     )
                     .child(
                         div()
+                            .flex_none()
                             .text_xs()
                             .text_color(theme.text_muted)
-                            .truncate()
-                            .child(profile.versions.clone()),
+                            .child("⌄"),
                     ),
-            );
+            )
+            .child(Tooltip::new("Create a channel", add_channel));
 
         let mut list = div()
             .id("huginn-channel-list")
@@ -2299,13 +2855,17 @@ impl ShellView {
                 }
                 list = list.child(
                     div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .px_2()
-                        .pt_2()
+                        .pt_3()
                         .pb_1()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_muted)
-                        .child(room.name.to_uppercase()),
+                        .child(div().flex_none().child("⌄"))
+                        .child(div().min_w_0().truncate().child(room.name.to_uppercase())),
                 );
 
                 for channel in &room.channels {
@@ -2379,62 +2939,58 @@ impl ShellView {
             .id("huginn-user-panel")
             .debug_selector(|| "huginn-user-panel".to_owned())
             .flex_shrink_0()
-            .p_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_2()
+            .bg(theme.background)
             .border_t_1()
             .border_color(theme.border)
+            .child(Avatar::new(profile.user.clone()).size(AvatarSize::Small))
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .p_2()
-                    .rounded_lg()
-                    .bg(theme.elevated)
-                    .child(Avatar::new(profile.user.clone()).size(AvatarSize::Small))
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .truncate()
+                            .child(profile.user.clone()),
+                    )
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
+                            .items_center()
+                            .gap_1()
                             .child(
                                 div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text)
-                                    .truncate()
-                                    .child(profile.user.clone()),
+                                    .flex_none()
+                                    .size(px(6.0))
+                                    .rounded_full()
+                                    .bg(connection_color),
                             )
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .size(px(6.0))
-                                            .rounded_full()
-                                            .bg(connection_color),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(theme.text_muted)
-                                            .truncate()
-                                            .child(connection.label()),
-                                    ),
+                                    .text_xs()
+                                    .text_color(theme.text_muted)
+                                    .truncate()
+                                    .child(connection.label()),
                             ),
-                    )
-                    .child(
-                        IconButton::new("⚙", "Settings")
-                            .variant(crate::components::button::ButtonVariant::Ghost)
-                            .on_click(move |_, window, cx| {
-                                settings_this
-                                    .update(cx, |view, cx| view.open_settings(window, cx))
-                                    .ok();
-                            }),
                     ),
+            )
+            .child(
+                IconButton::new("⚙", "Settings")
+                    .variant(crate::components::button::ButtonVariant::Ghost)
+                    .on_click(move |_, window, cx| {
+                        settings_this
+                            .update(cx, |view, cx| view.open_settings(window, cx))
+                            .ok();
+                    }),
             );
 
         div()
@@ -2528,6 +3084,10 @@ impl ShellView {
             .h_full()
             .bg(theme.content);
 
+        if !self.nest_flow.is_closed() {
+            return pane.child(self.render_nest_flow(&theme, cx));
+        }
+
         match self.state.status() {
             ShellStatus::Loading { message } => {
                 pane = pane.child(
@@ -2561,7 +3121,7 @@ impl ShellView {
                         .debug_selector(|| "huginn-empty-no-nest".to_owned()),
                     );
                 } else if let Some((room, channel)) = self.state.selected_room_and_channel() {
-                    pane = pane.child(Self::channel_header(room.name.clone(), channel, &theme));
+                    pane = pane.child(self.channel_header(room.name.clone(), channel, &theme, cx));
                     if channel.kind == ChannelKind::Text {
                         if self.chat.channel_id() == Some(channel.id.as_str()) {
                             pane = pane.child(self.render_chat(&theme, cx));
@@ -2613,6 +3173,556 @@ impl ShellView {
         }
 
         pane
+    }
+
+    fn render_nest_flow(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        match &self.nest_flow {
+            NestFlow::Closed => div().into_any_element(),
+            NestFlow::Add => self.render_nest_add(theme, cx).into_any_element(),
+            NestFlow::Working(message) => {
+                Self::centered_message(theme, "One moment", message.clone(), false)
+                    .id("huginn-nest-working")
+                    .debug_selector(|| "huginn-nest-working".to_owned())
+                    .into_any_element()
+            }
+            NestFlow::Register { nest, versions } => self
+                .render_nest_registration(nest.clone(), versions.clone(), theme, cx)
+                .into_any_element(),
+        }
+    }
+
+    fn render_nest_add(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let back_this = cx.weak_entity();
+        let close_this = cx.weak_entity();
+        let search_this = cx.weak_entity();
+        let add_flock_this = cx.weak_entity();
+        let join_this = cx.weak_entity();
+
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .child(
+                IconButton::new("←", "Back")
+                    .variant(crate::components::button::ButtonVariant::Ghost)
+                    .on_click(move |_, _, cx| {
+                        back_this
+                            .update(cx, |view, cx| view.nest_flow_back(cx))
+                            .ok();
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text)
+                            .child("Add a nest"),
+                    )
+                    .child(div().text_sm().text_color(theme.text_muted).child(
+                        "Join with a URL, or discover public communities through your flocks.",
+                    )),
+            )
+            .child(
+                IconButton::new("×", "Close")
+                    .variant(crate::components::button::ButtonVariant::Ghost)
+                    .on_click(move |_, _, cx| {
+                        close_this
+                            .update(cx, |view, cx| view.close_nest_flow(cx))
+                            .ok();
+                    }),
+            );
+
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .w_full()
+            .max_w(px(760.0))
+            .p_6();
+        content = content.child(header);
+
+        if let Some(error) = &self.nest_error {
+            content = content.child(
+                div()
+                    .w_full()
+                    .p_3()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(theme.danger)
+                    .bg(theme.surface)
+                    .text_sm()
+                    .text_color(theme.danger)
+                    .child(error.clone()),
+            );
+        }
+
+        let join_card = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface)
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_muted)
+                    .child("JOIN WITH A URL"),
+            )
+            .child(Self::nest_field(theme, "Nest URL", &self.nest_url_input))
+            .child(Self::nest_field(
+                theme,
+                "Invite code (optional)",
+                &self.nest_invite_input,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .child("The client verifies /.well-known/huginn and negotiates versions directly with the nest."),
+                    )
+                    .child(Button::new("Join nest").on_click(move |_, window, cx| {
+                        join_this
+                            .update(cx, |view, cx| view.submit_nest_join(window, cx))
+                            .ok();
+                    })),
+            );
+
+        let mut sort_row = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().text_xs().text_color(theme.text_muted).child("Sort"));
+        for sort in [
+            DiscoverySort::Name,
+            DiscoverySort::LastSeen,
+            DiscoverySort::Created,
+        ] {
+            let selected = self.discovery.sort() == sort;
+            let this = cx.weak_entity();
+            sort_row = sort_row.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "huginn-nest-sort-{}",
+                        sort.label()
+                    )))
+                    .cursor_pointer()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_md()
+                    .text_xs()
+                    .text_color(if selected {
+                        theme.accent
+                    } else {
+                        theme.text_muted
+                    })
+                    .when(selected, |chip| chip.bg(theme.accent_soft))
+                    .child(sort.label())
+                    .on_click(move |_, window, cx| {
+                        this.update(cx, |view, cx| view.select_nest_sort(sort, window, cx))
+                            .ok();
+                    }),
+            );
+        }
+
+        let mut flocks = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(div().text_xs().text_color(theme.text_muted).child("Flocks"));
+        if self.discovery.flocks().is_empty() {
+            flocks = flocks.child(
+                div()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child("None configured. Direct URL joins still work."),
+            );
+        }
+        for flock in self.discovery.flocks() {
+            let (health, tone) = match &flock.health {
+                FlockHealth::Unknown => ("Not searched", BadgeTone::Neutral),
+                FlockHealth::Ready => ("Ready", BadgeTone::Accent),
+                FlockHealth::Failed(_) => ("Failed", BadgeTone::Danger),
+            };
+            let url = flock.url.clone();
+            let this = cx.weak_entity();
+            flocks = flocks.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .rounded_full()
+                    .bg(theme.surface_hover)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.text)
+                            .child(flock.label().to_owned()),
+                    )
+                    .child(Badge::new(health).tone(tone))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!(
+                                "huginn-nest-remove-flock-{}",
+                                flock.url
+                            )))
+                            .cursor_pointer()
+                            .px_1()
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .child("×")
+                            .on_click(move |_, window, cx| {
+                                let url = url.clone();
+                                this.update(cx, |view, cx| {
+                                    view.remove_nest_flock(&url, window, cx)
+                                })
+                                .ok();
+                            }),
+                    ),
+            );
+        }
+
+        let mut results = div().flex().flex_col().gap_2();
+        if self.discovery.is_searching() {
+            results = results.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("Searching configured flocks…"),
+            );
+        } else if self.discovery.results().is_empty() {
+            results = results.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("No public nests yet. Search, add another flock, or join by URL."),
+            );
+        } else {
+            for (index, result) in self.discovery.results().iter().enumerate() {
+                let this = cx.weak_entity();
+                let name = result.name.clone();
+                let mut row = div()
+                    .id(SharedString::from(format!("huginn-nest-result-{index}")))
+                    .debug_selector(|| "huginn-nest-result".to_owned())
+                    .flex()
+                    .items_start()
+                    .gap_3()
+                    .p_3()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.elevated)
+                    .child(Avatar::new(name.clone()).size(AvatarSize::Large))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.text)
+                                            .child(name),
+                                    )
+                                    .child(
+                                        Badge::new(match result.status {
+                                            DiscoveryStatus::Listed => "Listed",
+                                            DiscoveryStatus::Unreachable => "Unreachable",
+                                        })
+                                        .tone(
+                                            match result.status {
+                                                DiscoveryStatus::Listed => BadgeTone::Accent,
+                                                DiscoveryStatus::Unreachable => BadgeTone::Danger,
+                                            },
+                                        ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.text_muted)
+                                    .truncate()
+                                    .child(result.url.clone()),
+                            )
+                            .when_some(result.description.clone(), |column, description| {
+                                column.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.text_muted)
+                                        .child(description),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
+                                    .text_xs()
+                                    .text_color(theme.text_muted)
+                                    .child(format!("from {}", result.source_flock))
+                                    .when(!result.tags.is_empty(), |meta| {
+                                        meta.child(result.tags.join(" · "))
+                                    }),
+                            ),
+                    )
+                    .child(
+                        Button::new("Join")
+                            .variant(crate::components::button::ButtonVariant::Secondary)
+                            .on_click(move |_, window, cx| {
+                                this.update(cx, |view, cx| {
+                                    view.select_nest_result(index, window, cx)
+                                })
+                                .ok();
+                            }),
+                    );
+                if !result.features.is_empty() {
+                    row = row.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .child(result.features.join(" · ")),
+                    );
+                }
+                results = results.child(row);
+            }
+        }
+
+        let discovery_card = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface)
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_muted)
+                    .child("DISCOVER PUBLIC NESTS"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_2()
+                    .child(div().flex_1().child(Self::nest_field(
+                        theme,
+                        "Search",
+                        &self.nest_search_input,
+                    )))
+                    .child(Button::new("Search").on_click(move |_, window, cx| {
+                        search_this
+                            .update(cx, |view, cx| view.search_nest_discovery(window, cx))
+                            .ok();
+                    })),
+            )
+            .child(sort_row)
+            .child(flocks)
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_2()
+                    .child(div().flex_1().child(Self::nest_field(
+                        theme,
+                        "Add a flock URL",
+                        &self.nest_flock_input,
+                    )))
+                    .child(
+                        Button::new("Add flock")
+                            .variant(crate::components::button::ButtonVariant::Secondary)
+                            .on_click(move |_, window, cx| {
+                                add_flock_this
+                                    .update(cx, |view, cx| view.submit_nest_flock(window, cx))
+                                    .ok();
+                            }),
+                    ),
+            )
+            .child(results);
+
+        content = content.child(join_card).child(discovery_card);
+        div()
+            .id("huginn-nest-flow")
+            .debug_selector(|| "huginn-nest-flow".to_owned())
+            .flex()
+            .flex_col()
+            .items_center()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(content)
+    }
+
+    fn render_nest_registration(
+        &self,
+        nest: String,
+        versions: String,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let back_this = cx.weak_entity();
+        let close_this = cx.weak_entity();
+        let register_this = cx.weak_entity();
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .child(
+                IconButton::new("←", "Back")
+                    .variant(crate::components::button::ButtonVariant::Ghost)
+                    .on_click(move |_, _, cx| {
+                        back_this
+                            .update(cx, |view, cx| view.nest_flow_back(cx))
+                            .ok();
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text)
+                            .child(format!("Join {nest}")),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.text_muted)
+                            .child("Your portable identity is new on this nest. Pick a username."),
+                    ),
+            )
+            .child(
+                IconButton::new("×", "Close")
+                    .variant(crate::components::button::ButtonVariant::Ghost)
+                    .on_click(move |_, _, cx| {
+                        close_this
+                            .update(cx, |view, cx| view.close_nest_flow(cx))
+                            .ok();
+                    }),
+            );
+
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w_full()
+            .max_w(px(560.0))
+            .p_4()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface)
+            .child(Self::nest_field(
+                theme,
+                "Username",
+                &self.nest_username_input,
+            ))
+            .child(Self::nest_field(
+                theme,
+                "Display name (optional)",
+                &self.nest_display_input,
+            ))
+            .child(Self::nest_field(
+                theme,
+                "Invite code (optional)",
+                &self.nest_invite_input,
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child(format!("Negotiated versions: {versions}")),
+            );
+        if let Some(error) = &self.nest_error {
+            card = card.child(
+                div()
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.danger)
+                    .text_sm()
+                    .text_color(theme.danger)
+                    .child(error.clone()),
+            );
+        }
+        card = card.child(
+            Button::new("Create account and join").on_click(move |_, window, cx| {
+                register_this
+                    .update(cx, |view, cx| view.submit_nest_registration(window, cx))
+                    .ok();
+            }),
+        );
+
+        let mut page = div()
+            .id("huginn-nest-flow")
+            .debug_selector(|| "huginn-nest-flow".to_owned())
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_4()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_6()
+            .child(header);
+        page = page.child(card);
+        page
+    }
+
+    fn nest_field(theme: &Theme, label: &str, input: &gpui::Entity<TextInput>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child(label.to_owned()),
+            )
+            .child(input.clone())
     }
 
     fn settings_field(theme: &Theme, label: &str, value: impl Into<SharedString>) -> Div {
@@ -4290,11 +5400,12 @@ impl ShellView {
                         })
                         .ok();
                 })
-                .child(div().flex_none().w(px(32.0)).flex().justify_center().when(
+                .child(div().flex_none().w(px(40.0)).flex().justify_center().when(
                     row.show_header,
                     |column| {
-                        column
-                            .child(Avatar::new(message.author_name.clone()).size(AvatarSize::Small))
+                        column.child(
+                            Avatar::new(message.author_name.clone()).size(AvatarSize::Medium),
+                        )
                     },
                 ));
 
@@ -4384,7 +5495,9 @@ impl ShellView {
                 crate::chat::ChatMessageState::Sent => {}
             }
 
-            if row.is_own && message.state == crate::chat::ChatMessageState::Sent {
+            let message_hovered = hovered_message.as_deref() == Some(message.id.as_str());
+            if row.is_own && message.state == crate::chat::ChatMessageState::Sent && message_hovered
+            {
                 let message_id = message.id.clone();
                 let edit_id = message_id.clone();
                 let channel_id = channel_id.clone();
@@ -5379,21 +6492,29 @@ impl ShellView {
 
     fn render_composer(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let editing = self.chat.editing().map(str::to_owned);
-        let mut composer = div()
+        let composer = div()
             .id("huginn-composer")
             .debug_selector(|| "huginn-composer".to_owned())
             .flex()
             .flex_col()
-            .gap_2()
             .flex_shrink_0()
-            .border_t_1()
+            .bg(theme.content)
+            .px_4()
+            .pb_4()
+            .pt_2();
+        let mut inner = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded_lg()
+            .border_1()
             .border_color(theme.border)
-            .bg(theme.surface)
-            .p_3();
+            .bg(theme.elevated)
+            .p_2();
 
         if editing.is_some() {
             let this = cx.weak_entity();
-            composer = composer.child(
+            inner = inner.child(
                 div()
                     .flex()
                     .items_center()
@@ -5420,7 +6541,7 @@ impl ShellView {
         }
 
         if self.chat.selected_gif().is_some() {
-            composer = composer.child(self.render_selected_gif_chip(theme, cx));
+            inner = inner.child(self.render_selected_gif_chip(theme, cx));
         }
 
         if !self.chat.uploads().is_empty() {
@@ -5434,24 +6555,16 @@ impl ShellView {
             for upload in self.chat.uploads() {
                 uploads = uploads.child(Self::render_upload_chip(this.clone(), upload, theme));
             }
-            composer = composer.child(uploads);
+            inner = inner.child(uploads);
         }
 
         if let Some(note) = &self.attachment_note {
-            composer = composer.child(
+            inner = inner.child(
                 div()
                     .px_2()
                     .text_xs()
                     .text_color(theme.warning)
                     .child(note.clone()),
-            );
-        } else {
-            composer = composer.child(
-                div()
-                    .px_2()
-                    .text_xs()
-                    .text_color(theme.text_muted)
-                    .child("Drop files here, or press Cmd/Ctrl+Shift+V to paste an image."),
             );
         }
 
@@ -5460,7 +6573,7 @@ impl ShellView {
         let input = self.composer.clone();
         let mut actions = div()
             .flex()
-            .items_end()
+            .items_center()
             .gap_2()
             .child(div().flex_1().min_w_0().child(self.composer.clone()));
         if editing.is_none() {
@@ -5475,8 +6588,8 @@ impl ShellView {
                     }),
             );
         }
-        composer.child(
-            actions.child(Button::new(send_label).on_click(move |_, window, cx| {
+        inner = inner.child(actions.child(Button::new(send_label).on_click(
+            move |_, window, cx| {
                 let value = input.read(cx).value().to_owned();
                 this.update(cx, |view, cx| {
                     if view.submit_composer(&value, window, cx) {
@@ -5484,34 +6597,40 @@ impl ShellView {
                     }
                 })
                 .ok();
-            })),
-        )
+            },
+        )));
+        inner = inner.child(
+            div()
+                .px_2()
+                .text_xs()
+                .text_color(theme.text_muted)
+                .child("Drop files here, or press Cmd/Ctrl+Shift+V to paste an image."),
+        );
+        composer.child(inner)
     }
 
     fn channel_header(
+        &self,
         room_name: String,
         channel: &crate::shell::ChannelEntry,
         theme: &Theme,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let members_this = cx.weak_entity();
         let mut header = div()
             .flex()
             .items_center()
             .gap_3()
             .flex_shrink_0()
-            .h(px(56.0))
+            .h(px(48.0))
             .px_4()
             .border_b_1()
             .border_color(theme.border)
             .child(
                 div()
                     .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(28.0))
-                    .rounded_md()
-                    .bg(theme.accent_soft)
-                    .text_color(theme.accent)
+                    .text_xl()
+                    .text_color(theme.text_muted)
                     .child(channel.kind.glyph()),
             )
             .child(
@@ -5539,14 +6658,29 @@ impl ShellView {
         header.child(
             div()
                 .ml_auto()
-                .flex_none()
-                .px_2()
-                .py_0p5()
-                .rounded_full()
-                .bg(theme.surface_hover)
-                .text_xs()
-                .text_color(theme.text_muted)
-                .child(room_name),
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .px_2()
+                        .py_0p5()
+                        .rounded_full()
+                        .bg(theme.surface_hover)
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child(room_name),
+                )
+                .child(
+                    IconButton::new("👥", "Toggle members")
+                        .variant(crate::components::button::ButtonVariant::Ghost)
+                        .on_click(move |_, _, cx| {
+                            members_this
+                                .update(cx, |view, cx| view.toggle_members(cx))
+                                .ok();
+                        }),
+                ),
         )
     }
 
@@ -5963,7 +7097,10 @@ impl Render for ShellView {
             } else {
                 self.render_main_pane(theme, cx).into_any_element()
             });
-        if !self.settings.is_open() && self.state.members_visible(layout) {
+        if !self.settings.is_open()
+            && self.nest_flow.is_closed()
+            && self.state.members_visible(layout)
+        {
             content_row = content_row.child(self.render_members(layout, theme, cx));
         }
         content_area = content_area.child(content_row);
@@ -6224,6 +7361,99 @@ mod tests {
             .debug_bounds("huginn-members-panel")
             .expect("members panel bounds");
         assert_eq!(members.size.width, px(220.0));
+    }
+
+    #[gpui::test]
+    fn plus_button_opens_the_add_nest_screen(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| ShellView::new(state(), cx));
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-nest-flow").is_none());
+
+        let add = cx
+            .debug_bounds("huginn-nest-add")
+            .expect("add-nest button bounds");
+        cx.simulate_click(add.center(), gpui::Modifiers::default());
+        redraw(cx);
+
+        assert!(view.read_with(cx, |view, _| view.nest_flow_open()));
+        assert!(cx.debug_bounds("huginn-nest-flow").is_some());
+    }
+
+    #[gpui::test]
+    fn known_nests_render_and_switch_with_the_identity(cx: &mut gpui::TestAppContext) {
+        let intents = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = intents.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = ShellView::new(state(), cx);
+            view.set_intent_handler(move |intent, _, _| {
+                captured.lock().expect("intents").push(intent);
+            });
+            view
+        });
+        cx.update_window_entity(&view, |view, _, cx| {
+            view.set_known_nests(
+                vec![
+                    KnownNest::new("https://one.example/", "One"),
+                    KnownNest::new("https://two.example/", "Two"),
+                ],
+                Some("https://one.example/".to_owned()),
+                cx,
+            );
+        });
+        redraw(cx);
+        assert_eq!(
+            view.read_with(cx, |view, _| view.active_nest_url().map(str::to_owned)),
+            Some("https://one.example/".to_owned())
+        );
+        let second = cx
+            .debug_bounds("huginn-nest-item-1")
+            .expect("second nest bounds");
+        cx.simulate_click(second.center(), gpui::Modifiers::default());
+        redraw(cx);
+        assert!(intents.lock().expect("intents").iter().any(|intent| {
+            matches!(intent, ShellIntent::SwitchNest { url, .. } if url == "https://two.example/")
+        }));
+    }
+
+    #[gpui::test]
+    fn nest_flow_emits_search_join_and_registration(cx: &mut gpui::TestAppContext) {
+        let intents = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = intents.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = ShellView::new(state(), cx);
+            view.set_intent_handler(move |intent, _, _| {
+                captured.lock().expect("intents").push(intent);
+            });
+            view
+        });
+        redraw(cx);
+
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.set_discovery_flocks(vec!["https://flock.example/".to_owned()], cx);
+            view.open_nest_flow(window, cx);
+        });
+        assert!(intents.lock().expect("intents").iter().any(|intent| {
+            matches!(intent, ShellIntent::SearchFlocks { query, .. } if query.is_empty())
+        }));
+
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.nest_url_input
+                .update(cx, |input, cx| input.set_value("https://nest.example", cx));
+            view.submit_nest_join(window, cx);
+        });
+        assert!(intents.lock().expect("intents").iter().any(|intent| {
+            matches!(intent, ShellIntent::JoinNest { url, .. } if url == "https://nest.example")
+        }));
+
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.show_nest_registration("Nest", "REST v1 · gateway 1", cx);
+            view.nest_username_input
+                .update(cx, |input, cx| input.set_value("ada", cx));
+            view.submit_nest_registration(window, cx);
+        });
+        assert!(intents.lock().expect("intents").iter().any(|intent| {
+            matches!(intent, ShellIntent::RegisterNest { username, .. } if username == "ada")
+        }));
     }
 
     #[gpui::test]

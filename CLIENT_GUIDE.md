@@ -162,8 +162,11 @@ model (`ShellState`) owns nest/room/channel selection, layout breakpoints,
 connection status, and main-pane load state. The GPUI view only renders that
 model and emits selection callbacks; it performs no network or database I/O.
 
-- **Nest rail:** one item per nest, with a selection ring. The rail is 56 px at
-  the 640 px minimum window width, 64 px below 900 px, and 72 px otherwise.
+- **Nest rail:** one item per remembered nest, with a selection indicator and a
+  plus button that opens the add-nest screen. Remembering a nest stores only its
+  origin and display name; switching nests re-authenticates the portable
+  identity instead of copying tokens between nests. The rail is 56 px at the
+  640 px minimum window width, 64 px below 900 px, and 72 px otherwise.
 - **Room/channel sidebar:** rooms group channels in display order. The sidebar is
   190 px, 220 px, or 240 px at the same breakpoints. Known channel `type` values
   are `text`, `voice`, and `video`; an unknown type renders as a generic channel
@@ -292,12 +295,14 @@ be retried with the same code.
 flock URLs, refuses redirects, pins the advertised API origin, negotiates `v1`,
 and exposes typed search. The client stores flock URLs in
 `[discovery] flocks` (or `HUGINN_FLOCKS`, comma-separated) and persists runtime
-additions in local settings so they survive restart. Onboarding queries all
-flocks concurrently; partial failures remain visible as per-flock health while
-successful results stay usable. Selecting a result runs the normal direct nest
-discovery and authentication path. The invite field on the connect step is
-reused and prefilled on the account step, and a pending invite is stored with
-the connected nest until registration finishes.
+additions in local settings so they survive restart. Onboarding and the
+signed-in add-nest screen query all flocks concurrently; partial failures remain
+visible as per-flock health while successful results stay usable. Selecting a
+result runs the normal direct nest discovery and authentication path. The invite
+field on the connect step is reused and prefilled on the account step, and a
+pending invite is stored with the connected nest until registration finishes.
+The rail keeps an origin + display-name list only; selecting a remembered nest
+repeats the challenge/verify flow with the same portable identity.
 
 ## 5. Authentication and token refresh
 

@@ -116,52 +116,54 @@ impl Theme {
 
     /// The default dark palette.
     ///
-    /// Deep ink-blue layers with an indigo/violet accent. Each layer is a step
-    /// lighter than the one beneath it so panels read without heavy borders.
+    /// Charcoal chat layers, a darker rail, and Discord-like blurple accents.
+    /// Each layer is a step lighter than the one beneath it so panels read
+    /// without heavy borders.
     pub fn dark() -> Self {
         Self {
             mode: ThemeMode::Dark,
-            background: rgb(0x0f1116),
-            rail: rgb(0x0b0d11),
-            surface: rgb(0x151820),
-            elevated: rgb(0x1c2029),
-            content: rgb(0x1a1e27),
-            surface_hover: rgb(0x262b36),
-            border: rgb(0x2c3140),
-            text: rgb(0xeef0f4),
-            text_muted: rgb(0x9aa3b2),
-            accent: rgb(0x635bff),
-            accent_hover: rgb(0x5148e6),
-            accent_alt: rgb(0xa855f7),
-            accent_soft: rgba(0x635bff29),
+            background: rgb(0x1e1f22),
+            rail: rgb(0x1e1f22),
+            surface: rgb(0x2b2d31),
+            elevated: rgb(0x383a40),
+            content: rgb(0x313338),
+            surface_hover: rgb(0x3f4147),
+            border: rgb(0x3f4147),
+            text: rgb(0xf2f3f5),
+            text_muted: rgb(0xb5bac1),
+            accent: rgb(0x5865f2),
+            accent_hover: rgb(0x4752c4),
+            accent_alt: rgb(0xeb459e),
+            accent_soft: rgba(0x5865f229),
             accent_text: rgb(0xffffff),
             danger: rgb(0xff7b85),
-            danger_solid: rgb(0xd9363e),
-            danger_solid_hover: rgb(0xb82e35),
-            success: rgb(0x34c77b),
-            warning: rgb(0xe8b339),
+            danger_solid: rgb(0xda373c),
+            danger_solid_hover: rgb(0xa12828),
+            success: rgb(0x23a55a),
+            warning: rgb(0xf0b232),
         }
     }
 
     /// The light palette.
     ///
-    /// Soft cool-grey layers with a deeper indigo accent for readable buttons.
+    /// Soft Discord-like greys with a deeper blurple accent for readable
+    /// buttons.
     pub fn light() -> Self {
         Self {
             mode: ThemeMode::Light,
-            background: rgb(0xf7f8fb),
-            rail: rgb(0xebeef5),
-            surface: rgb(0xf1f3f8),
+            background: rgb(0xf2f3f5),
+            rail: rgb(0xe3e5e8),
+            surface: rgb(0xf2f3f5),
             elevated: rgb(0xffffff),
             content: rgb(0xffffff),
-            surface_hover: rgb(0xe3e7f0),
-            border: rgb(0xd8dce6),
-            text: rgb(0x12141a),
-            text_muted: rgb(0x5a6070),
-            accent: rgb(0x4f46e5),
-            accent_hover: rgb(0x4338ca),
-            accent_alt: rgb(0x7c3aed),
-            accent_soft: rgba(0x4f46e51f),
+            surface_hover: rgb(0xe3e5e8),
+            border: rgb(0xd4d7dc),
+            text: rgb(0x060607),
+            text_muted: rgb(0x4e5058),
+            accent: rgb(0x4752c4),
+            accent_hover: rgb(0x3b45a5),
+            accent_alt: rgb(0xc026d3),
+            accent_soft: rgba(0x4752c41f),
             accent_text: rgb(0xffffff),
             danger: rgb(0xb4232a),
             danger_solid: rgb(0xc03537),

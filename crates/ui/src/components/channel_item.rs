@@ -106,7 +106,7 @@ impl RenderOnce for ChannelItem {
         let selected = self.selected;
         let unread = self.unread > 0;
         let background = if selected {
-            theme.accent_soft
+            theme.surface_hover
         } else {
             gpui::rgba(0x0000_0000)
         };
@@ -115,22 +115,18 @@ impl RenderOnce for ChannelItem {
         } else {
             theme.text_muted
         };
-        let glyph_color = if selected {
-            theme.accent
+        let glyph_color = if selected || unread {
+            theme.text
         } else {
             theme.text_muted
         };
-        let bar_color = if selected {
-            theme.accent
+        let bar_color = if unread && !selected {
+            theme.text
         } else {
             gpui::rgba(0x0000_0000)
         };
         let glyph = self.kind.glyph();
-        let hover_background = if selected {
-            theme.accent_soft
-        } else {
-            theme.surface_hover
-        };
+        let hover_background = theme.surface_hover;
         let id = SharedString::from(format!("huginn-channel-item-{}", self.key));
 
         let mut row = div()

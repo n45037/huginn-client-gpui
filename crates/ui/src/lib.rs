@@ -60,8 +60,8 @@ pub use settings::{
     SettingsTab, SettingsValues, ShortcutInfo,
 };
 pub use shell::{
-    ChannelEntry, ChannelKind, ConnectionState, NestEntry, RoomEntry, SessionProfile, ShellLayout,
-    ShellState, ShellStatus,
+    ChannelEntry, ChannelKind, ConnectionState, KnownNest, NestEntry, RoomEntry, SessionProfile,
+    ShellLayout, ShellState, ShellStatus,
 };
 pub use theme::{Theme, ThemeMode};
 pub use video::{render_image, CameraChoice, ScreenChoice, VideoModel, VideoStatus, VideoTile};

@@ -80,6 +80,7 @@ fn run_app() -> anyhow::Result<()> {
         desktop: settings.desktop_notifications,
     });
     services.install_discovery_flocks(flock_urls)?;
+    services.install_known_nests()?;
 
     let theme = Theme::for_mode(settings.theme);
     let gif_provider = huginn_gif::GifProvider::parse(&settings.gif_provider)

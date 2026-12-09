@@ -1,6 +1,6 @@
 # PLAN.md — Huginn Client
 
-Status: C14 integration feedback complete; first public release pending
+Status: C15 interface and nest discovery complete; first public release pending
 Updated: 2026-12-09
 Repository: `huginn-client`
 
@@ -307,6 +307,7 @@ Maintenance:
 | C12 Settings and notifications | complete | `plans/12-settings-notifications.md` |
 | C13 Polish and release | complete | `plans/13-polish-release.md` |
 | C14 Integration feedback | complete | `plans/14-integration-feedback.md` |
+| C15 Interface and nest discovery | complete | `plans/15-interface-nest-discovery.md` |
 
 Each chunk has 3–5 tasks and must fit in one session. See `AGENTS.md` for the stop rule.
 
@@ -427,8 +428,15 @@ Create ADRs in `docs/adr/` for:
   a branded onboarding card, shell chrome polish, a raised composer, member and
   settings card styling, wrapping 16 px chat text, hover-revealed reaction
   controls, and 1180×760 default window bounds. No wire behavior changed.
+- C15 is complete: the shell uses a Discord-like charcoal/blurple palette with a
+  reshaped server rail, cleaner sidebar header/user panel, member toolbar
+  toggle, and single-box composer. The rail plus opens an add-nest screen with
+  URL/invite joins, merged flock search, per-flock health, and inline flock
+  management. Remembered nests are stored as origin + display name, rendered in
+  the rail, and selected by re-authenticating the portable identity; switching
+  stops the old gateway before opening a fresh shell. No wire behavior changed.
 - `make check` is green locally on macOS arm64. CI is green on macOS, Linux,
-  and Windows for C04; C05–C13 CI results are pending at hand-off. The local
+  and Windows for C04; C05–C15 CI results are pending at hand-off. The local
   macOS package and its checksum were verified.
 - Release artifacts are unsigned and not notarized. Windows and Linux packaging
   paths are defined but were not executed locally; no release tag has been cut.
