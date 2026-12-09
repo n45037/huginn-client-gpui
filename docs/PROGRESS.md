@@ -1,108 +1,121 @@
 # PROGRESS.md — Huginn Client
 
-Updated: 2026-12-09 by OpenCode (C09 GIF picker and provider integration)
+Updated: 2026-12-09 by OpenCode (C10 Voice)
 
 ## Hand-off
 
-- **Last session:** 2026-12-09 — completed C09 (provider-neutral `huginn-gif`
-  with Klipy default and Giphy fallback, validated search/trending pages,
-  `[gif]` config/env overrides, composer GIF picker with attribution and
-  selected-GIF chip, `gif` message embeds, autoplay placeholder/reveal, and
-  Tokio provider orchestration).
-- **Current chunk:** C09 — GIF picker and provider integration. Status:
-  **complete**.
-- **Next chunk:** C10 — Voice. `plans/10-voice.md` does not exist yet; create it
-  from the chunk index in `docs/PLAN.md` before writing C10 code.
-- **Exact next task:** create `plans/10-voice.md`, then C10 task 1. Do not start
-  C10 in this session.
+- **Last session:** 2026-12-09 — completed C10 (voice REST/session lifecycle,
+  `VOICE_SIGNAL` gateway transport, roster/self-state UI, cpal + Opus audio,
+  webrtc 0.21 peer, app voice worker, and docs).
+- **Current chunk:** C10 — Voice. Status: **complete**.
+- **Next chunk:** C11 — Video and screen share. `plans/11-video.md` does not
+  exist yet; create it from the chunk index in `docs/PLAN.md` before writing C11
+  code.
+- **Exact next task:** create `plans/11-video.md`, then C11 task 1. Do not start
+  C11 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
-  380 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
-  0. CI for C05–C09 has not reported yet at hand-off time; run CI before
-  assuming Linux/Windows are green. Cross-platform risk: the new provider HTTP
-  client uses the same `reqwest`/rustls stack as the REST client, and message
-  GIFs use GPUI's remote image loader.
+  418 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
+  0. CI for C05–C10 has not reported yet at hand-off time; run CI before
+  assuming Linux/Windows are green. New cross-platform risk: `webrtc` 0.21,
+  `cpal` 0.18, and the bundled `opus` build (cmake) on all three platforms.
 - **Smoke test:** `target/debug/huginn-client` stayed alive for six seconds with
-  `HUGINN_KEY_STORE=file` and a temporary data directory; the log showed
-  `gif_provider="klipy"` and `gif_autoplay=true`, with no panic, key, or
-  provider URL.
-- **Git:** main has the C01–C08 history plus these C09 commits:
-  - `feat(gif): add Klipy and Giphy provider adapters`
-  - `feat(ui): model GIF embeds and picker state`
-  - `feat(ui): add the GIF picker and embed rendering`
-  - `feat: wire GIF providers into config and chat sends`
-  - `fix(config): redact the GIF provider key from debug output`
-  - `fix: construct the GIF provider client on Tokio`
-  - `docs: complete C09 GIF picker hand-off`
+  `HUGINN_KEY_STORE=file` and a temporary data directory; no panic in the log.
+  No real microphone, TURN server, SFU, or second peer was available.
+- **Git:** main has the C01–C09 history plus these C10 commits:
+  - `feat(api): add voice session and signaling types`
+  - `feat(gateway): carry unsequenced voice signals`
+  - `feat(ui): add voice roster and channel controls`
+  - `feat(audio): add Opus, cpal, and WebRTC voice media`
+  - `feat: wire voice sessions into the app`
+  - `docs: complete C10 voice hand-off`
 
 ### What works
 
-- `huginn-gif`:
-  - `GifClient` with typed `GifError` (`MissingKey`, `Unauthorized`,
-    `RateLimited` with `Retry-After`, `Unavailable`, `InvalidResponse`,
-    `Network`, `InvalidRequest`), safe user messages, and redacted debug output.
-  - Klipy native adapter: `/api/v1/{app_key}/gifs/{search|trending}` with
-    `page`, `per_page`, `q`, `content_filter`; nested `file.{md,hd,sm}` parsing
-    and `has_next`/`current_page` pagination.
-  - Giphy native adapter: `/v1/gifs/{search|trending}` with `api_key`, `limit`,
-    `offset`, `rating`, `lang`; `downsized`/`fixed_height`/`original` media,
-    static previews, and offset pagination.
-  - HTTPS-only media validation without credentials; bounded titles, ratings,
-    provider IDs, dimensions, and URLs; malformed items are skipped.
-  - 10-second timeout, no redirects, and a 2 MiB response cap.
-  - 19 unit tests with `wiremock`, including missing keys, 401, 429,
-    5xx/outage, malformed/oversized bodies, insecure media, and key redaction.
-- `[gif]` configuration:
-  - `provider = "klipy"|"giphy"`, `api_key`, `content_filter`, `rating`,
-    `autoplay` with defaults (`klipy`, empty key, `medium`, `pg-13`, `true`).
-  - `HUGINN_GIF_PROVIDER`, `HUGINN_GIF_API_KEY`, `HUGINN_GIF_CONTENT_FILTER`,
-    `HUGINN_GIF_RATING`, and `HUGINN_GIF_AUTOPLAY` overrides.
-  - Invalid providers or non-boolean autoplay values fail startup with a typed
-    config error. An empty key is valid and yields setup instructions.
+- `huginn-api` voice protocol:
+  - `VoiceSession`, `VoiceState`, `VoiceRoster`, `VoiceSpeakingEvent`,
+    `VoiceJoinRequest`, `VoiceUpdateRequest`, `VoiceModerationRequest`,
+    `VoiceMediaPolicy`, `OpusPolicy`, `IceServer`, `VoiceSignal`, and
+    `VoiceCandidate`, all validated against the pinned schemas.
+  - `IceServer` and `VoiceSignal`/`VoiceCandidate` redact TURN credentials, SDP,
+    and candidate strings from `Debug`.
+  - `VoiceSignal.candidate` distinguishes an absent field from
+    `candidate: null` (end-of-candidates) with `Option<Option<VoiceCandidate>>`.
+  - `NestClient` methods: `voice_roster`, `join_voice`, `update_voice`,
+    `leave_voice`, `moderate_voice`, with bearer auth and response validation.
+  - `WellKnown::voice_enabled()`/`video_enabled()` implement the
+    `voice`/`video` → `media` inheritance rule.
+- `huginn-gateway`:
+  - `GatewayMessage::VoiceSignal`, `GatewayClientMessage::VoiceSignal`,
+    `GatewayEvent::VoiceSignal`, and `GatewayHandle::send_voice_signal`.
+  - Signaling consumes no sequence and is never replayed; malformed frames are
+    rejected before emission.
+  - The default `IDENTIFY` capabilities include `media.v1`.
+  - Loopback tests prove offer/answer round trips and unsequenced dispatch.
 - `huginn-ui`:
-  - `ChatEmbed` on messages and a pure `GifPickerState` with open/close,
-    trending/search tab, query, loading/ready/error states, page cursor,
-    attribution, selected GIF, and per-message reveal state.
-  - Composer GIF button opens a picker with the required `Search KLIPY`
-    placeholder, Trending/Search tabs, result grid, loading/error/empty states,
-    attribution, Load more, selected-GIF chip, and Escape/× dismissal.
-  - `gif` embeds render the full provider URL when autoplay is on, or a Load
-    placeholder when it is off. Unknown embed kinds are ignored. Image fallback
-    text handles removed or unavailable media.
-  - Sends are allowed with no text when a GIF is selected; the pending row and
-    the `SendMessage` intent carry the embed.
+  - Pure `VoiceModel` with per-channel rosters, upsert/remove by user, moves,
+    self mute/deafen, server mute/deafen, speaking expiry, per-user volume, and
+    feature gating.
+  - Voice channel rows show participants and speaking/mute/deafen state; the
+    main pane shows join/leave, self mute/deafen, the authoritative roster,
+    per-user volume controls, and connecting/error/unsupported states.
+  - Display names resolve from the member list and refresh when members load.
+- `huginn-audio`:
+  - cpal 0.18 device enumeration, input/output stream setup on a dedicated
+    audio thread, 48 kHz f32/i16 conversion, downmix, and a bounded per-user
+    playback mixer.
+  - Opus 0.4 encode/decode with the session's channel count, bitrate, FEC, and
+    DTX; packet-loss concealment helper; mixer volume and buffer bounds tested.
+- `huginn-rtc`:
+  - webrtc 0.21 PeerConnection with the Tokio runtime, ICE server mapping, one
+    local Opus track, `create_offer`, remote answer/offer application, trickle
+    ICE, polite-offer rollback and fresh re-offer, remote-track polling by
+    `audio-<user_id>`, and clean shutdown.
+  - SDP profile validation requires `v=0`, `m=audio`, `UDP/TLS/RTP/SAVPF`,
+    `a=rtcp-mux`, `a=group:BUNDLE`, `a=fingerprint:`, and `a=setup:` before an
+    offer or answer is applied.
 - App orchestration:
-  - `ShellIntent::GifSearch` is handled outside the chat worker; one Tokio task
-    builds the configured `GifClient`, fetches search/trending (with cursor),
-    and applies the page or safe error to the shell.
-  - `gif.autoplay` and the provider-specific placeholder are applied when the
-    shell opens.
-  - Selected embeds map to `MessageEmbed`, go into `MessageCreateRequest.embeds`,
-    the outbox payload, the cache, gateway/cached message rendering, and are
-    revalidated by the protocol layer.
-  - Provider keys are never logged; request URLs are not logged.
-- Retained from C05–C08: cache/outbox, chat, members/presence/typing, unread,
-  multi-flock discovery/invite flows, attachments, reactions, and safe links.
+  - `[voice]` config with input/output device IDs and join mute/deafen defaults,
+    plus `HUGINN_VOICE_*` overrides.
+  - One voice worker per process: REST join/leave/update, audio start/stop,
+    RTC start/stop, media bridge, gateway signal routing, fatal-signal cleanup,
+    and gateway-disconnect handling. Sessions are not resumed.
+  - `voice.state` and `voice.speaking` are applied by the chat worker (ack after
+    emission) and rendered by the shell; `VOICE_SIGNAL` bypasses the chat worker
+    and goes to the voice worker.
+  - Self mute/deafen and per-user volume reach the audio/RTC layers; speaking
+    indicators expire through a foreground timer.
+- Retained from C05–C09: cache/outbox, chat, members/presence/typing, unread,
+  multi-flock discovery/invite flows, attachments, reactions, safe links, GIFs.
 
 ### What is broken or stubbed
 
-- No live Klipy or Giphy request was made in this session. Coverage is wiremock
-  plus local UI tests; a real-key smoke test is still needed before release.
-- There is no settings UI for the provider, key, rating/filter, or autoplay.
-  C09 is config/env only; C12 owns the settings screen.
-- No provider key is baked into official builds yet. The default is empty and
-  bring-your-own-key.
-- Picker pagination is a Load more button; the UI test suite covers opening,
-  search intents, selection, and sending, but not a second page.
-- Message GIF media is loaded by GPUI's remote image loader from the validated
-  HTTPS `url`; the `huginn-gif` reqwest limits apply to provider JSON, not to
-  GPUI's media fetch. There is no client-side media byte cap or redirect policy
-  for the rendered image beyond the embed URL validation.
-- Removed or expired media falls back to text; it is not retried or replaced.
-- Only GIF search/trending is implemented. Stickers, clips, categories,
-  autocomplete, and provider register-share/report calls are not.
-- GIF edits are not exposed. A message update can replace embeds on the wire,
-  but the composer has no "edit GIF" path; editing a message clears the
-  selected GIF.
+- **AEC/NS/AGC are not implemented.** Capture has no acoustic echo canceller,
+  noise suppressor, or automatic gain control. CRM/headset use is the expected
+  v1 setup; ADR 0004 records the deferral and the follow-up choice.
+- **Listen-only gating is missing.** The client does not compute effective
+  permissions, so it cannot know whether the user has `SPEAK`; it publishes an
+  audio track even though the nest may ignore it. This violates the protocol's
+  "must not publish without SPEAK" rule and needs permission resolution or a
+  server-provided hint. Do not claim voice is permission-complete.
+- No live nest/SFU/two-peer test was performed. Coverage is unit tests plus the
+  offer-creation and signaling loopback tests; Opus RTP through a real SFU,
+  real TURN, and real devices remain manual.
+- No moderation action controls. Server mute/deafen state is displayed, but a
+  moderator cannot issue `PATCH .../voice/{user_id}` from the UI yet.
+- No device hot-plug or default-device switching. A stream error ends the
+  session with an error; the user rejoins manually.
+- No jitter-buffer prefill or RTP loss detection; the mixer absorbs PCM but
+  Opus PLC is not invoked for missing RTP sequences.
+- No ICE restart or TURN credential refresh. A long session with expired TURN
+  credentials requires leaving and rejoining.
+- Self update failures are logged but do not roll back the optimistic mute/
+  deafen UI.
+- Voice sessions end on gateway reconnect and do not auto-rejoin; this matches
+  the protocol but is a UX choice to revisit.
+- Unjoined voice channels have no initial REST roster fetch; their sidebar
+  rosters fill only from `voice.state` events or a local join.
+- No voice settings UI; configuration is file/env only.
+- Video, camera, screen share, and media rendering are C11.
 - Channel/room gateway events are still not applied; the sidebar refreshes only
   on a full resync.
 - Chat REST calls still do not refresh an access token on `401 token_expired`.
@@ -113,59 +126,53 @@ Updated: 2026-12-09 by OpenCode (C09 GIF picker and provider integration)
 
 ### Traps and environment quirks
 
-- **Provider keys are app keys, but still redact them.** Klipy puts the key in a
-  URL path segment. Never log provider request URLs, error responses, or debug
-  output containing the key. `GifClient`'s manual `Debug` prints `<redacted>`.
-- **Never send the nest bearer token to a provider.** Provider calls carry only
-  the app key and search parameters.
-- **Only absolute HTTPS media may be stored or rendered.** Reject credentials,
-  `http`, `data`, `file`, relative URLs, control characters, and over-long
-  values. Invalid provider items are skipped, not repaired.
-- **No provider media persistence.** Provider bytes are never written to
-  SQLite, the cache, or disk; only embed metadata is stored.
-- **A GIF embed is all-or-nothing on the wire.** For `type: "gif"`, the nest
-  expects `provider`, `provider_id`, `preview_url`, `width`, `height`, `title`,
-  and `rating` (title/rating may be null). Do not send a partial embed.
-- **Klipy IDs arrive as JSON numbers.** Convert them to strings for
-  `provider_id`; do not assume `u64` formatting matches the provider's stable
-  string.
-- **Empty message text is valid with embeds.** `MessageCreateRequest` validates
-  content/embeds/attachments together; do not add a text sentinel for GIF-only
-  sends.
-- **Autoplay is a privacy setting.** When `gif.autoplay` is false, do not render
-  the message GIF URL at all; show the placeholder until the user reveals that
-  exact embed. Opening the picker is an explicit action and may load thumbnails.
-- **GPUI remote `img` can fail on 404/removal.** Always provide a fallback; the
-  test HTTP client returns 404, so UI tests must not assert that an image body
-  loaded.
-- **`debug_bounds` accumulates in GPUI 0.2.2.** Do not assert that a selector
-  disappeared after it appeared; assert state or use a fresh window.
-- **Provider result order is part of the terms.** Do not reorder or interleave
-  results; render the page as returned.
-- **Giphy and Klipy use different rating fields.** Klipy uses
-  `content_filter`; Giphy uses `rating`. Keep both in config and map the right
-  one per adapter.
-- **The HTTP response body is capped at 2 MiB.** Do not switch to
-  `response.json()` without preserving the cap; provider JSON is untrusted.
-- **SQLite is bundled and synchronous.** Perform cache/settings writes on
-  blocking Tokio tasks, never on the GPUI foreground thread.
-- **Schema v2 is additive.** `migrate` runs each version step in order.
-- **Message order is `(created_at, message_id)`.** Never sort by ULID.
-- **Gateway acknowledgement belongs to the chat worker.** Durable and stateful
-  events are acked after cache/UI application; unknown events are acked
-  immediately.
-- **Presence has no timestamp or version field.** Apply in gateway order, last
-  event wins; clear only on fresh `READY`.
-- **Typing expiry is a wall-clock check.** Drop already-expired events and reap
-  on the one-second ticker.
-- **Member events are full replacements.** Upsert by user ID.
-- **GPUI test support needs the `test-support` dev-dependency.**
-- **Gateway v1 has no `RESUME`/`RESUMED` opcode.** Resume is
-  `IDENTIFY.d.resume_token`; `READY.resumed == false` triggers refetch/reset.
-- **Cross-origin API/gateway URLs are rejected.** The connected origin is the
-  trust anchor.
-- **`SecretStoreSlot` must be installed before any vault call.**
+- **`VOICE_SIGNAL` is not a dispatch.** It consumes no sequence, is never
+  acknowledged, and must not enter the resume buffer. Route it directly to the
+  voice worker.
+- **Never log SDP, ICE candidates, TURN credentials, or `voice_session_id`.**
+  `VoiceSignal`/`IceServer`/`VoiceCandidate` redact them; do not add them to
+  diagnostics or user messages.
+- **Never send the bearer token to a STUN/TURN server.** ICE credentials are
+  ephemeral and come only from the join response.
+- **Clients send only `offer`, `answer`, and `ice`.** Only the server sends
+  `error`; `fatal` is authoritative.
+- **`candidate: null` is meaningful.** Keep the `Option<Option<...>>` shape so
+  end-of-candidates is serialized, not omitted.
+- **The `media.v1` capability is required** for the gateway to accept
+  `VOICE_SIGNAL`. The default gateway config advertises it.
+- **Voice inherits `media`.** An absent `voice` flag means the value of
+  `features.media`; an explicit false disables voice.
+- **Polite negotiation.** On a server offer while a local offer is outstanding,
+  roll back, answer, then send a fresh offer with a new negotiation ID.
+- **SDP profile validation is a precondition.** Do not apply an answer or offer
+  missing BUNDLE, rtcp-mux, DTLS fingerprint, setup, or the RTP profile.
+- **The initial offer is created by the media bridge,** after the RTC handle
+  exists. Do not call `create_offer` before the bridge is spawned.
+- **Audio devices must support 48 kHz f32 or i16.** The engine fails with a
+  typed error rather than resampling today; record the device if this is
+  reported.
+- **Capture frames are 960 mono samples at 48 kHz (20 ms).** Stereo is produced
+  by duplicating the mono channel before Opus; do not change the frame duration
+  without changing the RTP timestamp duration.
+- **Audio starts on a dedicated thread.** Never call `huginn_audio::start` on
+  the GPUI foreground thread; the voice worker uses `spawn_blocking`.
+- **Device loss ends the media path.** Do not silently keep a dead stream.
+- **`voice.state` is a full replacement per user.** A null `channel_id` means
+  the member left; do not merge flags with a stale record.
+- **Speaking is advisory.** Expire the local indicator even if a `false` event
+  is lost.
+- **Member names arrive separately.** Voice participants carry user IDs; the
+  shell resolves and refreshes display names from `MembersState`.
+- **The chat worker owns voice-event acknowledgement.** `voice.state` and
+  `voice.speaking` are acknowledged after the update is emitted.
+- **GPUI `debug_bounds` accumulates in 0.2.2.** Assert state or use a fresh
+  window; do not assert a selector disappeared.
 - **GPUI is pinned to `=0.2.2`.** Keep `runtime_shaders`.
+- **The workspace forbids unsafe code.** Do not add raw cpal/webrtc shims that
+  need `unsafe`; use the safe APIs.
+- **CI needs cmake and ALSA.** The Linux job installs cmake and
+  `libasound2-dev`; macOS/Windows runners provide cmake. `opusic-sys` builds
+  bundled libopus.
 - `cargo fmt --all -- --check` must pass; the Makefile runs it before clippy.
 - macOS terminal runs report future-incompat warnings from `block` and
   `proc-macro-error2`; they do not fail the build.
@@ -179,48 +186,51 @@ make lint
 make check
 make sync-spec
 HUGINN_KEY_STORE=file HUGINN_DATA_DIR=/tmp/huginn-data cargo run -p huginn-client
-HUGINN_GIF_PROVIDER=klipy HUGINN_GIF_API_KEY=... cargo run -p huginn-client
-cargo test -p huginn-gif
-cargo test -p huginn-client
+HUGINN_VOICE_INPUT=<device-id> HUGINN_VOICE_OUTPUT=<device-id> cargo run -p huginn-client
+cargo test -p huginn-api
+cargo test -p huginn-gateway
+cargo test -p huginn-rtc
+cargo test -p huginn-audio
 cargo test -p huginn-ui
-cargo test -p huginn-client config::tests::gif
-cargo test -p huginn-ui chat::tests::gif
-cargo test -p huginn-ui views::shell::tests::gif
+cargo test -p huginn-client
+cargo test -p huginn-api protocol::voice
+cargo test -p huginn-gateway --test connection
+cargo test -p huginn-audio codec::tests
+cargo test -p huginn-rtc peer_creates_a_profile_offer
 ```
 
 ### Open questions and gaps
 
-- Should the provider key/settings move into the SQLite settings table and the
-  C12 settings screen, or stay in `config.toml`? Current precedence is
-  built-in defaults → TOML → `HUGINN_GIF_*`.
-- Should official builds bake in a project key? The ADR allows it without
-  changing the client boundary, but no build-time key path exists yet.
-- Should message media be fetched through the app with a byte cap and redirect
-  policy, instead of GPUI's remote image loader? That would make removal and
-  size handling stricter but adds an in-memory image pipeline.
-- Should the picker paginate automatically on scroll, or is Load more enough
-  for v1?
-- Should `gif.autoplay` default to false for stricter privacy? It is true now,
-  matching common chat clients, with a documented opt-out.
-- Is a provider register-share/analytics call required by Klipy/Giphy terms for
-  this client? The current integration sends no share events.
+- Which audio-processing stack should provide AEC/NS/AGC: `webrtc-audio-processing`,
+  `sonora`, or a custom pipeline? This needs real-device measurement and an ADR.
+- How should the client learn `SPEAK`/`STREAM` permission? Add effective
+  permission resolution or a session hint before claiming listen-only support.
+- Should the client fetch `GET /voice` for every visible voice channel so
+  unjoined rosters show counts? Current rosters only update from events/joins.
+- Should voice auto-rejoin after gateway reconnect, or always require a user
+  click? The protocol says sessions do not resume; the UX is unset.
+- Should self mute/deafen roll back on a failed REST update, or leave the
+  optimistic state until the next event/resync?
+- Should device hot-plug/default switching be handled in C11 or C12?
+- Should the jitter buffer prefill 2–3 frames and run Opus PLC on sequence gaps?
+- Should ICE restart or TURN credential refresh be exposed before release?
+- Should moderation controls ship only after permission resolution?
 - Where should channel/room gateway events be applied? The sidebar sync still
   has no owner.
 - Should chat REST calls refresh an access token on `401 token_expired` inside
   the worker, or should C12 own all re-auth?
 - Where should cross-restart gateway resume state live?
-- CI has not yet run the new provider HTTP code on Linux and Windows.
-- No unresolved protocol gaps. The `gif` embed and message create behavior use
-  the pinned contract as-is; the provider APIs are implementation choices, not
-  protocol.
+- CI has not yet run cpal/webrtc/opus on Linux and Windows.
+- No unresolved protocol gaps. The voice REST, `VOICE_SIGNAL`, ICE, media, and
+  event contracts follow the pinned spec; AEC/NS/AGC are implementation choices.
 
 ## Current state
 
 | Item | State |
 |---|---|
-| Git repository | `main`, C01–C09 commits, origin configured |
+| Git repository | `main`, C01–C10 commits, origin configured |
 | Cargo workspace | complete, 10 crates plus the vendored `xattr` shim |
-| App window | onboarding → discovery → shell → chat + members |
+| App window | onboarding → discovery → shell → chat + members + voice |
 | Identity / recovery phrase | implemented and tested |
 | Keychain / encrypted fallback | implemented; real-keychain test ignored |
 | Nest discovery / version negotiation | implemented and tested |
@@ -232,16 +242,17 @@ cargo test -p huginn-ui views::shell::tests::gif
 | SQLite cache | schema v2: rooms, channels, messages, members, roles, read states, unread counts, outbox, drafts, settings |
 | Chat UI | virtualized timeline, grouping, composer, edit/delete, unread divider |
 | Outbox / optimistic sends | implemented; retries while gateway is online |
-| Gateway application | message/room/member/reaction/prune events, presence, typing; ack after application |
+| Gateway application | message/room/member/reaction/prune/voice events, presence, typing; ack after application |
 | Members / presence / typing | implemented: grouped list, role colors, profile card, typing expiry, unread badges |
 | Attachments | uploads with progress/cancel, drop/paste, previews, lightbox, file cards/save |
 | Reactions | pills, quick picker, REST toggles, gateway events |
 | Links | https-only external open |
 | GIFs | Klipy default, Giphy fallback, picker search/trending, embeds, autoplay setting |
-| Voice / video | not started |
+| Voice | REST lifecycle, VOICE_SIGNAL, roster/self-state UI, cpal+Opus, webrtc 0.21 peer; AEC/listen-only gaps |
+| Video / screen share | not started |
 | Settings UI | not started |
-| CI | C05–C09 runs pending |
-| Next chunk | C10 — Voice |
+| CI | C05–C10 runs pending |
+| Next chunk | C11 — Video and screen share |
 
 ## Session log
 
@@ -375,3 +386,21 @@ cargo test -p huginn-ui views::shell::tests::gif
   architecture, and security docs.
 - `make check` green; 380 tests, 1 ignored. Process smoke test stayed alive and
   logged no panic or key. No live provider request was made; CI result pending.
+
+### 2026-12-09 — C10 Voice
+- Created `plans/10-voice.md`.
+- Added the voice protocol module with session/roster/ICE/media/signal types,
+  validation, redacted debug output, and the authenticated voice REST routes.
+- Added `VOICE_SIGNAL` to both gateway directions, unsequenced routing, and the
+  `media.v1` capability; loopback tests prove no sequence consumption.
+- Added the pure voice roster/speaking/self-state model, voice channel rows,
+  join/leave/mute/deafen panel, per-user volume, feature gating, and tests.
+- Added `huginn-audio` (cpal, Opus, capture/playback mixer) and `huginn-rtc`
+  (webrtc 0.21 peer, local Opus track, SDP validation, polite rollback, remote
+  track decode) with unit tests.
+- Added `[voice]` config/env, the voice worker, REST lifecycle, media bridge,
+  gateway signal routing, `voice.state`/`voice.speaking` application, speaking
+  expiry, and docs/ADR 0004.
+- `make check` green; 418 tests, 1 ignored. Process smoke test stayed alive and
+  logged no panic. No live microphone/SFU/TURN/second peer was available;
+  AEC/NS/AGC and listen-only permission gating remain gaps; CI result pending.

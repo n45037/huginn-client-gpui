@@ -86,6 +86,26 @@ and the recovery phrase loses the identity.
   before storing or rendering it. Provider JSON is untrusted and response
   bodies are capped.
 
+## Voice and media
+
+- Voice is gated by the effective discovery `voice`/`media` flag. Do not call
+  voice endpoints or send `VOICE_SIGNAL` when it is false.
+- Never send the nest bearer token to a STUN or TURN server. ICE credentials
+  are ephemeral, scoped to the voice session, and never logged, cached, or
+  included in `voice.state`.
+- Treat SDP, ICE candidates, remote addresses, and `voice_session_id` as
+  sensitive. Do not log them or put them in diagnostics. `VoiceSignal` and
+  `IceServer` redact those fields in `Debug`.
+- Validate the SDP profile and DTLS fingerprint presence before applying an
+  answer or offer. Refuse a changed certificate without a new negotiation.
+- Media is DTLS-SRTP to the nest SFU; the SFU can see media and is part of the
+  nest trust boundary. There is no end-to-end encryption in v1.
+- Audio and device callbacks run off the GPUI foreground thread. Never block
+  the UI on a device, codec, or ICE operation.
+- A member without `SPEAK` is listen-only; the client must not publish an audio
+  track. Server mute/deafen and permission changes are enforced by the nest.
+- Device loss ends the local media path cleanly; do not spin on reconnects.
+
 ## Logging and crash reports
 
 - Logs go to stderr through `tracing`.

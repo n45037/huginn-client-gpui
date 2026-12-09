@@ -10,14 +10,14 @@ implements that contract; it does not define it.
 
 ## Status
 
-C09 (GIF picker and provider integration) is complete. The repository builds a
-Cargo workspace and provides Ed25519 identities, a 24-word BIP39 recovery
-phrase, keychain and encrypted-file storage, nest and flock discovery, version
-negotiation, challenge-response login/registration, token storage and refresh,
-the gateway client, a SQLite cache with an offline outbox, chat, members,
-presence, typing, attachments, reactions, safe links, and client-side GIF
-search with Klipy (default) and Giphy (fallback). Voice, video, and settings
-are later chunks.
+C10 (Voice) is complete. The repository builds a Cargo workspace and provides
+Ed25519 identities, a 24-word BIP39 recovery phrase, keychain and encrypted-file
+storage, nest and flock discovery, version negotiation, challenge-response
+login/registration, token storage and refresh, the gateway client, a SQLite
+cache with an offline outbox, chat, members, presence, typing, attachments,
+reactions, safe links, client-side GIF search with Klipy (default) and Giphy
+(fallback), and WebRTC voice with Opus capture/playback. Video, settings, and
+packaging are later chunks.
 
 The OS keychain is the default secret store. Set `security.key_store = "file"`
 in the config or `HUGINN_KEY_STORE=file` to use the Argon2id +
@@ -74,6 +74,12 @@ api_key = ""            # bring your own provider app key
 content_filter = "medium" # Klipy: off, low, medium, high
 rating = "pg-13"        # Giphy: y, g, pg, pg-13, r
 autoplay = true         # false shows a Load button before external media
+
+[voice]
+input_device = ""       # empty uses the system default
+output_device = ""      # empty uses the system default
+self_mute = false
+self_deaf = false
 ```
 
 Environment overrides:
@@ -91,6 +97,10 @@ Environment overrides:
 | `HUGINN_GIF_CONTENT_FILTER` | Overrides `gif.content_filter` |
 | `HUGINN_GIF_RATING` | Overrides `gif.rating` |
 | `HUGINN_GIF_AUTOPLAY` | Overrides `gif.autoplay` |
+| `HUGINN_VOICE_INPUT` | Overrides `voice.input_device` |
+| `HUGINN_VOICE_OUTPUT` | Overrides `voice.output_device` |
+| `HUGINN_VOICE_SELF_MUTE` | Overrides `voice.self_mute` |
+| `HUGINN_VOICE_SELF_DEAF` | Overrides `voice.self_deaf` |
 
 Logs go to stderr. The crash log records the panic location, panic message,
 client version, and a timestamp; it does not dump the environment or

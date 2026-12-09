@@ -1,11 +1,11 @@
 # Huginn Client Implementation Guide
 
-Status: C09. Identity, secure storage, authentication, onboarding, discovery,
-the gateway, chat, members, attachments, reactions, and GIF embeds are
-documented; sections marked **pending** are filled in by the chunk named in
-each section. This document is a required deliverable: it must stay accurate
-enough for another person or AI to build a Huginn client without reading this
-repository's source.
+Status: C10. Identity, secure storage, authentication, onboarding, discovery,
+the gateway, chat, members, attachments, reactions, GIF embeds, and voice
+sessions are documented; sections marked **pending** are filled in by the chunk
+named in each section. This document is a required deliverable: it must stay
+accurate enough for another person or AI to build a Huginn client without
+reading this repository's source.
 
 ## Normative source
 
@@ -321,7 +321,8 @@ frame; binary frames are not used in v1.
 3. Send `IDENTIFY` within 10 seconds of `HELLO`. Include the REST access token,
    the selected gateway version, optional advisory capabilities, and an
    optional `resume_token`. Use the highest version the client supports that
-   the nest advertised.
+   the nest advertised. Advertise `media.v1` when implementing voice so the
+   gateway accepts `VOICE_SIGNAL`.
 4. Wait for `READY`. It carries the authenticated user, negotiated version,
    session ID (diagnostics only, not a credential), heartbeat policy, resume
    token and expiry, `resumed`, and the current `last_seq`. Do not process any
@@ -341,6 +342,11 @@ order. Ignore duplicates and any sequence below the expected value. If `seq` is
 greater than expected, do not apply it: stop, reconnect with the resume token,
 or refetch state through REST. Unknown event types are ignored but still advance
 the processed sequence, because the envelope is open and v1 is additive-only.
+
+**Voice signaling.** `VOICE_SIGNAL` is not a `DISPATCH`: it carries no sequence,
+is never replayed by resume, and is never stored. Do not acknowledge it and do
+not let it advance the sequence gate. Validate its type and fields before
+sending it into the media layer. See §12.
 
 **Resume and reconnect.** Every `READY` issues a new resume token and
 invalidates the previous one. To resume, reconnect, complete `HELLO`, and send
@@ -642,8 +648,91 @@ no network I/O.
 
 ## 12. Voice/video signaling and media pipeline
 
-**Pending (C10/C11).** Will cover gateway signaling, the SFU connection, device
-enumeration, Opus, AEC/NS/AGC, camera and screen capture, and rendering.
+**Feature gate.** Voice is available only when the effective discovery flag is
+true: `features.voice` when present, otherwise `features.media`. A false value
+disables the surface. `video` uses the same inheritance rule and controls camera
+and screen tracks; C11 implements those tracks. Do not call a voice endpoint or
+send `VOICE_SIGNAL` without the effective voice flag.
+
+**REST lifecycle.** A voice session is bound to one user, one gateway
+connection, and one `voice` or `video` channel. v1 allows one session per user
+per nest.
+
+| Method | Path | Success |
+|---|---|---|
+| `GET` | `/api/v1/channels/{channel_id}/voice` | `200 VoiceRoster` |
+| `POST` | `/api/v1/channels/{channel_id}/voice` | `201` new session, `200` idempotent rejoin |
+| `PATCH` | `/api/v1/channels/{channel_id}/voice` | `200 VoiceSession` |
+| `DELETE` | `/api/v1/channels/{channel_id}/voice` | `204`, idempotent |
+| `PATCH` | `/api/v1/channels/{channel_id}/voice/{user_id}` | `200 VoiceState` |
+
+Join takes an optional `VoiceJoinRequest` (`self_mute`, `self_deaf`,
+`self_video`, `self_stream`), returns the ICE servers, media policy, `polite`,
+and the post-join roster. A text channel is `400`; a hidden channel is `404`; a
+missing permission is `403`; a disabled or full SFU is `503
+voice_unavailable` with `details.reason`. Self updates need at least one field;
+an update without an active session is `409`. Moderation needs
+`MUTE_MEMBERS`/`DEAFEN_MEMBERS` and role hierarchy. Leave is idempotent and
+emits `voice.state` with a null `channel_id`. Joining another channel is a move:
+the old session ends, the old `voice_session_id` is invalid immediately, and
+the client discards the old PeerConnection. Voice sessions are not resumed after
+a gateway reconnect or nest restart.
+
+**Gateway signaling.** `VOICE_SIGNAL` is an unsequenced gateway message, not a
+`DISPATCH`. It is not replayed by resume and is not stored. The client sends
+`offer`, `answer`, and `ice`; the server also sends `error`. A malformed signal
+closes the gateway with `4000`; sustained abuse with `4009`. Every signal carries
+`voice_session_id` and, except errors, a fresh `negotiation_id`; offers and
+answers carry `sdp`, ICE carries a candidate object or `candidate: null` for
+end-of-candidates. SDP is capped at 256 KiB and a candidate at 2048 bytes.
+
+**Perfect negotiation.** The client is the polite peer when
+`VoiceSession.polite` is true. After join, add the allowed local tracks, create
+an offer, set it locally, and send `VOICE_SIGNAL offer`. Apply the server answer
+with the same negotiation ID. When the server offers a new track set, answer it.
+If a server offer arrives while the client has an outstanding local offer, roll
+back the local offer, answer the server offer, then send a fresh offer with a
+new negotiation ID. Treat `fatal: true` as session-over; for unknown error
+codes, `fatal` is authoritative. `negotiation_conflict` is non-fatal.
+
+**SDP, ICE, and security.** Use one BUNDLE transport, `a=rtcp-mux` on every
+media section, trickle ICE, DTLS-SRTP, and `UDP/TLS/RTP/SAVPF`. The client offers
+`a=setup:actpass` and `a=ice-options:trickle`; the server answers
+`a=setup:active`. Validate the DTLS fingerprint in the answer and refuse a
+changed certificate without a new negotiation. STUN/TURN URLs come only from the
+join response; TURN credentials are ephemeral and must never be logged or
+persisted. Never send the bearer token to an ICE server. ICE-TCP is a fallback.
+A failed ICE path means leave and join again; there is no successful-session
+signal for a dead media path.
+
+**Codec policy.** Opus is mandatory: 48 kHz, mono or stereo, 10/20/40/60 ms
+frames, negotiated bitrate ceiling, in-band FEC, optional DTX. The SFU forwards
+RTP without transcoding. The client owns jitter buffering, packet-loss
+concealment, AEC, noise suppression, and gain control. The reference client uses
+a small PCM buffer after Opus decode and per-user mixing; it does not yet run a
+full AEC/NS/AGC chain, so those processing stages are a later polish item. A
+member without `SPEAK` joins listen-only and must not publish an audio track.
+
+**Events and UI.** `voice.state` is the lasting roster record and is a full
+replacement per user; a null `channel_id` means the member left. `voice.speaking`
+is advisory and rate-limited. Render self mute/deafen, server mute/deafen,
+speaking indicators, participant counts, and per-user volume. UI state is not
+authorization; the nest and SFU enforce permissions.
+
+**Failure handling.** Do not spin on a failed join. Retry `503` with backoff and
+never retry `403`/`404` without a user action. On a fatal signal, gateway close,
+nest restart, or move, close the PeerConnection and end the local session. A
+listen-only member stays in the roster. Removed participant rows come from
+`voice.state`, not from RTP silence.
+
+**Reference implementation.** `huginn-api` owns all voice/ICE/media types and
+REST routes. `huginn-gateway` carries `VOICE_SIGNAL` and emits it without touching
+the sequence gate. `huginn-ui::voice` owns the roster, self flags, speaking
+expiry, and per-user volume, and `views::shell` renders the voice panel.
+`huginn-audio` owns cpal device streams, Opus, capture framing, and the playback
+mixer. `huginn-rtc` owns the webrtc 0.21 PeerConnection, local Opus track, remote
+track decode, and polite-offer rollback. `crates/app/src/voice.rs` owns the REST
+lifecycle, media bridge, and gateway signal routing.
 
 ## 13. Permissions and UI gating
 
@@ -726,6 +815,12 @@ Current mapping:
 | GIF provider adapters and validation | `crates/gif/src/` |
 | GIF picker state, embed model, autoplay reveal | `crates/ui/src/chat.rs` |
 | GIF config, provider tasks, embed sends | `crates/app/src/{config,gateway,chat}.rs` |
+| Voice REST types, ICE/media policy, VOICE_SIGNAL | `crates/api/src/protocol/{voice,gateway}.rs` |
+| Voice roster, speaking, self flags | `crates/ui/src/voice.rs` |
+| Voice channel panel and controls | `crates/ui/src/views/shell.rs` |
+| Opus, cpal capture/playback, mixer | `crates/audio/src/{codec,engine}.rs` |
+| WebRTC peer, SDP validation, remote tracks | `crates/rtc/src/session.rs` |
+| Voice REST/media/gateway orchestration | `crates/app/src/voice.rs` |
 | Discovery and invite state | `crates/ui/src/discovery.rs` |
 | Flock search and join orchestration | `crates/app/src/onboarding.rs` |
 | Gateway frames and token redaction | `crates/api/src/protocol/gateway.rs` |

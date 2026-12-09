@@ -1,12 +1,12 @@
 # Architecture
 
-Status: C09. The crate boundaries and runtime rules below are stable. Identity,
+Status: C10. The crate boundaries and runtime rules below are stable. Identity,
 secure storage, nest and flock discovery, authentication, onboarding, the
 community shell, the gateway client, the SQLite cache, text chat, members,
 roles, presence, typing, advisory unread badges, multi-flock search,
 invite-code joins, attachments, reactions, private image previews, safe
-external links, and client-side GIF search/embeds are implemented; voice,
-video, settings UI, and media capture are not.
+external links, client-side GIF search/embeds, and WebRTC voice are
+implemented; video, settings UI, and camera/screen capture are not.
 
 ## Goals
 
@@ -174,6 +174,33 @@ embeds. It performs no provider I/O. `gif.autoplay` controls whether message
 GIFs load automatically; when disabled, the view shows a placeholder until the
 user reveals that embed. The picker only loads thumbnails after the user opens
 it. A full message update replaces embeds; attachments remain immutable.
+
+## Voice
+
+`huginn-api` owns the voice REST and `VOICE_SIGNAL` types, TURN credential
+redaction, ICE/media policy validation, and the authenticated join/update/
+leave/roster/moderation routes. `huginn-gateway` carries unsequenced
+`VOICE_SIGNAL` frames in both directions and advertises `media.v1`; signaling
+never enters the sequence gate or the resume buffer.
+
+`crates/app/src/voice.rs` owns one voice worker. It calls the REST lifecycle,
+starts `huginn-audio` on a dedicated audio thread, builds `huginn-rtc` with the
+session's ICE servers and media policy, and runs a media bridge that maps local
+SDP/ICE to `VOICE_SIGNAL` and server signals back into the peer. A gateway
+disconnect, move, fatal signal, device loss, or explicit leave stops the
+PeerConnection and audio streams. Sessions are never resumed automatically.
+
+`huginn-audio` captures 48 kHz mono frames, encodes Opus, decodes remote payloads,
+and mixes per-user PCM into a bounded playback buffer. `huginn-rtc` uses webrtc
+0.21 with a tokio runtime, one local Opus track, remote track polling by
+`audio-<user_id>` track ID, and polite-offer rollback. It validates the SDP
+profile and fingerprint presence before applying an answer or offer. The
+reference implementation does not yet run AEC/NS/AGC; those are deferred.
+
+`huginn-ui::voice` owns the pure roster, self mute/deafen, server flags,
+speaking expiry, and per-user volume. `views::shell` renders voice channel
+participants and a join/leave/mute/deafen panel. The surface is hidden when the
+effective discovery voice flag is false.
 
 ## Data flow
 

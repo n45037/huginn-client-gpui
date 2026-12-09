@@ -1,6 +1,6 @@
 # PLAN.md — Huginn Client
 
-Status: C09 complete; C10 next
+Status: C10 complete; C11 next
 Updated: 2026-12-09
 Repository: `huginn-client`
 
@@ -220,7 +220,8 @@ Voice (C10):
 - Enumerate and select input/output devices.
 - cpal capture/playback.
 - Opus encode/decode.
-- AEC/NS/AGC pipeline; evaluate `webrtc-audio-processing` / `sonora`.
+- AEC/NS/AGC pipeline; deferred by ADR 0004 after evaluating
+  `webrtc-audio-processing` / `sonora`.
 - WebRTC peer connection to the nest SFU.
 - Mute, deafen, per-user volume, speaking indicators.
 - Handle device unplug, default-device changes, and network loss.
@@ -300,7 +301,7 @@ Maintenance:
 | C07 Discovery and invites | complete | `plans/07-discovery-invites.md` |
 | C08 Attachments and reactions | complete | `plans/08-attachments-reactions.md` |
 | C09 GIF picker and provider integration | complete | `plans/09-gif-picker.md` |
-| C10 Voice | not started | `plans/10-voice.md` |
+| C10 Voice | complete | `plans/10-voice.md` |
 | C11 Video and screen share | not started | `plans/11-video.md` |
 | C12 Settings and notifications | not started | `plans/12-settings-notifications.md` |
 | C13 Polish and release | not started | `plans/13-polish-release.md` |
@@ -341,7 +342,8 @@ Create ADRs in `docs/adr/` for:
 - GPUI version and platform support.
 - Tokio/GPUI bridge design.
 - Local cache schema and migration strategy.
-- Voice audio pipeline and AEC choice.
+- Voice audio pipeline and AEC choice — `docs/adr/0004-voice-audio.md` (AEC
+  deferred by the ADR).
 - GIF provider default and key policy — `docs/adr/0003-gif-provider.md`.
 - Packaging and update strategy.
 
@@ -389,7 +391,12 @@ Create ADRs in `docs/adr/` for:
   attribution, selected-GIF chip, `gif` message embeds, non-autoplay
   placeholders, and app orchestration on Tokio. Provider media is never cached
   or proxied.
+- C10 is complete: voice REST types/routes, `VOICE_SIGNAL` gateway transport,
+  the `media.v1` capability, a pure roster/speaking/self-state model, voice
+  channel UI and controls, cpal capture/playback, Opus encode/decode, a
+  webrtc 0.21 peer with polite-offer rollback and SDP validation, and app
+  orchestration. Full AEC/NS/AGC and video tracks are deferred.
 - `make check` is green locally on macOS arm64. CI is green on macOS, Linux,
-  and Windows for C04; C05–C09 CI results are pending at hand-off.
-- No voice, video, settings UI, or media capture exists yet.
-- Next: create `plans/10-voice.md` from this index and start C10.
+  and Windows for C04; C05–C10 CI results are pending at hand-off.
+- No video, settings UI, or media capture beyond voice exists yet.
+- Next: create `plans/11-video.md` from this index and start C11.

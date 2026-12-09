@@ -33,8 +33,8 @@ Normative reminders:
 - [x] **Task 4 — WebRTC peer and audio pipeline.**
   Add `huginn-rtc` with a Tokio-backed `webrtc` 0.21 peer wrapper: ICE server mapping, Opus local track, offer/answer/ICE, server-offer rollback/answer, remote track polling, DTLS/SDP validation hooks, connection state events, and clean shutdown. Add `huginn-audio` with cpal device enumeration/selection, 48 kHz capture and playback conversion, Opus encode/decode, a small PCM jitter buffer, mute/deafen/volume gates, and device-loss handling. Tests cover Opus round trips, SDP/profile validation, state transitions, buffer bounds, and device rescanning where the host permits it; real-device tests may be ignored and recorded.
 
-- [ ] **Task 5 — App orchestration, docs, and verification.**
-  Add `[voice]` configuration (input/output device, muted/deafened defaults, volume, voice processing flags) and env overrides. Wire join/leave/update/moderation intents through the voice worker: REST lifecycle, roster/state application, gateway signaling to/from the peer, audio start/stop, move/gateway-disconnect handling, and fatal-signal cleanup. Update `CLIENT_GUIDE.md` §12 and the voice parts of §7/§9/§10, `docs/PLAN.md`, `docs/architecture.md`, `docs/security.md`, ADR 0004 (voice audio pipeline), and `docs/PROGRESS.md`. Run `make check`, a process smoke test, and record any device or live-nest test gaps. Stop before C11.
+- [x] **Task 5 — App orchestration, docs, and verification.**
+  Add `[voice]` configuration (input/output devices and muted/deafened join defaults) with env overrides. Wire join/leave/update/volume intents through the voice worker: REST lifecycle, roster/state application, gateway signaling to/from the peer, audio start/stop, move/gateway-disconnect handling, and fatal-signal cleanup. Display server mute/deafen state; moderator action controls remain permission-gated work for a later chunk because effective permission resolution is not implemented. Update `CLIENT_GUIDE.md` §12 and the voice parts of §7, `docs/PLAN.md`, `docs/architecture.md`, `docs/security.md`, ADR 0004 (voice audio pipeline, AEC deferred), and `docs/PROGRESS.md`. Run `make check`, a process smoke test, and record any device or live-nest test gaps. Stop before C11.
 
 ## Acceptance criteria
 
@@ -47,14 +47,23 @@ Normative reminders:
 
 ## Verification
 
-- `make check` — record the final test count.
-- `cargo test -p huginn-api` — voice types, validation, routes, feature inheritance.
-- `cargo test -p huginn-gateway` — VOICE_SIGNAL loopback and sequence behavior.
-- `cargo test -p huginn-rtc` — peer state/SDP/profile logic.
-- `cargo test -p huginn-audio` — Opus round trips, buffering, device helpers.
-- `cargo test -p huginn-ui` — roster, speaking, controls, rendering.
-- `cargo test -p huginn-client` — config and orchestration.
-- Process smoke test with `HUGINN_KEY_STORE=file` and a temporary data directory. Record if no real microphone, TURN server, SFU, or second peer was available.
+- `make check` — green locally on macOS arm64; 418 tests, 1 ignored.
+- `cargo test -p huginn-api` — 108 passed: voice types, REST validation/routes,
+  feature inheritance, signaling redaction.
+- `cargo test -p huginn-gateway` — 31 passed including the VOICE_SIGNAL
+  loopback round trip that proves signaling consumes no sequence.
+- `cargo test -p huginn-rtc` — 4 passed: SDP profile validation, negotiation IDs,
+  and a real offer created by webrtc 0.21.
+- `cargo test -p huginn-audio` — 9 passed: Opus mono/stereo round trips, PLC,
+  downmix, mixer bounds/volume, and device-list typing.
+- `cargo test -p huginn-ui` — 135 passed: roster, speaking expiry, controls,
+  feature gating, and voice rendering.
+- `cargo test -p huginn-client` — 62 passed: config/env precedence, signaling
+  routing, shell updates, and participant mapping.
+- Process smoke test with `HUGINN_KEY_STORE=file` and a temporary data directory.
+  The process stayed alive; no live microphone, TURN server, SFU, or second peer
+  was available. AEC/NS/AGC are deferred; listen-only gating needs effective
+  permission resolution.
 
 ## Stop rule
 
