@@ -22,7 +22,7 @@ Normative reminders:
 - [x] **Task 1 — Gateway protocol types.**
   Add `huginn-api` gateway types for `HELLO`, `IDENTIFY`, `READY`, `HEARTBEAT`, `DISPATCH`, client frames, redacted access/resume tokens, and unknown-op handling. Validate versions, session IDs, token lengths, heartbeat policies, sequence bounds, event names, and object payloads. Tests cover valid frames, unknown fields ignored, unknown server ops ignored, malformed frames rejected, token redaction, and IDENTIFY serialization.
 
-- [ ] **Task 2 — Gateway core state.**
+- [x] **Task 2 — Gateway core state.**
   Add `huginn-gateway` errors, a jittered exponential `Backoff`, a sequence gate, a heartbeat watchdog, close-code policy, and an in-memory gateway session store for resume state and last acknowledged sequence. Tests cover backoff growth/cap/jitter bounds, in-order/duplicate/gap sequences, fresh vs resumed READY, watchdog deadlines, every documented close code, and monotonic acknowledgements.
 
 - [ ] **Task 3 — WebSocket connection loop.**

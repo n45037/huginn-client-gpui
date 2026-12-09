@@ -33,6 +33,7 @@ bip39 = "2"
 chacha20poly1305 = { version = "0.10", features = ["std"] }
 directories = "6"
 ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
+futures-util = "0.3"
 hex = "0.4"
 keyring = { version = "3", features = [
     "apple-native",
@@ -41,6 +42,7 @@ keyring = { version = "3", features = [
     "crypto-rust",
 ] }
 rand_core = { version = "0.6", features = ["getrandom"] }
+rand = "0.9"
 reqwest = { version = "0.12", default-features = false, features = [
     "json",
     "rustls-tls",
@@ -52,7 +54,11 @@ serde_json = "1"
 tempfile = "3"
 thiserror = "2"
 time = { version = "0.3", features = ["parsing", "formatting", "serde"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = [
+    "connect",
+    "rustls-tls-webpki-roots",
+] }
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

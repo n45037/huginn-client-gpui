@@ -16,8 +16,20 @@
 
 //! Gateway client for the Huginn realtime protocol.
 //!
-//! Placeholder crate created by C01. The connection lifecycle, heartbeat,
-//! resume, and dispatch loop land in C04.
+//! The crate owns the WebSocket lifecycle, heartbeat/acknowledgement tracking,
+//! dispatch ordering, reconnect with resume, and the event channel consumed by
+//! the app. Protocol frame types live in `huginn-api`.
 
-/// Marker kept so the crate exposes at least one symbol while it is a skeleton.
-pub const CRATE_READY: bool = true;
+pub mod backoff;
+pub mod close;
+pub mod error;
+pub mod heartbeat;
+pub mod sequence;
+pub mod session;
+
+pub use backoff::{Backoff, ReconnectPolicy};
+pub use close::{classify_close, CloseDisposition};
+pub use error::GatewayError;
+pub use heartbeat::HeartbeatWatchdog;
+pub use sequence::{SequenceGate, SequenceVerdict};
+pub use session::{GatewaySessionStore, SessionSnapshot};
