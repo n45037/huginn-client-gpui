@@ -30,11 +30,17 @@ pub use components::{
     avatar::{Avatar, AvatarSize},
     badge::{Badge, BadgeTone},
     button::{Button, ButtonVariant},
+    channel_item::ChannelItem,
+    connection_banner::ConnectionBanner,
     icon_button::IconButton,
     input::Input,
     text_input::{TextBuffer, TextInput},
     tooltip::Tooltip,
 };
 pub use root::RootView;
+pub use shell::{
+    ChannelEntry, ChannelKind, ConnectionState, NestEntry, RoomEntry, SessionProfile, ShellLayout,
+    ShellState, ShellStatus,
+};
 pub use theme::{Theme, ThemeMode};
 pub use views::onboarding::{OnboardingIntent, OnboardingPhase, OnboardingView};

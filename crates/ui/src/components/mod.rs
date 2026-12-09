@@ -22,6 +22,8 @@
 pub mod avatar;
 pub mod badge;
 pub mod button;
+pub mod channel_item;
+pub mod connection_banner;
 pub mod icon_button;
 pub mod input;
 pub mod text_input;

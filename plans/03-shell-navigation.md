@@ -18,7 +18,7 @@ Normative reminders:
 - [x] **Task 1 — Shell state and navigation.**
   Add a pure, testable shell model to `huginn-ui`: `SessionProfile`, `NestEntry`, `RoomEntry`, `ChannelEntry`, `ChannelKind`, `ShellStatus`, `ShellLayout`, and `ShellState`. Selection is index-based until the gateway supplies stable protocol IDs. Implement select by index, next/previous nest, next/previous channel, member-panel toggle, and connection/status setters with clear no-op behavior for empty lists. Tests cover wrapping, invalid indices, nest changes resetting the channel selection, unknown channel kinds, member visibility at each layout breakpoint, and status transitions.
 
-- [ ] **Task 2 — Shell components and theme tokens.**
+- [x] **Task 2 — Shell components and theme tokens.**
   Add a reusable `ConnectionBanner` with online, connecting, reconnecting, offline, and incompatible states, plus a `ChannelItem` row with a text/voice/video/unknown glyph, selected state, hover state, and click intent. Add `rail` and `content` colors to `Theme` so the rail, sidebar, and main pane read as distinct layers in both palettes. Tests cover banner visibility/labels, accessible contrast on every new surface, channel kinds, and selected/hover behavior.
 
 - [ ] **Task 3 — Shell view layout and states.**

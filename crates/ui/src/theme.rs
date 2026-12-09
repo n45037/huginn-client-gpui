@@ -60,8 +60,12 @@ pub struct Theme {
     pub mode: ThemeMode,
     /// The window and app background.
     pub background: Rgba,
+    /// The deepest layer, behind the nest rail.
+    pub rail: Rgba,
     /// Panels and cards that sit on the background.
     pub surface: Rgba,
+    /// The main chat/content pane.
+    pub content: Rgba,
     /// Surfaces under the pointer.
     pub surface_hover: Rgba,
     /// Hairline borders and dividers.
@@ -108,7 +112,9 @@ impl Theme {
         Self {
             mode: ThemeMode::Dark,
             background: rgb(0x1e1f22),
+            rail: rgb(0x1a1b1e),
             surface: rgb(0x2b2d31),
+            content: rgb(0x313338),
             surface_hover: rgb(0x35373c),
             border: rgb(0x3f4147),
             text: rgb(0xf2f3f5),
@@ -129,7 +135,9 @@ impl Theme {
         Self {
             mode: ThemeMode::Light,
             background: rgb(0xffffff),
+            rail: rgb(0xe3e5e8),
             surface: rgb(0xf2f3f5),
+            content: rgb(0xffffff),
             surface_hover: rgb(0xe6e8eb),
             border: rgb(0xd4d7dc),
             text: rgb(0x1e1f22),
@@ -219,6 +227,32 @@ mod tests {
     fn accent_text_is_readable_on_accent_in_both_modes() {
         for theme in [Theme::dark(), Theme::light()] {
             assert!(Theme::contrast_ratio(theme.accent_text, theme.accent) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn body_text_is_readable_on_rail_sidebar_and_content() {
+        for theme in [Theme::dark(), Theme::light()] {
+            for surface in [theme.rail, theme.surface, theme.content] {
+                assert!(
+                    Theme::contrast_ratio(theme.text, surface) >= 4.5,
+                    "body text fails contrast in {:?}",
+                    theme.mode
+                );
+                assert!(
+                    Theme::contrast_ratio(theme.text_muted, surface) >= 4.5,
+                    "muted text fails contrast in {:?}",
+                    theme.mode
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shell_layers_are_visibly_distinct() {
+        for theme in [Theme::dark(), Theme::light()] {
+            assert_ne!(theme.rail, theme.surface);
+            assert_ne!(theme.surface, theme.content);
         }
     }
 
