@@ -32,7 +32,7 @@ use huginn_identity::{
 use huginn_store::Store;
 use tokio::runtime::Runtime;
 
-use crate::config::{GifConfig, VoiceConfig};
+use crate::config::{GifConfig, VideoConfig, VoiceConfig};
 
 /// The encrypted fallback vault file name inside the data directory.
 pub const VAULT_FILE_NAME: &str = "vault.huginn";
@@ -120,6 +120,7 @@ pub struct AppServices {
     discovery_flocks: Mutex<Vec<String>>,
     gif: Mutex<GifConfig>,
     voice: Mutex<VoiceConfig>,
+    video: Mutex<VideoConfig>,
 }
 
 impl AppServices {
@@ -149,6 +150,7 @@ impl AppServices {
             discovery_flocks: Mutex::new(Vec::new()),
             gif: Mutex::new(GifConfig::default()),
             voice: Mutex::new(VoiceConfig::default()),
+            video: Mutex::new(VideoConfig::default()),
         })
     }
 
@@ -164,6 +166,21 @@ impl AppServices {
         self.voice
             .lock()
             .map(|voice| voice.clone())
+            .unwrap_or_default()
+    }
+
+    /// Installs the camera and screen capture configuration.
+    pub fn configure_video(&self, config: VideoConfig) {
+        if let Ok(mut video) = self.video.lock() {
+            *video = config;
+        }
+    }
+
+    /// The effective camera and screen capture configuration.
+    pub fn video_config(&self) -> VideoConfig {
+        self.video
+            .lock()
+            .map(|video| video.clone())
             .unwrap_or_default()
     }
 

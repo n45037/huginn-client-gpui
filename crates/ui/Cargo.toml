@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 gpui.workspace = true
+image.workspace = true
 time.workspace = true
 
 [dev-dependencies]

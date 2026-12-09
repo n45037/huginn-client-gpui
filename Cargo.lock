@@ -3416,6 +3416,7 @@ dependencies = [
  "huginn-gateway",
  "huginn-gif",
  "huginn-identity",
+ "huginn-media",
  "huginn-rtc",
  "huginn-store",
  "huginn-ui",
@@ -3525,6 +3526,7 @@ name = "huginn-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "image",
  "time",
 ]
 

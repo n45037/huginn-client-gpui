@@ -27,6 +27,7 @@ pub mod members;
 pub mod root;
 pub mod shell;
 pub mod theme;
+pub mod video;
 pub mod views;
 pub mod voice;
 
@@ -57,6 +58,7 @@ pub use shell::{
     ShellState, ShellStatus,
 };
 pub use theme::{Theme, ThemeMode};
+pub use video::{render_image, CameraChoice, ScreenChoice, VideoModel, VideoStatus, VideoTile};
 pub use views::onboarding::{OnboardingIntent, OnboardingPhase, OnboardingView};
 pub use views::shell::{bind_shell_keys, ShellIntent, ShellView};
 pub use voice::{VoiceModel, VoiceParticipant, VoiceSessionView, VoiceStatus, SPEAKING_TTL};

@@ -28,12 +28,15 @@ use huginn_api::{
 };
 use huginn_audio::{AudioConfig, AudioEvent, AudioHandle, AudioInput};
 use huginn_gateway::GatewayHandle;
-use huginn_rtc::{RtcCandidate, RtcConfig, RtcEvent, RtcHandle, RtcIceServer};
-use huginn_ui::VoiceParticipant;
+use huginn_media::{CaptureConfig, CaptureEvent, CaptureSource, EncodedVideoFrame, VideoCapture};
+use huginn_rtc::{
+    RemoteVideoFrame, RtcCandidate, RtcConfig, RtcEvent, RtcHandle, RtcIceServer, RtcVideoConfig,
+};
+use huginn_ui::{render_image, CameraChoice, ScreenChoice, VoiceParticipant};
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
-use crate::config::VoiceConfig;
+use crate::config::{VideoConfig, VoiceConfig};
 
 /// Session facts needed by the voice worker.
 #[derive(Clone)]
@@ -46,8 +49,12 @@ pub struct VoiceBootstrap {
     pub own_user_id: String,
     /// Whether the nest advertises the effective voice flag.
     pub enabled: bool,
+    /// Whether the nest advertises the effective video flag.
+    pub video_enabled: bool,
     /// Audio device and default flag configuration.
     pub config: VoiceConfig,
+    /// Camera and screen capture configuration.
+    pub video_config: VideoConfig,
 }
 
 /// Commands sent to the voice worker.
@@ -78,6 +85,17 @@ pub enum VoiceCommand {
         user_id: String,
         /// Volume in percent, 0–200.
         volume_percent: u8,
+    },
+    /// Turn the local camera or screen share on or off.
+    UpdateVideo {
+        /// Whether the camera should publish.
+        self_video: Option<bool>,
+        /// Whether the screen should publish.
+        self_stream: Option<bool>,
+        /// Selected camera device ID.
+        camera_device: Option<String>,
+        /// Selected screen source ID.
+        screen_source: Option<u32>,
     },
     /// One server `VOICE_SIGNAL` frame.
     Signal(Box<VoiceSignal>),
@@ -114,6 +132,51 @@ pub enum VoiceUpdate {
     Ended,
     /// The local session ended with a safe error.
     Failed(String),
+    /// Discovery and the joined session say whether video is available.
+    VideoSupported(bool),
+    /// Selectable cameras and screens.
+    VideoDevices {
+        /// Available cameras.
+        cameras: Vec<CameraChoice>,
+        /// Available screens.
+        screens: Vec<ScreenChoice>,
+    },
+    /// Authoritative local video flags.
+    VideoSelfFlags {
+        /// Camera publishing state.
+        camera: bool,
+        /// Screen publishing state.
+        screen: bool,
+    },
+    /// A downscaled local preview frame.
+    VideoPreview(std::sync::Arc<gpui::RenderImage>),
+    /// One decoded remote video frame.
+    VideoFrame {
+        /// Publisher user ID.
+        user_id: String,
+        /// SFU track ID.
+        track_id: String,
+        /// Frame width.
+        width: u32,
+        /// Frame height.
+        height: u32,
+        /// Render image.
+        frame: std::sync::Arc<gpui::RenderImage>,
+    },
+    /// A remote video track ended.
+    VideoTrackEnded {
+        /// SFU track ID.
+        track_id: String,
+    },
+    /// A local video source failed.
+    VideoFailed {
+        /// User-presentable error text.
+        message: String,
+        /// Whether the camera failed.
+        camera: bool,
+        /// Whether the screen share failed.
+        screen: bool,
+    },
 }
 
 /// The shell-facing shape of a joined session.
@@ -129,6 +192,10 @@ pub struct VoiceSessionView {
     pub self_mute: bool,
     /// Local deafen flag.
     pub self_deaf: bool,
+    /// Local camera flag.
+    pub self_video: bool,
+    /// Local screen-share flag.
+    pub self_stream: bool,
     /// Roster after the join.
     pub participants: Vec<VoiceParticipant>,
 }
@@ -153,6 +220,49 @@ struct Worker {
     media_events: Option<mpsc::UnboundedReceiver<MediaEvent>>,
     channel_id: Option<String>,
     session_id: Option<String>,
+    video_supported: bool,
+    video_camera: bool,
+    video_screen: bool,
+    camera_device: Option<String>,
+    screen_source: Option<u32>,
+    camera_capture: Option<VideoCapture>,
+    screen_capture: Option<VideoCapture>,
+    camera_capture_device: Option<String>,
+    screen_capture_source: Option<u32>,
+    video_events: mpsc::UnboundedReceiver<VideoCaptureEvent>,
+    video_events_tx: mpsc::UnboundedSender<VideoCaptureEvent>,
+}
+
+/// Capture events tagged by local source.
+#[derive(Debug)]
+enum VideoCaptureEvent {
+    Camera(CaptureEvent),
+    Screen(CaptureEvent),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VideoKind {
+    Camera,
+    Screen,
+}
+
+fn spawn_capture(
+    kind: VideoKind,
+    config: CaptureConfig,
+    events: mpsc::UnboundedSender<VideoCaptureEvent>,
+) -> Result<VideoCapture, huginn_media::MediaError> {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let capture = huginn_media::start_capture(config, sender)?;
+    tokio::spawn(async move {
+        while let Some(event) = receiver.recv().await {
+            let event = match kind {
+                VideoKind::Camera => VideoCaptureEvent::Camera(event),
+                VideoKind::Screen => VideoCaptureEvent::Screen(event),
+            };
+            let _ = events.send(event);
+        }
+    });
+    Ok(capture)
 }
 
 struct ActiveMedia {
@@ -166,6 +276,7 @@ async fn run(
     updates: mpsc::UnboundedSender<VoiceUpdate>,
 ) {
     let enabled = bootstrap.enabled;
+    let (video_events_tx, video_events) = mpsc::unbounded_channel();
     let mut worker = Worker {
         bootstrap,
         gateway,
@@ -175,6 +286,17 @@ async fn run(
         media_events: None,
         channel_id: None,
         session_id: None,
+        video_supported: false,
+        video_camera: false,
+        video_screen: false,
+        camera_device: None,
+        screen_source: None,
+        camera_capture: None,
+        screen_capture: None,
+        camera_capture_device: None,
+        screen_capture_source: None,
+        video_events,
+        video_events_tx,
     };
     worker.send(VoiceUpdate::Supported(enabled));
     loop {
@@ -189,6 +311,9 @@ async fn run(
                     }
                     VoiceCommand::SetVolume { user_id, volume_percent } => {
                         worker.set_volume(&user_id, volume_percent);
+                    }
+                    VoiceCommand::UpdateVideo { self_video, self_stream, camera_device, screen_source } => {
+                        worker.update_video(self_video, self_stream, camera_device, screen_source).await;
                     }
                     VoiceCommand::Signal(signal) => worker.signal(*signal).await,
                     VoiceCommand::GatewayOffline => {
@@ -214,6 +339,11 @@ async fn run(
                     worker.handle_media_event(event).await;
                 }
             }
+            event = worker.video_events.recv() => {
+                if let Some(event) = event {
+                    worker.handle_video_event(event).await;
+                }
+            }
         }
     }
 }
@@ -234,6 +364,11 @@ impl Worker {
             return;
         }
         self.leave_current().await;
+        self.video_supported = false;
+        self.video_camera = false;
+        self.video_screen = false;
+        self.camera_device = self.bootstrap.video_config.camera_device.clone();
+        self.screen_source = self.bootstrap.video_config.screen_source;
 
         let request = VoiceJoinRequest {
             self_mute: self.bootstrap.config.self_mute,
@@ -253,6 +388,13 @@ impl Worker {
                 return;
             }
         };
+
+        let video_codec = session
+            .media
+            .video_codecs
+            .iter()
+            .any(|codec| codec.eq_ignore_ascii_case("vp8"));
+        self.video_supported = self.bootstrap.video_enabled && video_codec;
 
         let audio_config = AudioConfig {
             input_device: self.bootstrap.config.input_device.clone(),
@@ -284,6 +426,16 @@ impl Worker {
             audio.set_deafened(true);
         }
 
+        let (video_frames_tx, video_frames_rx) = mpsc::unbounded_channel();
+        let video = self.video_supported.then_some(RtcVideoConfig {
+            width: self.bootstrap.video_config.width,
+            height: self.bootstrap.video_config.height,
+            fps: self.bootstrap.video_config.fps,
+            camera_bitrate_bps: self.bootstrap.video_config.camera_bitrate_bps,
+            screen_bitrate_bps: self.bootstrap.video_config.screen_bitrate_bps,
+            camera: false,
+            screen: false,
+        });
         let rtc_config = RtcConfig {
             ice_servers: session
                 .ice_servers
@@ -300,11 +452,8 @@ impl Worker {
             dtx: session.media.opus.dtx,
             polite: session.polite,
             playback: audio.playback_sender(),
-            video: None,
-            video_frames: {
-                let (frames, _receiver) = mpsc::unbounded_channel();
-                frames
-            },
+            video,
+            video_frames: video_frames_tx,
         };
         let rtc = match huginn_rtc::start(rtc_config).await {
             Ok(rtc) => rtc,
@@ -329,6 +478,7 @@ impl Worker {
             session.voice_session_id.clone(),
             rtc,
             audio,
+            video_frames_rx,
             media_events_tx,
         );
         if request.self_mute {
@@ -341,17 +491,65 @@ impl Worker {
         self.media_events = Some(media_events_rx);
         self.channel_id = Some(channel_id.clone());
         self.session_id = Some(session.voice_session_id.clone());
+        self.send(VoiceUpdate::VideoSupported(self.video_supported));
         self.send(VoiceUpdate::Session(VoiceSessionView {
             channel_id,
             session_id: session.voice_session_id,
             own_user_id: self.bootstrap.own_user_id.clone(),
             self_mute: session.self_mute,
             self_deaf: session.self_deaf,
+            self_video: session.self_video,
+            self_stream: session.self_stream,
             participants: session.participants.iter().map(voice_participant).collect(),
         }));
+        if self.video_supported {
+            self.spawn_device_enumeration();
+        }
         if let Some(media) = &self.media {
             media.handle.create_offer();
         }
+        let start_camera = self.bootstrap.video_config.start_camera;
+        let start_screen = self.bootstrap.video_config.start_screen;
+        if self.video_supported && (start_camera || start_screen) {
+            self.update_video(Some(start_camera), Some(start_screen), None, None)
+                .await;
+        }
+    }
+
+    fn spawn_device_enumeration(&self) {
+        let updates = self.updates.clone();
+        tokio::spawn(async move {
+            let result = tokio::task::spawn_blocking(|| {
+                (
+                    huginn_media::enumerate_cameras(),
+                    huginn_media::enumerate_screens(),
+                )
+            })
+            .await;
+            let Ok((cameras, screens)) = result else {
+                return;
+            };
+            let cameras = cameras
+                .unwrap_or_default()
+                .into_iter()
+                .map(|camera| CameraChoice {
+                    id: camera.id,
+                    name: camera.name,
+                })
+                .collect();
+            let screens = screens
+                .unwrap_or_default()
+                .into_iter()
+                .map(|screen| ScreenChoice {
+                    id: screen.id,
+                    name: screen.name,
+                    width: screen.width,
+                    height: screen.height,
+                    primary: screen.primary,
+                })
+                .collect();
+            let _ = updates.send(VoiceUpdate::VideoDevices { cameras, screens });
+        });
     }
 
     async fn leave(&mut self, channel_id: &str) {
@@ -366,6 +564,9 @@ impl Worker {
         let channel_id = self.channel_id.take();
         self.session_id = None;
         self.stop_media();
+        self.video_supported = false;
+        self.camera_device = None;
+        self.screen_source = None;
         if let Some(channel_id) = channel_id {
             let _ = self
                 .bootstrap
@@ -376,11 +577,28 @@ impl Worker {
     }
 
     fn stop_media(&mut self) {
+        self.stop_video();
         if let Some(media) = &self.media {
             media.handle.stop();
         }
         self.media = None;
         self.media_events = None;
+    }
+
+    fn stop_video(&mut self) {
+        if let Some(mut capture) = self.camera_capture.take() {
+            capture.stop();
+        }
+        if let Some(mut capture) = self.screen_capture.take() {
+            capture.stop();
+        }
+        self.camera_capture_device = None;
+        self.screen_capture_source = None;
+        self.video_camera = false;
+        self.video_screen = false;
+        if let Some(media) = &self.media {
+            media.handle.set_video_tracks(false, false);
+        }
     }
 
     async fn update_self(
@@ -419,10 +637,249 @@ impl Worker {
                     own_user_id: self.bootstrap.own_user_id.clone(),
                     self_mute: session.self_mute,
                     self_deaf: session.self_deaf,
+                    self_video: session.self_video,
+                    self_stream: session.self_stream,
                     participants: session.participants.iter().map(voice_participant).collect(),
                 }));
             }
             Err(error) => warn!(%error, "voice self update failed"),
+        }
+    }
+
+    async fn update_video(
+        &mut self,
+        self_video: Option<bool>,
+        self_stream: Option<bool>,
+        camera_device: Option<String>,
+        screen_source: Option<u32>,
+    ) {
+        let Some(channel_id) = self.channel_id.clone() else {
+            return;
+        };
+        if !self.video_supported {
+            self.send(VoiceUpdate::VideoFailed {
+                message: "Video is unavailable on this nest.".to_owned(),
+                camera: true,
+                screen: true,
+            });
+            return;
+        }
+        if let Some(device) = camera_device {
+            self.camera_device = Some(device);
+        }
+        if let Some(source) = screen_source {
+            self.screen_source = Some(source);
+        }
+        let camera = self_video.unwrap_or(self.video_camera);
+        let screen = self_stream.unwrap_or(self.video_screen);
+        let request = VoiceUpdateRequest {
+            self_mute: None,
+            self_deaf: None,
+            self_video: Some(camera),
+            self_stream: Some(screen),
+        };
+        match self
+            .bootstrap
+            .client
+            .update_voice(self.bootstrap.access_token.as_str(), &channel_id, &request)
+            .await
+        {
+            Ok(session) => {
+                self.video_camera = session.self_video;
+                self.video_screen = session.self_stream;
+            }
+            Err(error) => {
+                self.send(VoiceUpdate::VideoFailed {
+                    message: error.user_message().to_owned(),
+                    camera: true,
+                    screen: true,
+                });
+                return;
+            }
+        }
+
+        let mut failed = false;
+        if let Err(error) = self.sync_camera_capture() {
+            failed = true;
+            self.video_camera = false;
+            self.send(VoiceUpdate::VideoFailed {
+                message: error.user_message().to_owned(),
+                camera: true,
+                screen: false,
+            });
+        }
+        if let Err(error) = self.sync_screen_capture() {
+            failed = true;
+            self.video_screen = false;
+            self.send(VoiceUpdate::VideoFailed {
+                message: error.user_message().to_owned(),
+                camera: false,
+                screen: true,
+            });
+        }
+        if let Some(media) = &self.media {
+            media
+                .handle
+                .set_video_tracks(self.video_camera, self.video_screen);
+        }
+        if !self.video_camera && !self.video_screen {
+            let request = VoiceUpdateRequest {
+                self_mute: None,
+                self_deaf: None,
+                self_video: Some(false),
+                self_stream: Some(false),
+            };
+            let _ = self
+                .bootstrap
+                .client
+                .update_voice(self.bootstrap.access_token.as_str(), &channel_id, &request)
+                .await;
+        }
+        if !failed {
+            self.send(VoiceUpdate::VideoSelfFlags {
+                camera: self.video_camera,
+                screen: self.video_screen,
+            });
+        }
+    }
+
+    fn sync_camera_capture(&mut self) -> Result<(), huginn_media::MediaError> {
+        if !self.video_camera {
+            if let Some(mut capture) = self.camera_capture.take() {
+                capture.stop();
+            }
+            self.camera_capture_device = None;
+            return Ok(());
+        }
+        if self.camera_capture.is_some() && self.camera_capture_device == self.camera_device {
+            return Ok(());
+        }
+        if let Some(mut capture) = self.camera_capture.take() {
+            capture.stop();
+        }
+        let config = CaptureConfig {
+            source: CaptureSource::Camera {
+                device_id: self.camera_device.clone(),
+            },
+            width: self.bootstrap.video_config.width,
+            height: self.bootstrap.video_config.height,
+            fps: self.bootstrap.video_config.fps,
+            bitrate_bps: self.bootstrap.video_config.camera_bitrate_bps,
+        };
+        self.camera_capture = Some(spawn_capture(
+            VideoKind::Camera,
+            config,
+            self.video_events_tx.clone(),
+        )?);
+        self.camera_capture_device = self.camera_device.clone();
+        Ok(())
+    }
+
+    fn sync_screen_capture(&mut self) -> Result<(), huginn_media::MediaError> {
+        if !self.video_screen {
+            if let Some(mut capture) = self.screen_capture.take() {
+                capture.stop();
+            }
+            self.screen_capture_source = None;
+            return Ok(());
+        }
+        if self.screen_capture.is_some() && self.screen_capture_source == self.screen_source {
+            return Ok(());
+        }
+        if let Some(mut capture) = self.screen_capture.take() {
+            capture.stop();
+        }
+        let config = CaptureConfig {
+            source: CaptureSource::Screen {
+                source_id: self.screen_source,
+            },
+            width: self.bootstrap.video_config.width,
+            height: self.bootstrap.video_config.height,
+            fps: self.bootstrap.video_config.fps,
+            bitrate_bps: self.bootstrap.video_config.screen_bitrate_bps,
+        };
+        self.screen_capture = Some(spawn_capture(
+            VideoKind::Screen,
+            config,
+            self.video_events_tx.clone(),
+        )?);
+        self.screen_capture_source = self.screen_source;
+        Ok(())
+    }
+
+    async fn handle_video_event(&mut self, event: VideoCaptureEvent) {
+        match event {
+            VideoCaptureEvent::Camera(CaptureEvent::Encoded(frame)) => {
+                if let Some(media) = &self.media {
+                    media.handle.push_camera_frame(frame);
+                }
+            }
+            VideoCaptureEvent::Screen(CaptureEvent::Encoded(frame)) => {
+                if let Some(media) = &self.media {
+                    media.handle.push_screen_frame(frame);
+                }
+            }
+            VideoCaptureEvent::Camera(CaptureEvent::Preview(frame))
+            | VideoCaptureEvent::Screen(CaptureEvent::Preview(frame)) => {
+                if let Some(image) = render_image(frame.width(), frame.height(), frame.rgba()) {
+                    self.send(VoiceUpdate::VideoPreview(image));
+                }
+            }
+            VideoCaptureEvent::Camera(CaptureEvent::Started)
+            | VideoCaptureEvent::Screen(CaptureEvent::Started) => {
+                self.send(VoiceUpdate::VideoSelfFlags {
+                    camera: self.video_camera,
+                    screen: self.video_screen,
+                });
+            }
+            VideoCaptureEvent::Camera(CaptureEvent::Error(error)) => {
+                self.handle_video_failure(true, false, error.user_message().to_owned())
+                    .await;
+            }
+            VideoCaptureEvent::Screen(CaptureEvent::Error(error)) => {
+                self.handle_video_failure(false, true, error.user_message().to_owned())
+                    .await;
+            }
+        }
+    }
+
+    async fn handle_video_failure(&mut self, camera: bool, screen: bool, message: String) {
+        if camera {
+            if let Some(mut capture) = self.camera_capture.take() {
+                capture.stop();
+            }
+            self.camera_capture_device = None;
+            self.video_camera = false;
+        }
+        if screen {
+            if let Some(mut capture) = self.screen_capture.take() {
+                capture.stop();
+            }
+            self.screen_capture_source = None;
+            self.video_screen = false;
+        }
+        if let Some(media) = &self.media {
+            media
+                .handle
+                .set_video_tracks(self.video_camera, self.video_screen);
+        }
+        self.send(VoiceUpdate::VideoFailed {
+            message,
+            camera,
+            screen,
+        });
+        if let Some(channel_id) = self.channel_id.clone() {
+            let request = VoiceUpdateRequest {
+                self_mute: None,
+                self_deaf: None,
+                self_video: Some(self.video_camera),
+                self_stream: Some(self.video_screen),
+            };
+            let _ = self
+                .bootstrap
+                .client
+                .update_voice(self.bootstrap.access_token.as_str(), &channel_id, &request)
+                .await;
         }
     }
 
@@ -455,12 +912,40 @@ impl Worker {
                     "The voice connection failed.".to_owned(),
                 ));
             }
+            MediaEvent::Rtc(RtcEvent::VideoTrackEnded { track_id, .. }) => {
+                self.send(VoiceUpdate::VideoTrackEnded { track_id });
+            }
+            MediaEvent::Rtc(RtcEvent::VideoError(message)) => {
+                debug!(%message, "video track negotiation failed");
+                let camera = self.video_camera;
+                let screen = self.video_screen;
+                self.handle_video_failure(
+                    camera,
+                    screen,
+                    "The video connection failed.".to_owned(),
+                )
+                .await;
+            }
             MediaEvent::Rtc(RtcEvent::TrackEnded { .. })
-            | MediaEvent::Rtc(RtcEvent::VideoTrackEnded { .. })
             | MediaEvent::Rtc(RtcEvent::Connected)
             | MediaEvent::Rtc(RtcEvent::LocalOffer { .. })
             | MediaEvent::Rtc(RtcEvent::LocalAnswer { .. })
             | MediaEvent::Rtc(RtcEvent::LocalIce { .. }) => {}
+            MediaEvent::VideoFrame(frame) => {
+                if let Some(image) = render_image(
+                    frame.frame.width(),
+                    frame.frame.height(),
+                    frame.frame.rgba(),
+                ) {
+                    self.send(VoiceUpdate::VideoFrame {
+                        user_id: frame.user_id,
+                        track_id: frame.track_id,
+                        width: frame.frame.width(),
+                        height: frame.frame.height(),
+                        frame: image,
+                    });
+                }
+            }
             MediaEvent::AudioError(message) => {
                 self.stop_media();
                 self.send(VoiceUpdate::Failed(message));
@@ -482,6 +967,7 @@ pub(crate) fn voice_participant(state: &VoiceState) -> VoiceParticipant {
 
 enum MediaEvent {
     Rtc(RtcEvent),
+    VideoFrame(RemoteVideoFrame),
     AudioError(String),
 }
 
@@ -491,6 +977,9 @@ enum MediaCommand {
     Mute(bool),
     Deafened(bool),
     Volume { user_id: String, volume: f32 },
+    SetVideoTracks { camera: bool, screen: bool },
+    CameraFrame(EncodedVideoFrame),
+    ScreenFrame(EncodedVideoFrame),
     Stop,
 }
 
@@ -522,6 +1011,20 @@ impl MediaHandle {
         });
     }
 
+    fn set_video_tracks(&self, camera: bool, screen: bool) {
+        let _ = self
+            .commands
+            .send(MediaCommand::SetVideoTracks { camera, screen });
+    }
+
+    fn push_camera_frame(&self, frame: EncodedVideoFrame) {
+        let _ = self.commands.send(MediaCommand::CameraFrame(frame));
+    }
+
+    fn push_screen_frame(&self, frame: EncodedVideoFrame) {
+        let _ = self.commands.send(MediaCommand::ScreenFrame(frame));
+    }
+
     fn stop(&self) {
         let _ = self.commands.send(MediaCommand::Stop);
     }
@@ -532,6 +1035,7 @@ fn spawn_media(
     session_id: String,
     mut rtc: RtcHandle,
     mut audio: AudioHandle,
+    mut video_frames: mpsc::UnboundedReceiver<RemoteVideoFrame>,
     events: mpsc::UnboundedSender<MediaEvent>,
 ) -> MediaHandle {
     let (commands, mut command_rx) = mpsc::unbounded_channel();
@@ -565,6 +1069,11 @@ fn spawn_media(
                         MediaCommand::Volume { user_id, volume } => {
                             audio.set_volume(user_id, volume);
                         }
+                        MediaCommand::SetVideoTracks { camera, screen } => {
+                            rtc.set_video_tracks(camera, screen);
+                        }
+                        MediaCommand::CameraFrame(frame) => rtc.push_camera_frame(frame),
+                        MediaCommand::ScreenFrame(frame) => rtc.push_screen_frame(frame),
                         MediaCommand::Stop => break,
                     }
                 }
@@ -577,10 +1086,12 @@ fn spawn_media(
                         }
                     }
                 }
+                Some(frame) = video_frames.recv() => {
+                    let _ = events.send(MediaEvent::VideoFrame(frame));
+                }
                 Some(event) = rtc.recv() => {
                     match event {
-                        RtcEvent::LocalOffer { negotiation_id, sdp } => {
-                            send_signal(
+                        RtcEvent::LocalOffer { negotiation_id, sdp } => {                            send_signal(
                                 &gateway,
                                 VoiceSignal::offer(session_id.clone(), negotiation_id, sdp),
                                 &events,
@@ -611,6 +1122,10 @@ fn spawn_media(
                         }
                         RtcEvent::Connected => {
                             let _ = events.send(MediaEvent::Rtc(RtcEvent::Connected));
+                        }
+                        RtcEvent::VideoError(message) => {
+                            let _ =
+                                events.send(MediaEvent::Rtc(RtcEvent::VideoError(message)));
                         }
                         other @ (RtcEvent::Disconnected | RtcEvent::Error(_)) => {
                             let _ = events.send(MediaEvent::Rtc(other));

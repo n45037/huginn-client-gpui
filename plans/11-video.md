@@ -25,10 +25,10 @@ Normative reminders:
 - [x] **Task 2 — WebRTC video tracks and SDP.**
   Extend `huginn-rtc` with optional local camera and screen VP8 tracks, encoded-frame commands, remote video track detection by the SFU track ID (`video-<user_id>-<mid>`), VP8 RTP depacketization, decode to RGBA frames, keyframe requests on decode gaps, and `VideoFrame`/`VideoTrackEnded` events. Validate video m-lines and the VP8 payload in the SDP profile while keeping the audio-only path working. Tests cover local offers with zero, one, and two video m-lines, VP8 SDP validation, track ID parsing, and encode/decode event routing.
 
-- [ ] **Task 3 — Video model and rendering in GPUI.**
+- [x] **Task 3 — Video model and rendering in GPUI.**
   Add a pure `huginn-ui::video` model: feature support, local camera/screen enabled flags, source picker state, remote tiles keyed by publisher and track, frame generations, permission/device error text, and self-flag reconciliation. Render a video stage above the voice roster with camera/screen tiles, local preview, participant names, a source picker, camera/screen toggles, and explicit unsupported/permission-denied/device-lost states. Video UI is hidden when unsupported. Tests cover model transitions, tile lifecycle, picker behavior, feature gating, and rendering selectors.
 
-- [ ] **Task 4 — App orchestration and configuration.**
+- [x] **Task 4 — App orchestration and configuration.**
   Add `[video]` configuration (camera device, width, height, frame rate, bitrate, screen source, and capture defaults) with `HUGINN_VIDEO_*` overrides. Wire camera/screen intents through the voice worker: start/stop the capture thread, encode and feed the RTC tracks, send REST `self_video`/`self_stream` updates, apply remote frames to the shell, stop video on leave/move/gateway loss, and keep audio alive when video permission or a device fails. Tests cover config precedence, worker state transitions, REST update mapping, failure isolation, and gateway cleanup.
 
 - [ ] **Task 5 — Docs and verification.**

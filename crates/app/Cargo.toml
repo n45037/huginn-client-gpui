@@ -14,6 +14,7 @@ huginn-api.workspace = true
 huginn-audio.workspace = true
 huginn-gateway.workspace = true
 huginn-gif.workspace = true
+huginn-media.workspace = true
 huginn-rtc.workspace = true
 huginn-identity.workspace = true
 huginn-store.workspace = true

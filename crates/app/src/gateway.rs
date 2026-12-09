@@ -44,6 +44,7 @@ struct GatewayBootstrap {
     config: GatewayConfig,
     chat: ChatBootstrap,
     voice_enabled: bool,
+    video_enabled: bool,
 }
 
 /// Starts the gateway and chat worker after the shell opens.
@@ -104,6 +105,19 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
                 let _ = intent_voice.send(VoiceCommand::SetVolume {
                     user_id,
                     volume_percent,
+                });
+            }
+            ShellIntent::UpdateVideo {
+                self_video,
+                self_stream,
+                camera_device,
+                screen_source,
+            } => {
+                let _ = intent_voice.send(VoiceCommand::UpdateVideo {
+                    self_video,
+                    self_stream,
+                    camera_device,
+                    screen_source,
                 });
             }
             other => {
@@ -173,12 +187,15 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
         };
 
         let voice_enabled = bootstrap.voice_enabled;
+        let video_enabled = bootstrap.video_enabled;
         let voice_bootstrap = VoiceBootstrap {
             client: bootstrap.chat.client.clone(),
             access_token: bootstrap.chat.access_token.clone(),
             own_user_id: bootstrap.chat.user_id.clone(),
             enabled: voice_enabled,
+            video_enabled,
             config: services.voice_config(),
+            video_config: services.video_config(),
         };
         let _ = weak.update(cx, |view, cx| {
             view.set_voice_supported(voice_enabled, cx);
@@ -319,6 +336,8 @@ fn apply_voice_update(
                 own_user_id: session.own_user_id,
                 self_mute: session.self_mute,
                 self_deaf: session.self_deaf,
+                self_video: session.self_video,
+                self_stream: session.self_stream,
                 participants: session.participants,
             },
             cx,
@@ -332,6 +351,27 @@ fn apply_voice_update(
         }
         VoiceUpdate::Ended => view.end_voice_session(cx),
         VoiceUpdate::Failed(message) => view.fail_voice(message, cx),
+        VoiceUpdate::VideoSupported(supported) => view.set_video_supported(supported, cx),
+        VoiceUpdate::VideoDevices { cameras, screens } => {
+            view.set_video_devices(cameras, screens, cx)
+        }
+        VoiceUpdate::VideoSelfFlags { camera, screen } => {
+            view.set_video_self_flags(camera, screen, cx)
+        }
+        VoiceUpdate::VideoPreview(frame) => view.apply_video_preview(frame, cx),
+        VoiceUpdate::VideoFrame {
+            user_id,
+            track_id,
+            width,
+            height,
+            frame,
+        } => view.apply_video_frame(&user_id, &track_id, width, height, frame, cx),
+        VoiceUpdate::VideoTrackEnded { track_id } => view.apply_video_track_ended(&track_id, cx),
+        VoiceUpdate::VideoFailed {
+            message,
+            camera,
+            screen,
+        } => view.fail_video_source(message, camera, screen, cx),
     }
 }
 
@@ -556,7 +596,8 @@ fn chat_command(intent: ShellIntent) -> Option<ChatCommand> {
         | ShellIntent::JoinVoice { .. }
         | ShellIntent::LeaveVoice { .. }
         | ShellIntent::UpdateVoice { .. }
-        | ShellIntent::SetVoiceVolume { .. } => None,
+        | ShellIntent::SetVoiceVolume { .. }
+        | ShellIntent::UpdateVideo { .. } => None,
         ShellIntent::EditMessage {
             channel_id,
             message_id,
@@ -695,6 +736,7 @@ async fn bootstrap_gateway(services: Arc<AppServices>) -> Result<GatewayBootstra
         .map(|limits| u64::from(limits.attachment_mb) * 1024 * 1024)
         .unwrap_or(25 * 1024 * 1024);
     let voice_enabled = discovery.well_known.voice_enabled();
+    let video_enabled = discovery.well_known.video_enabled();
     let chat = ChatBootstrap {
         client: Arc::new(client),
         access_token: config.access_token.clone(),
@@ -709,6 +751,7 @@ async fn bootstrap_gateway(services: Arc<AppServices>) -> Result<GatewayBootstra
         config,
         chat,
         voice_enabled,
+        video_enabled,
     })
 }
 
@@ -1008,6 +1051,8 @@ mod tests {
                     own_user_id: user.to_owned(),
                     self_mute: false,
                     self_deaf: false,
+                    self_video: false,
+                    self_stream: false,
                     participants: vec![VoiceParticipant::new(user, "Ada")],
                 }),
                 cx,
@@ -1028,9 +1073,60 @@ mod tests {
                 },
                 cx,
             );
+            let frame = huginn_ui::render_image(
+                2,
+                2,
+                &[1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255],
+            )
+            .expect("frame");
+            apply_voice_update(view, VoiceUpdate::VideoSupported(true), cx);
+            apply_voice_update(
+                view,
+                VoiceUpdate::VideoDevices {
+                    cameras: vec![huginn_ui::CameraChoice {
+                        id: "camera-0".to_owned(),
+                        name: "Built-in".to_owned(),
+                    }],
+                    screens: vec![huginn_ui::ScreenChoice {
+                        id: 4,
+                        name: "Display".to_owned(),
+                        width: 1920,
+                        height: 1080,
+                        primary: true,
+                    }],
+                },
+                cx,
+            );
+            apply_voice_update(
+                view,
+                VoiceUpdate::VideoSelfFlags {
+                    camera: true,
+                    screen: false,
+                },
+                cx,
+            );
+            apply_voice_update(view, VoiceUpdate::VideoPreview(frame.clone()), cx);
+            apply_voice_update(
+                view,
+                VoiceUpdate::VideoFrame {
+                    user_id: user.to_owned(),
+                    track_id: "video-other-1".to_owned(),
+                    width: 2,
+                    height: 2,
+                    frame,
+                },
+                cx,
+            );
         });
         assert!(view.read_with(cx, |view, _| view.voice().is_supported()));
         assert!(view.read_with(cx, |view, _| view.voice().is_active()));
+        assert!(view.read_with(cx, |view, _| view.video().is_supported()));
+        assert_eq!(
+            view.read_with(cx, |view, _| view.video().cameras().len()),
+            1
+        );
+        assert!(view.read_with(cx, |view, _| view.video().local_preview().is_some()));
+        assert_eq!(view.read_with(cx, |view, _| view.video().tile_count()), 1);
         assert_eq!(
             view.read_with(cx, |view, _| view
                 .voice()
@@ -1044,9 +1140,21 @@ mod tests {
             .speaking));
 
         cx.update_window_entity(&view, |view, _window, cx| {
+            apply_voice_update(
+                view,
+                VoiceUpdate::VideoTrackEnded {
+                    track_id: "video-other-1".to_owned(),
+                },
+                cx,
+            );
+        });
+        assert_eq!(view.read_with(cx, |view, _| view.video().tile_count()), 0);
+
+        cx.update_window_entity(&view, |view, _window, cx| {
             apply_voice_update(view, VoiceUpdate::Ended, cx);
         });
         assert!(!view.read_with(cx, |view, _| view.voice().is_active()));
+        assert!(!view.read_with(cx, |view, _| view.video().is_active()));
     }
 
     #[gpui::test]

@@ -65,6 +65,7 @@ pub fn run() -> anyhow::Result<()> {
     services.install_discovery_flocks(flock_urls)?;
     services.configure_gif(loaded.config.gif.clone());
     services.configure_voice(loaded.config.voice.clone());
+    services.configure_video(loaded.config.video.clone());
     let startup = onboarding::prepare(&services, key_store);
 
     Application::new().run(move |cx: &mut App| {

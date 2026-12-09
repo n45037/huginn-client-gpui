@@ -207,6 +207,8 @@ pub enum RtcEvent {
         /// SFU track ID.
         track_id: String,
     },
+    /// A local video track could not be configured or renegotiated.
+    VideoError(String),
     /// A peer operation failed.
     Error(String),
 }
@@ -628,7 +630,7 @@ async fn run(
                 )
                 .await
                 {
-                    let _ = events.send(RtcEvent::Error(error.to_string()));
+                    let _ = events.send(RtcEvent::VideoError(error.to_string()));
                 }
             }
             RtcCommand::Mute(value) => {

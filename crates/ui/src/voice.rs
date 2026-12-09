@@ -126,6 +126,10 @@ pub struct VoiceSessionView {
     pub self_mute: bool,
     /// Local deafen flag.
     pub self_deaf: bool,
+    /// Local camera flag.
+    pub self_video: bool,
+    /// Local screen-share flag.
+    pub self_stream: bool,
     /// Roster after the join.
     pub participants: Vec<VoiceParticipant>,
 }

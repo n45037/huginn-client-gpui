@@ -19,12 +19,12 @@
 //! The view is presentational. Channel and member data arrive from the gateway
 //! and cache chunks; this view never performs I/O.
 
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 use gpui::{
     div, img, list, prelude::*, px, App, ClipboardEntry, Context, Div, ExternalPaths, FocusHandle,
-    FontWeight, KeyBinding, ListAlignment, ListOffset, ListState, ObjectFit, Render, Rgba,
-    SharedString, StyledImage, Window,
+    FontWeight, KeyBinding, ListAlignment, ListOffset, ListState, ObjectFit, Render, RenderImage,
+    Rgba, SharedString, StyledImage, Window,
 };
 
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
@@ -46,6 +46,7 @@ use crate::{
     members::{MemberProfile, MembersState, Presence, RoleInfo},
     shell::{ChannelKind, ConnectionState, SessionProfile, ShellLayout, ShellState, ShellStatus},
     theme::{active_theme, Theme},
+    video::{CameraChoice, ScreenChoice, VideoModel, VideoStatus},
     voice::{VoiceModel, VoiceParticipant, VoiceStatus},
 };
 
@@ -104,6 +105,17 @@ pub enum ShellIntent {
         user_id: String,
         /// Playback volume in percent, 0–200.
         volume_percent: u8,
+    },
+    /// Turn the local camera or screen share on or off.
+    UpdateVideo {
+        /// Whether the camera should publish.
+        self_video: Option<bool>,
+        /// Whether the screen should publish.
+        self_stream: Option<bool>,
+        /// Selected camera device ID.
+        camera_device: Option<String>,
+        /// Selected screen source ID.
+        screen_source: Option<u32>,
     },
     /// Edit an existing message.
     EditMessage {
@@ -257,6 +269,7 @@ pub struct ShellView {
     chat: ChatState,
     members: MembersState,
     voice: VoiceModel,
+    video: VideoModel,
     selected_member: Option<String>,
     typing: HashMap<String, Vec<String>>,
     attachment_note: Option<SharedString>,
@@ -295,6 +308,7 @@ impl ShellView {
             chat: ChatState::new(),
             members: MembersState::new(),
             voice: VoiceModel::new(),
+            video: VideoModel::new(),
             selected_member: None,
             typing: HashMap::new(),
             attachment_note: None,
@@ -480,6 +494,220 @@ impl ShellView {
         cx.notify();
     }
 
+    /// The camera, screen share, and remote video tiles.
+    pub fn video(&self) -> &VideoModel {
+        &self.video
+    }
+
+    /// Enables or disables the video surface from discovery metadata and the
+    /// session's advertised codecs.
+    pub fn set_video_supported(&mut self, supported: bool, cx: &mut Context<Self>) {
+        self.video.set_supported(supported);
+        if !supported {
+            self.video.clear();
+        }
+        cx.notify();
+    }
+
+    /// Replaces the selectable cameras and screens.
+    pub fn set_video_devices(
+        &mut self,
+        cameras: Vec<CameraChoice>,
+        screens: Vec<ScreenChoice>,
+        cx: &mut Context<Self>,
+    ) {
+        self.video.set_devices(cameras, screens);
+        cx.notify();
+    }
+
+    /// Applies a local camera or screen preview frame.
+    pub fn apply_video_preview(&mut self, frame: Arc<RenderImage>, cx: &mut Context<Self>) {
+        self.video.set_local_preview(frame);
+        cx.notify();
+    }
+
+    /// Applies one decoded remote video frame.
+    pub fn apply_video_frame(
+        &mut self,
+        user_id: &str,
+        track_id: &str,
+        width: u32,
+        height: u32,
+        frame: Arc<RenderImage>,
+        cx: &mut Context<Self>,
+    ) {
+        let display_name = self
+            .members
+            .member(user_id)
+            .map(|member| member.display_name.clone())
+            .unwrap_or_else(|| user_id.to_owned());
+        self.video
+            .upsert_tile(track_id, user_id, display_name, width, height, frame);
+        cx.notify();
+    }
+
+    /// Removes a remote video tile when its track ends.
+    pub fn apply_video_track_ended(&mut self, track_id: &str, cx: &mut Context<Self>) {
+        self.video.remove_tile(track_id);
+        cx.notify();
+    }
+
+    /// Marks local video as live after the capture thread starts.
+    pub fn mark_video_live(&mut self, cx: &mut Context<Self>) {
+        self.video.mark_live();
+        cx.notify();
+    }
+
+    /// Stops local video and keeps remote tiles visible.
+    pub fn stop_local_video(&mut self, cx: &mut Context<Self>) {
+        self.video.set_camera_enabled(false);
+        self.video.set_screen_enabled(false);
+        cx.notify();
+    }
+
+    /// Shows a safe video error and stops local sources.
+    pub fn fail_video(&mut self, message: String, cx: &mut Context<Self>) {
+        self.video.fail(message);
+        cx.notify();
+    }
+
+    /// Shows a safe error and stops only the failed local source.
+    pub fn fail_video_source(
+        &mut self,
+        message: String,
+        camera: bool,
+        screen: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match (camera, screen) {
+            (true, false) => self.video.fail_camera(message),
+            (false, true) => self.video.fail_screen(message),
+            _ => self.video.fail(message),
+        }
+        cx.notify();
+    }
+
+    /// Applies authoritative self video flags from a voice roster record.
+    pub fn set_video_self_flags(
+        &mut self,
+        self_video: bool,
+        self_stream: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.video.set_self_flags(self_video, self_stream);
+        cx.notify();
+    }
+
+    /// Ends and clears all video state when the voice session ends.
+    pub fn end_video_session(&mut self, cx: &mut Context<Self>) {
+        self.video.end_session();
+        cx.notify();
+    }
+
+    /// Opens the camera and screen source picker.
+    pub fn open_video_picker(&mut self, cx: &mut Context<Self>) {
+        self.video.open_picker();
+        cx.notify();
+    }
+
+    /// Closes the source picker.
+    pub fn close_video_picker(&mut self, cx: &mut Context<Self>) {
+        self.video.close_picker();
+        cx.notify();
+    }
+
+    /// Turns the camera on or off and emits the video intent.
+    pub fn toggle_camera(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.video.is_supported() || !self.voice.is_active() {
+            return;
+        }
+        let enabled = !self.video.camera_enabled();
+        self.video.set_camera_enabled(enabled);
+        let camera_device = self.video.camera_device().map(str::to_owned);
+        self.emit(
+            ShellIntent::UpdateVideo {
+                self_video: Some(enabled),
+                self_stream: None,
+                camera_device,
+                screen_source: None,
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Turns the screen share on or off and emits the video intent.
+    pub fn toggle_screen_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.video.is_supported() || !self.voice.is_active() {
+            return;
+        }
+        let enabled = !self.video.screen_enabled();
+        self.video.set_screen_enabled(enabled);
+        let screen_source = self.video.screen_source();
+        self.emit(
+            ShellIntent::UpdateVideo {
+                self_video: None,
+                self_stream: Some(enabled),
+                camera_device: None,
+                screen_source,
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Selects a camera device. Re-emits an on intent when the camera is live.
+    pub fn select_video_camera(
+        &mut self,
+        device_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let enabled = self.video.camera_enabled();
+        self.video.select_camera(device_id.clone());
+        self.video.close_picker();
+        if enabled {
+            self.emit(
+                ShellIntent::UpdateVideo {
+                    self_video: Some(true),
+                    self_stream: None,
+                    camera_device: Some(device_id),
+                    screen_source: None,
+                },
+                window,
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    /// Selects a screen source. Re-emits an on intent when the screen is live.
+    pub fn select_video_screen(
+        &mut self,
+        source_id: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let enabled = self.video.screen_enabled();
+        self.video.select_screen(source_id);
+        self.video.close_picker();
+        if enabled {
+            self.emit(
+                ShellIntent::UpdateVideo {
+                    self_video: None,
+                    self_stream: Some(true),
+                    camera_device: None,
+                    screen_source: Some(source_id),
+                },
+                window,
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
     fn resolve_voice_participant(&self, mut participant: VoiceParticipant) -> VoiceParticipant {
         if participant.display_name.is_empty() {
             participant.display_name = self
@@ -517,6 +745,8 @@ impl ShellView {
             .into_iter()
             .map(|participant| self.resolve_voice_participant(participant))
             .collect();
+        let self_video = session.self_video;
+        let self_stream = session.self_stream;
         self.voice.apply_session(
             session.channel_id,
             session.session_id,
@@ -525,6 +755,7 @@ impl ShellView {
             session.self_deaf,
             participants,
         );
+        self.video.set_self_flags(self_video, self_stream);
         cx.notify();
     }
 
@@ -564,12 +795,14 @@ impl ShellView {
     /// Marks the local voice session as ended.
     pub fn end_voice_session(&mut self, cx: &mut Context<Self>) {
         self.voice.end_session();
+        self.video.end_session();
         cx.notify();
     }
 
     /// Shows a safe voice error and ends the local session.
     pub fn fail_voice(&mut self, message: String, cx: &mut Context<Self>) {
         self.voice.fail(message);
+        self.video.end_session();
         cx.notify();
     }
 
@@ -608,6 +841,7 @@ impl ShellView {
             .map(|member| (member.user_id.clone(), member.display_name.clone()))
             .collect();
         self.voice.refresh_names(&names);
+        self.video.refresh_names(&names);
         cx.notify();
     }
 
@@ -1325,6 +1559,7 @@ impl ShellView {
         cx: &mut Context<Self>,
     ) {
         self.voice.end_session();
+        self.video.end_session();
         self.emit(
             ShellIntent::LeaveVoice {
                 channel_id: channel_id.to_owned(),
@@ -1866,6 +2101,270 @@ impl ShellView {
         pane
     }
 
+    fn render_video_stage(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut stage = div()
+            .id("huginn-video-panel")
+            .debug_selector(|| "huginn-video-panel".to_owned())
+            .flex()
+            .flex_col()
+            .gap_2();
+
+        let status_text = match self.video.status() {
+            VideoStatus::Idle => "Video off".to_owned(),
+            VideoStatus::Starting => "Starting video…".to_owned(),
+            VideoStatus::Live => {
+                let mut parts = Vec::new();
+                if self.video.camera_enabled() {
+                    parts.push("Camera on");
+                }
+                if self.video.screen_enabled() {
+                    parts.push("Sharing screen");
+                }
+                if parts.is_empty() {
+                    "Video off".to_owned()
+                } else {
+                    parts.join(" · ")
+                }
+            }
+            VideoStatus::Error { message } => message.clone(),
+        };
+        let status_color = match self.video.status() {
+            VideoStatus::Error { .. } => theme.danger,
+            VideoStatus::Live => theme.success,
+            VideoStatus::Starting => theme.warning,
+            VideoStatus::Idle => theme.text_muted,
+        };
+
+        let camera_this = cx.weak_entity();
+        let screen_this = cx.weak_entity();
+        let picker_this = cx.weak_entity();
+        let picker_open = self.video.is_picker_open();
+        stage = stage.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .id("huginn-video-status")
+                        .debug_selector(|| "huginn-video-status".to_owned())
+                        .text_xs()
+                        .text_color(status_color)
+                        .child(status_text),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new(if self.video.camera_enabled() {
+                        "Camera on"
+                    } else {
+                        "Camera off"
+                    })
+                    .variant(crate::components::button::ButtonVariant::Secondary)
+                    .on_click(move |_, window, cx| {
+                        camera_this
+                            .update(cx, |view, cx| view.toggle_camera(window, cx))
+                            .ok();
+                    }),
+                )
+                .child(
+                    Button::new(if self.video.screen_enabled() {
+                        "Stop share"
+                    } else {
+                        "Share screen"
+                    })
+                    .variant(crate::components::button::ButtonVariant::Secondary)
+                    .on_click(move |_, window, cx| {
+                        screen_this
+                            .update(cx, |view, cx| {
+                                if view.video.screen_enabled() {
+                                    view.toggle_screen_share(window, cx);
+                                } else if view.video.screen_source().is_none()
+                                    && view.video.screens().is_empty()
+                                {
+                                    view.fail_video(
+                                        "No screen source is available.".to_owned(),
+                                        cx,
+                                    );
+                                } else if view.video.screen_source().is_none() {
+                                    view.open_video_picker(cx);
+                                } else {
+                                    view.toggle_screen_share(window, cx);
+                                }
+                            })
+                            .ok();
+                    }),
+                )
+                .child(
+                    Button::new(if picker_open { "Close" } else { "Source" })
+                        .variant(crate::components::button::ButtonVariant::Secondary)
+                        .on_click(move |_, _window, cx| {
+                            picker_this
+                                .update(cx, |view, cx| {
+                                    if view.video.is_picker_open() {
+                                        view.close_video_picker(cx);
+                                    } else {
+                                        view.open_video_picker(cx);
+                                    }
+                                })
+                                .ok();
+                        }),
+                ),
+        );
+
+        if picker_open {
+            let mut picker = div()
+                .id("huginn-video-picker")
+                .debug_selector(|| "huginn-video-picker".to_owned())
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .rounded_md()
+                .bg(theme.surface);
+            picker = picker.child(div().text_xs().text_color(theme.text_muted).child("Camera"));
+            if self.video.cameras().is_empty() {
+                picker = picker.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child("No camera was found."),
+                );
+            }
+            for camera in self.video.cameras() {
+                let this = cx.weak_entity();
+                let id = camera.id.clone();
+                let selected = self.video.camera_device() == Some(camera.id.as_str());
+                picker = picker.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "huginn-video-camera-{}",
+                            camera.id
+                        )))
+                        .debug_selector(|| "huginn-video-camera".to_owned())
+                        .cursor_pointer()
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .when(selected, |row| row.bg(theme.surface_hover))
+                        .text_sm()
+                        .text_color(theme.text)
+                        .child(camera.name.clone())
+                        .on_click(move |_, window, cx| {
+                            let id = id.clone();
+                            this.update(cx, |view, cx| view.select_video_camera(id, window, cx))
+                                .ok();
+                        }),
+                );
+            }
+            picker = picker.child(
+                div()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child("Screens"),
+            );
+            if self.video.screens().is_empty() {
+                picker = picker.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child("No screen source was found."),
+                );
+            }
+            for screen in self.video.screens() {
+                let this = cx.weak_entity();
+                let id = screen.id;
+                let selected = self.video.screen_source() == Some(screen.id);
+                picker = picker.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "huginn-video-screen-{}",
+                            screen.id
+                        )))
+                        .debug_selector(|| "huginn-video-screen".to_owned())
+                        .cursor_pointer()
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .when(selected, |row| row.bg(theme.surface_hover))
+                        .text_sm()
+                        .text_color(theme.text)
+                        .child(format!(
+                            "{} ({}×{})",
+                            screen.name, screen.width, screen.height
+                        ))
+                        .on_click(move |_, window, cx| {
+                            this.update(cx, |view, cx| view.select_video_screen(id, window, cx))
+                                .ok();
+                        }),
+                );
+            }
+            stage = stage.child(picker);
+        }
+
+        let mut tiles = div()
+            .id("huginn-video-tiles")
+            .debug_selector(|| "huginn-video-tiles".to_owned())
+            .flex()
+            .flex_wrap()
+            .gap_2();
+        if let Some(preview) = self.video.local_preview() {
+            tiles = tiles.child(Self::render_video_tile(
+                "huginn-video-preview",
+                "You",
+                preview.clone(),
+                theme,
+            ));
+        }
+        for tile in self.video.tiles() {
+            tiles = tiles.child(Self::render_video_tile(
+                &format!("huginn-video-tile-{}", tile.track_id),
+                &tile.display_name,
+                tile.frame.clone(),
+                theme,
+            ));
+        }
+        stage = stage.child(tiles);
+        stage
+    }
+
+    fn render_video_tile(
+        selector: &str,
+        name: &str,
+        frame: Arc<RenderImage>,
+        theme: &Theme,
+    ) -> impl IntoElement {
+        let image = img(frame).w_full().h_full().object_fit(ObjectFit::Cover);
+        div()
+            .id(SharedString::from(selector.to_owned()))
+            .debug_selector({
+                let selector = selector.to_owned();
+                move || selector.clone()
+            })
+            .flex()
+            .flex_col()
+            .w(px(320.0))
+            .rounded_md()
+            .overflow_hidden()
+            .bg(theme.surface)
+            .child(
+                div()
+                    .w_full()
+                    .h(px(180.0))
+                    .overflow_hidden()
+                    .bg(theme.surface_hover)
+                    .child(image),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(theme.text)
+                    .truncate()
+                    .child(name.to_owned()),
+            )
+    }
+
     fn render_voice_channel(
         &self,
         channel: &crate::shell::ChannelEntry,
@@ -1977,6 +2476,10 @@ impl ShellView {
                             }),
                     ),
             );
+        }
+
+        if active && self.video.is_supported() {
+            panel = panel.child(self.render_video_stage(theme, cx));
         }
 
         let mut list = div()
@@ -4853,6 +5356,8 @@ mod tests {
                     own_user_id: user.to_owned(),
                     self_mute: false,
                     self_deaf: false,
+                    self_video: false,
+                    self_stream: false,
                     participants: vec![
                         voice_participant(user, "Ada"),
                         voice_participant(other, "Grace"),
@@ -4896,6 +5401,107 @@ mod tests {
             .iter()
             .any(|intent| matches!(intent, ShellIntent::LeaveVoice { .. })));
         assert!(!view.read_with(cx, |view, _| view.voice().is_active()));
+    }
+
+    #[gpui::test]
+    fn video_stage_renders_tiles_and_emits_video_intents(cx: &mut gpui::TestAppContext) {
+        let intents = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = intents.clone();
+        let channel = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let user = "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let other = "usr_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = ShellView::new(voice_shell_state(), cx);
+            let captured = captured.clone();
+            view.set_intent_handler(move |intent, _, _| {
+                captured.lock().expect("intents").push(intent);
+            });
+            view
+        });
+        let frame = crate::video::render_image(
+            2,
+            2,
+            &[1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255],
+        )
+        .expect("frame");
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.set_voice_supported(true, cx);
+            view.set_video_supported(true, cx);
+            view.set_video_devices(
+                vec![crate::video::CameraChoice {
+                    id: "camera-0".to_owned(),
+                    name: "Built-in".to_owned(),
+                }],
+                vec![crate::video::ScreenChoice {
+                    id: 7,
+                    name: "Display".to_owned(),
+                    width: 1920,
+                    height: 1080,
+                    primary: true,
+                }],
+                cx,
+            );
+            view.join_voice_channel(channel, window, cx);
+            view.apply_voice_session(
+                crate::voice::VoiceSessionView {
+                    channel_id: channel.to_owned(),
+                    session_id: "test-only-voice-session-0001".to_owned(),
+                    own_user_id: user.to_owned(),
+                    self_mute: false,
+                    self_deaf: false,
+                    self_video: false,
+                    self_stream: false,
+                    participants: vec![
+                        voice_participant(user, "Ada"),
+                        voice_participant(other, "Grace"),
+                    ],
+                },
+                cx,
+            );
+            view.apply_video_preview(frame.clone(), cx);
+            view.apply_video_frame(other, "video-other-1", 2, 2, frame, cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-video-panel").is_some());
+        assert!(cx.debug_bounds("huginn-video-status").is_some());
+        assert!(cx.debug_bounds("huginn-video-preview").is_some());
+        assert!(cx.debug_bounds("huginn-video-tile-video-other-1").is_some());
+
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.toggle_camera(window, cx);
+            view.toggle_screen_share(window, cx);
+            view.open_video_picker(cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-video-picker").is_some());
+        assert!(cx.debug_bounds("huginn-video-camera").is_some());
+        assert!(cx.debug_bounds("huginn-video-screen").is_some());
+        {
+            let intents = intents.lock().expect("intents");
+            assert!(intents.iter().any(|intent| matches!(
+                intent,
+                ShellIntent::UpdateVideo {
+                    self_video: Some(true),
+                    ..
+                }
+            )));
+            assert!(intents.iter().any(|intent| matches!(
+                intent,
+                ShellIntent::UpdateVideo {
+                    self_stream: Some(true),
+                    screen_source: Some(7),
+                    ..
+                }
+            )));
+        }
+
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.select_video_camera("camera-0".to_owned(), window, cx);
+            view.select_video_screen(7, window, cx);
+            view.end_video_session(cx);
+        });
+        assert!(!view.read_with(cx, |view, _| view.video().is_active()));
+        assert_eq!(view.read_with(cx, |view, _| view.video().tile_count()), 0);
     }
 
     #[gpui::test]

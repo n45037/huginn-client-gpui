@@ -80,6 +80,33 @@ pub const ENV_VOICE_SELF_MUTE: &str = "HUGINN_VOICE_SELF_MUTE";
 /// Environment variable overriding `voice.self_deaf`.
 pub const ENV_VOICE_SELF_DEAF: &str = "HUGINN_VOICE_SELF_DEAF";
 
+/// Environment variable overriding `video.camera_device`.
+pub const ENV_VIDEO_CAMERA: &str = "HUGINN_VIDEO_CAMERA";
+
+/// Environment variable overriding `video.screen_source`.
+pub const ENV_VIDEO_SCREEN: &str = "HUGINN_VIDEO_SCREEN";
+
+/// Environment variable overriding `video.width`.
+pub const ENV_VIDEO_WIDTH: &str = "HUGINN_VIDEO_WIDTH";
+
+/// Environment variable overriding `video.height`.
+pub const ENV_VIDEO_HEIGHT: &str = "HUGINN_VIDEO_HEIGHT";
+
+/// Environment variable overriding `video.fps`.
+pub const ENV_VIDEO_FPS: &str = "HUGINN_VIDEO_FPS";
+
+/// Environment variable overriding `video.camera_bitrate_bps`.
+pub const ENV_VIDEO_CAMERA_BITRATE: &str = "HUGINN_VIDEO_CAMERA_BITRATE";
+
+/// Environment variable overriding `video.screen_bitrate_bps`.
+pub const ENV_VIDEO_SCREEN_BITRATE: &str = "HUGINN_VIDEO_SCREEN_BITRATE";
+
+/// Environment variable overriding `video.start_camera`.
+pub const ENV_VIDEO_START_CAMERA: &str = "HUGINN_VIDEO_START_CAMERA";
+
+/// Environment variable overriding `video.start_screen`.
+pub const ENV_VIDEO_START_SCREEN: &str = "HUGINN_VIDEO_START_SCREEN";
+
 /// Runtime configuration for the desktop client.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -96,6 +123,8 @@ pub struct Config {
     pub gif: GifConfig,
     /// Voice audio settings.
     pub voice: VoiceConfig,
+    /// Camera and screen capture settings.
+    pub video: VideoConfig,
 }
 
 /// Secret-storage configuration.
@@ -126,6 +155,46 @@ pub struct VoiceConfig {
     pub self_mute: bool,
     /// Join voice channels with playback deafened.
     pub self_deaf: bool,
+}
+
+/// Camera and screen capture settings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VideoConfig {
+    /// Preferred camera device ID; the first camera is used when absent.
+    pub camera_device: Option<String>,
+    /// Preferred screen source ID; the primary screen is used when absent.
+    pub screen_source: Option<u32>,
+    /// Coded capture width.
+    pub width: u32,
+    /// Coded capture height.
+    pub height: u32,
+    /// Capture and encode frame rate.
+    pub fps: u32,
+    /// Camera VP8 bitrate ceiling.
+    pub camera_bitrate_bps: u32,
+    /// Screen-share VP8 bitrate ceiling.
+    pub screen_bitrate_bps: u32,
+    /// Start the camera automatically after joining a video-capable channel.
+    pub start_camera: bool,
+    /// Start screen sharing automatically after joining.
+    pub start_screen: bool,
+}
+
+impl Default for VideoConfig {
+    fn default() -> Self {
+        Self {
+            camera_device: None,
+            screen_source: None,
+            width: 1280,
+            height: 720,
+            fps: 30,
+            camera_bitrate_bps: 1_500_000,
+            screen_bitrate_bps: 2_500_000,
+            start_camera: false,
+            start_screen: false,
+        }
+    }
 }
 
 /// The backend used for identity seeds and tokens.
@@ -312,6 +381,52 @@ impl Config {
                         }
                     })?;
                 }
+                ENV_VIDEO_CAMERA => {
+                    self.video.camera_device = non_empty(value.as_ref());
+                }
+                ENV_VIDEO_SCREEN => {
+                    self.video.screen_source =
+                        match non_empty(value.as_ref()) {
+                            Some(value) => Some(value.parse::<u32>().map_err(|_| {
+                                ConfigError::InvalidVideo {
+                                    field: "screen_source",
+                                    value: value.clone(),
+                                }
+                            })?),
+                            None => None,
+                        };
+                }
+                ENV_VIDEO_WIDTH => {
+                    self.video.width = parse_u32("width", value.as_ref())?;
+                }
+                ENV_VIDEO_HEIGHT => {
+                    self.video.height = parse_u32("height", value.as_ref())?;
+                }
+                ENV_VIDEO_FPS => {
+                    self.video.fps = parse_u32("fps", value.as_ref())?;
+                }
+                ENV_VIDEO_CAMERA_BITRATE => {
+                    self.video.camera_bitrate_bps =
+                        parse_u32("camera_bitrate_bps", value.as_ref())?;
+                }
+                ENV_VIDEO_SCREEN_BITRATE => {
+                    self.video.screen_bitrate_bps =
+                        parse_u32("screen_bitrate_bps", value.as_ref())?;
+                }
+                ENV_VIDEO_START_CAMERA => {
+                    self.video.start_camera =
+                        parse_bool(value.as_ref()).ok_or_else(|| ConfigError::InvalidVideo {
+                            field: "start_camera",
+                            value: value.as_ref().to_owned(),
+                        })?;
+                }
+                ENV_VIDEO_START_SCREEN => {
+                    self.video.start_screen =
+                        parse_bool(value.as_ref()).ok_or_else(|| ConfigError::InvalidVideo {
+                            field: "start_screen",
+                            value: value.as_ref().to_owned(),
+                        })?;
+                }
                 _ => {}
             }
         }
@@ -451,6 +566,16 @@ fn parse_bool(value: &str) -> Option<bool> {
     }
 }
 
+fn parse_u32(field: &'static str, value: &str) -> Result<u32, ConfigError> {
+    value
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| ConfigError::InvalidVideo {
+            field,
+            value: value.to_owned(),
+        })
+}
+
 /// Configuration errors surfaced at startup.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -519,6 +644,15 @@ pub enum ConfigError {
     /// A configured voice flag is not a boolean.
     #[error("invalid voice.{field} value {value:?}; expected true or false")]
     InvalidVoiceFlag {
+        /// The rejected field.
+        field: &'static str,
+        /// The rejected value.
+        value: String,
+    },
+
+    /// A configured video value is not valid.
+    #[error("invalid video.{field} value {value:?}")]
+    InvalidVideo {
         /// The rejected field.
         field: &'static str,
         /// The rejected value.
@@ -595,6 +729,7 @@ future_ui_key = "ignored"
             discovery: DiscoveryConfig::default(),
             gif: GifConfig::default(),
             voice: VoiceConfig::default(),
+            video: VideoConfig::default(),
         };
         config
             .apply_env([
@@ -614,6 +749,15 @@ future_ui_key = "ignored"
                 (ENV_VOICE_OUTPUT, "speaker-1"),
                 (ENV_VOICE_SELF_MUTE, "true"),
                 (ENV_VOICE_SELF_DEAF, "false"),
+                (ENV_VIDEO_CAMERA, "camera-1"),
+                (ENV_VIDEO_SCREEN, "2"),
+                (ENV_VIDEO_WIDTH, "960"),
+                (ENV_VIDEO_HEIGHT, "540"),
+                (ENV_VIDEO_FPS, "24"),
+                (ENV_VIDEO_CAMERA_BITRATE, "800000"),
+                (ENV_VIDEO_SCREEN_BITRATE, "1200000"),
+                (ENV_VIDEO_START_CAMERA, "true"),
+                (ENV_VIDEO_START_SCREEN, "no"),
                 ("HUGINN_UNRELATED", "ignored"),
             ])
             .expect("apply env");
@@ -643,6 +787,15 @@ future_ui_key = "ignored"
         assert_eq!(config.voice.output_device.as_deref(), Some("speaker-1"));
         assert!(config.voice.self_mute);
         assert!(!config.voice.self_deaf);
+        assert_eq!(config.video.camera_device.as_deref(), Some("camera-1"));
+        assert_eq!(config.video.screen_source, Some(2));
+        assert_eq!(config.video.width, 960);
+        assert_eq!(config.video.height, 540);
+        assert_eq!(config.video.fps, 24);
+        assert_eq!(config.video.camera_bitrate_bps, 800_000);
+        assert_eq!(config.video.screen_bitrate_bps, 1_200_000);
+        assert!(config.video.start_camera);
+        assert!(!config.video.start_screen);
     }
 
     #[test]
@@ -696,6 +849,38 @@ future_ui_key = "ignored"
             .apply_env([(ENV_VOICE_SELF_MUTE, "yes")])
             .expect("voice boolean alias");
         assert!(config.voice.self_mute);
+    }
+
+    #[test]
+    fn video_defaults_and_validation_are_stable() {
+        let config = Config::default();
+        assert_eq!(config.video.width, 1280);
+        assert_eq!(config.video.height, 720);
+        assert_eq!(config.video.fps, 30);
+        assert_eq!(config.video.camera_bitrate_bps, 1_500_000);
+        assert_eq!(config.video.screen_bitrate_bps, 2_500_000);
+        assert!(!config.video.start_camera);
+        assert!(!config.video.start_screen);
+
+        let mut config = Config::default();
+        assert!(matches!(
+            config.apply_env([(ENV_VIDEO_FPS, "fast")]),
+            Err(ConfigError::InvalidVideo { field: "fps", .. })
+        ));
+        assert!(matches!(
+            config.apply_env([(ENV_VIDEO_SCREEN, "display")]),
+            Err(ConfigError::InvalidVideo {
+                field: "screen_source",
+                ..
+            })
+        ));
+        assert!(matches!(
+            config.apply_env([(ENV_VIDEO_START_CAMERA, "sometimes")]),
+            Err(ConfigError::InvalidVideo {
+                field: "start_camera",
+                ..
+            })
+        ));
     }
 
     #[test]
