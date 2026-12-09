@@ -49,8 +49,7 @@ Normative reminders:
 - App test — `OnboardingIntent::Continue` replaces the root with `ShellView`.
 - Process smoke test — `target/debug/huginn-client` stayed alive for six
   seconds in file key-store mode and produced no panic.
-- CI — pending at hand-off; the GPUI `test-support` feature is the main new
-  cross-platform risk.
+- CI — green on macOS, Linux, and Windows (run `48130289478`).
 - `git status` clean after the final task commit.
 
 ## Stop rule

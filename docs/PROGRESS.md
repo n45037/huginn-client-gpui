@@ -15,10 +15,9 @@ Updated: 2026-12-09 by OpenCode (C03 shell and navigation)
   start C04 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
   184 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
-  0. C03 CI has not reported yet at hand-off time; run it before assuming
-  Linux/Windows are green. The GPUI `test-support` dev-dependency adds
-  `git2`/`libgit2`, `backtrace`, and X11/Wayland feature edges to test builds,
-  so Linux and Windows CI are the first places to check.
+  0. CI is green on macOS, Linux, and Windows (run `48130289478`). This run
+  confirms the GPUI `test-support` dev-dependency, including `git2`/`libgit2`,
+  `backtrace`, and the X11/Wayland feature edges, builds on all three hosts.
 - **Git:** main has the C01/C02 history plus these C03 commits:
   - `feat(ui): add shell navigation state and GPUI test support`
   - `feat(ui): add connection banner, channel row, and shell theme layers`
@@ -88,8 +87,7 @@ Updated: 2026-12-09 by OpenCode (C03 shell and navigation)
 - No interactive click-through of the real window was performed. Coverage is
   the GPUI window tests plus process startup. A manual smoke test on macOS,
   Linux, and Windows is still worthwhile.
-- CI for C03 is pending. The test-support feature is the main new
-  cross-platform risk.
+- CI for C03 is green on macOS, Linux, and Windows (run `48130289478`).
 - Automatic token refresh is still not scheduled; C04 should refresh before the
   gateway connect.
 
@@ -170,8 +168,8 @@ cargo test -p huginn-client onboarding::tests::continue
 - Should the member column default closed until presence exists? C03 defaults it
   open when the window is wide enough.
 - There is no shortcut remapping or accessibility pass yet; C12 owns both.
-- CI has not confirmed that the GPUI `test-support` feature builds on Linux and
-  Windows. Check the first C03 run before assuming it is green.
+- CI has confirmed that the GPUI `test-support` feature builds and tests on
+  macOS, Linux, and Windows.
 - No unresolved protocol gaps. C03 adds no wire behavior.
 
 ## Current state
@@ -191,7 +189,7 @@ cargo test -p huginn-client onboarding::tests::continue
 | Keyboard shortcuts | actions + keymap, tested through GPUI dispatch |
 | GPUI window tests | enabled with `test-support`; layout and key tests pass |
 | Gateway / SQLite / chat | not started |
-| CI | C03 run pending |
+| CI | green on macOS, Linux, and Windows (run `48130289478`) |
 | Next chunk | C04 — gateway client |
 
 ## Session log
@@ -252,4 +250,4 @@ cargo test -p huginn-client onboarding::tests::continue
 - Enabled GPUI `test-support` dev-dependencies and added layout, resize,
   status-state, empty-state, and keystroke tests.
 - `make check` green; 184 tests, 1 ignored. Process smoke test stayed alive and
-  logged no panic. CI result pending at hand-off.
+  logged no panic. CI green on macOS, Linux, and Windows (run `48130289478`).
