@@ -25,10 +25,10 @@ Normative reminders:
 - [x] **Task 2 — Multi-flock configuration and discovery model.**
   Add `[discovery] flocks = [...]` config plus `HUGINN_FLOCKS`, validation, and persistence through local settings so runtime additions survive restart. Add a pure `huginn-ui::discovery` model: flock states, query, loading/error/empty states, merged results deduplicated by nest ID, source-flock attribution, and listed/unreachable handling. Tests cover config parsing, persistence fallback, dedupe, sorting, and partial-failure state.
 
-- [ ] **Task 3 — Discovery UI and invite carry-over.**
+- [x] **Task 3 — Discovery UI and invite carry-over.**
   Extend onboarding with a discovery panel: direct nest URL, optional invite code, multi-flock search with query, result cards (name, description, tags, status, source flock), add-flock input, refresh, and per-flock failures that do not hide other results. Selecting a result connects to its canonical URL. Prefill the account step's invite code and carry it into registration. Tests cover search submission, result selection, add/remove flock controls, invite prefill, and error/empty states.
 
-- [ ] **Task 4 — App orchestration and join errors.**
+- [x] **Task 4 — App orchestration and join errors.**
   Load configured flocks at startup, query them in parallel with a bounded result merge, discover/save added flocks, and connect to selected nests through the existing direct-connect path. Store the pending invite on the connected nest, use it during registration, and map `registration_closed`, `invalid_invite`, `forbidden`, incompatible versions, and unreachable flocks/nests to clear UI messages. Tests use mock flock/nest servers for search merge, direct fallback, invite redemption, incompatible, banned, and invalid-invite paths.
 
 - [ ] **Task 5 — Docs and verification.**

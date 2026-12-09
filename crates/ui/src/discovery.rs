@@ -226,6 +226,19 @@ impl DiscoveryState {
         self.flocks.len() != before
     }
 
+    /// Drops results supplied by one flock.
+    pub fn remove_flock_results(&mut self, url: &str) {
+        let normalized = url.trim_end_matches('/');
+        self.results
+            .retain(|result| result.source_flock.trim_end_matches('/') != normalized);
+        if self
+            .selected
+            .is_some_and(|index| index >= self.results.len())
+        {
+            self.selected = None;
+        }
+    }
+
     /// Sets one flock's display name.
     pub fn set_flock_name(&mut self, url: &str, name: impl Into<String>) {
         let normalized = url.trim_end_matches('/');

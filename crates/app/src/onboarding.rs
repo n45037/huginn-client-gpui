@@ -24,9 +24,15 @@
 use std::sync::Arc;
 
 use gpui::{App, Context, Entity, Window};
-use huginn_api::{ApiError, AuthSession, NegotiatedVersions, NestClient, RegistrationProfile};
+use huginn_api::{
+    ApiError, AuthSession, FlockClient, FlockListingStatus, FlockNest, FlockQuery, FlockSort,
+    NegotiatedVersions, NestClient, RegistrationProfile,
+};
 use huginn_identity::{EncryptedFileStore, Identity, KeychainStore, RecoveryPhrase, StoredSession};
-use huginn_ui::{ConnectionState, OnboardingIntent, OnboardingPhase, OnboardingView, ShellView};
+use huginn_ui::{
+    ConnectionState, DiscoveryResult, DiscoverySort, DiscoveryStatus, FlockHealth,
+    OnboardingIntent, OnboardingPhase, OnboardingView, ShellView,
+};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -88,6 +94,11 @@ pub fn start(
         load_keychain,
         error,
     } = startup;
+
+    let flocks = services.discovery_flocks();
+    view.update(cx, |view, cx| {
+        view.set_discovery_flocks(flocks, cx);
+    });
 
     let handler_services = services.clone();
     view.update(cx, |view, _| {
@@ -226,17 +237,74 @@ fn handle_intent(
             .detach();
         }
 
-        OnboardingIntent::ConnectNest { url } => {
+        OnboardingIntent::ConnectNest { url, invite_code } => {
             let services = services.clone();
             cx.spawn(async move |this, cx| {
                 let worker = services.clone();
                 let result = services
                     .runtime()
-                    .spawn(async move { connect_nest(worker, url).await })
+                    .spawn(async move { connect_nest(worker, url, invite_code).await })
                     .await;
                 let _ = this.update(cx, |view, cx| match flatten(result) {
                     Ok(outcome) => apply_connect_outcome(view, outcome, cx),
                     Err(message) => view.fail_at(OnboardingPhase::AddNest, message, cx),
+                });
+            })
+            .detach();
+        }
+
+        OnboardingIntent::SearchFlocks {
+            query,
+            tags,
+            features,
+            sort,
+        } => {
+            let services = services.clone();
+            cx.spawn(async move |this, cx| {
+                let worker = services.clone();
+                let result = services
+                    .runtime()
+                    .spawn(async move { search_flocks(worker, query, tags, features, sort).await })
+                    .await;
+                let _ = this.update(cx, |view, cx| match flatten(result) {
+                    Ok(outcome) => apply_search_outcome(view, outcome, cx),
+                    Err(message) => view.fail_discovery(message, cx),
+                });
+            })
+            .detach();
+        }
+
+        OnboardingIntent::AddFlock { url } => {
+            let services = services.clone();
+            cx.spawn(async move |this, cx| {
+                let worker = services.clone();
+                let result = services
+                    .runtime()
+                    .spawn(async move { add_flock(worker, url).await })
+                    .await;
+                let _ = this.update(cx, |view, cx| match flatten(result) {
+                    Ok((url, name)) => {
+                        view.set_discovery_flocks(services.discovery_flocks(), cx);
+                        view.set_discovery_flock(&url, Some(&name), FlockHealth::Ready, cx);
+                    }
+                    Err(message) => view.fail_discovery(message, cx),
+                });
+            })
+            .detach();
+        }
+
+        OnboardingIntent::RemoveFlock { url } => {
+            let services = services.clone();
+            cx.spawn(async move |this, cx| {
+                let worker = services.clone();
+                let remove_url = url.clone();
+                let result = services
+                    .runtime()
+                    .spawn_blocking(move || worker.remove_discovery_flock(&remove_url))
+                    .await;
+                let _ = this.update(cx, |view, cx| match flatten(result) {
+                    Ok(_) => view.set_discovery_flocks(services.discovery_flocks(), cx),
+                    Err(message) => view.fail_discovery(message, cx),
                 });
             })
             .detach();
@@ -323,7 +391,11 @@ fn open_encrypted_store(services: &AppServices, passphrase: &str) -> Result<(), 
         .map_err(|error| error.to_string())
 }
 
-async fn connect_nest(services: Arc<AppServices>, url: String) -> Result<ConnectOutcome, String> {
+async fn connect_nest(
+    services: Arc<AppServices>,
+    url: String,
+    invite_code: String,
+) -> Result<ConnectOutcome, String> {
     let client = NestClient::new(&url).map_err(|error| error.user_message())?;
     let discovery = client
         .discover()
@@ -348,11 +420,14 @@ async fn connect_nest(services: Arc<AppServices>, url: String) -> Result<Connect
             })
         }
         Err(ApiError::RegistrationRequired { .. }) => {
+            let invite_code =
+                (!invite_code.trim().is_empty()).then(|| invite_code.trim().to_owned());
             services
                 .set_current_nest(ConnectedNest {
                     client: Arc::new(client),
                     name: nest_name.clone(),
                     versions,
+                    invite_code,
                 })
                 .map_err(|error| error.to_string())?;
             Ok(ConnectOutcome::RegistrationRequired {
@@ -360,7 +435,7 @@ async fn connect_nest(services: Arc<AppServices>, url: String) -> Result<Connect
                 versions,
             })
         }
-        Err(error) => Err(error.user_message()),
+        Err(error) => Err(auth_error_message(&error)),
     }
 }
 
@@ -378,6 +453,11 @@ async fn register(
     if !display_name.trim().is_empty() {
         profile = profile.with_display_name(display_name);
     }
+    let invite_code = if invite_code.trim().is_empty() {
+        connected.invite_code.clone().unwrap_or_default()
+    } else {
+        invite_code
+    };
     if !invite_code.trim().is_empty() {
         profile = profile.with_invite_code(invite_code);
     }
@@ -390,7 +470,7 @@ async fn register(
 
     let session = AuthSession::authenticate(&connected.client, &identity, Some(&profile))
         .await
-        .map_err(|error| error.user_message())?;
+        .map_err(|error| auth_error_message(&error))?;
     let authenticated = save_authenticated(&services, &identity, session).await?;
     Ok(ConnectOutcome::Authenticated {
         display: authenticated.display,
@@ -567,6 +647,168 @@ fn flatten<T>(result: Result<Result<T, String>, tokio::task::JoinError>) -> Resu
     }
 }
 
+struct SearchOutcome {
+    flocks: Vec<FlockHealthOutcome>,
+    results: Vec<DiscoveryResult>,
+}
+
+struct FlockHealthOutcome {
+    url: String,
+    name: Option<String>,
+    health: FlockHealth,
+}
+
+async fn search_flocks(
+    services: Arc<AppServices>,
+    query: String,
+    tags: Vec<String>,
+    features: Vec<String>,
+    sort: DiscoverySort,
+) -> Result<SearchOutcome, String> {
+    let flocks = services.discovery_flocks();
+    if flocks.is_empty() {
+        return Err("Add at least one flock URL first.".to_owned());
+    }
+    let mut request = FlockQuery::new().with_api_version("v1").with_limit(100);
+    let text = query.trim();
+    if !text.is_empty() {
+        request = request.with_text(text);
+    }
+    for tag in tags {
+        request = request.with_tag(tag);
+    }
+    for feature in features {
+        request = request.with_feature(feature);
+    }
+    request = request.with_sort(match sort {
+        DiscoverySort::Name => FlockSort::Name,
+        DiscoverySort::LastSeen => FlockSort::LastSeen,
+        DiscoverySort::Created => FlockSort::Created,
+    });
+    request.validate().map_err(|error| error.user_message())?;
+
+    let mut tasks = tokio::task::JoinSet::new();
+    for flock in flocks {
+        let request = request.clone();
+        tasks.spawn(async move {
+            let result = async {
+                let client = FlockClient::new(&flock)?;
+                let discovered = client.discover().await?;
+                let page = client.search(&request).await?;
+                Ok::<_, ApiError>((discovered.well_known.flock.name, page))
+            }
+            .await;
+            (flock, result)
+        });
+    }
+
+    let mut outcome = SearchOutcome {
+        flocks: Vec::new(),
+        results: Vec::new(),
+    };
+    while let Some(joined) = tasks.join_next().await {
+        let (url, result) = joined.map_err(|error| format!("A flock task failed: {error}"))?;
+        match result {
+            Ok((name, page)) => {
+                outcome.results.extend(
+                    page.items
+                        .into_iter()
+                        .filter(|listing| listing.status.is_public())
+                        .map(|listing| discovery_result(listing, &url)),
+                );
+                outcome.flocks.push(FlockHealthOutcome {
+                    url,
+                    name: Some(name),
+                    health: FlockHealth::Ready,
+                });
+            }
+            Err(error) => {
+                outcome.flocks.push(FlockHealthOutcome {
+                    url,
+                    name: None,
+                    health: FlockHealth::Failed(error.user_message()),
+                });
+            }
+        }
+    }
+
+    if outcome.results.is_empty() && outcome.flocks.iter().all(|flock| flock.health.is_failed()) {
+        return Err(
+            "Every configured flock failed. Check the URLs, or connect directly to a nest."
+                .to_owned(),
+        );
+    }
+    Ok(outcome)
+}
+
+async fn add_flock(services: Arc<AppServices>, url: String) -> Result<(String, String), String> {
+    let client = FlockClient::new(&url).map_err(|error| error.user_message())?;
+    let discovered = client
+        .discover()
+        .await
+        .map_err(|error| format!("That URL is not a working flock: {}", error.user_message()))?;
+    let normalized = client.origin().as_str().to_owned();
+    let name = discovered.well_known.flock.name.clone();
+    let worker = services.clone();
+    let stored = normalized.clone();
+    tokio::task::spawn_blocking(move || worker.add_discovery_flock(&stored))
+        .await
+        .map_err(|error| format!("Background task failed: {error}"))??;
+    Ok((normalized, name))
+}
+
+fn discovery_result(listing: FlockNest, source_flock: &str) -> DiscoveryResult {
+    let mut features: Vec<String> = listing
+        .features
+        .into_iter()
+        .filter(|(_, enabled)| *enabled)
+        .map(|(name, _)| name)
+        .collect();
+    features.sort();
+    DiscoveryResult {
+        nest_id: listing.nest_id,
+        url: listing.url,
+        name: listing.name,
+        description: listing.description,
+        icon_url: listing.icon_url,
+        tags: listing.tags,
+        features,
+        status: match listing.status {
+            FlockListingStatus::Unreachable => DiscoveryStatus::Unreachable,
+            FlockListingStatus::Listed | FlockListingStatus::Delisted => DiscoveryStatus::Listed,
+        },
+        source_flock: source_flock.to_owned(),
+    }
+}
+
+fn apply_search_outcome(
+    view: &mut OnboardingView,
+    outcome: SearchOutcome,
+    cx: &mut Context<OnboardingView>,
+) {
+    for flock in outcome.flocks {
+        view.set_discovery_flock(&flock.url, flock.name.as_deref(), flock.health, cx);
+    }
+    view.set_discovery_results(outcome.results, cx);
+}
+
+fn auth_error_message(error: &ApiError) -> String {
+    match error.code() {
+        Some("forbidden") => {
+            "This identity is blocked from joining that nest. Ask the nest owner for help."
+                .to_owned()
+        }
+        Some("invalid_invite") => {
+            "That invite is invalid, expired, or already used. Ask the nest for a new one."
+                .to_owned()
+        }
+        Some("registration_closed") => {
+            "This nest requires an invite before it will create an account.".to_owned()
+        }
+        _ => error.user_message(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -643,6 +885,260 @@ mod tests {
             versions_text(NegotiatedVersions { api: 1, gateway: 1 }),
             "REST v1 · gateway 1"
         );
+    }
+
+    fn nest_well_known(base: &str, nest_id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "spec_version": "1.0.0-rc.1",
+            "nest": {
+                "id": nest_id,
+                "name": "Test Nest",
+                "description": null,
+                "icon_url": null,
+                "public_url": base
+            },
+            "api": {
+                "versions": ["v1"],
+                "base_url": format!("{base}/api/v1")
+            },
+            "gateway": {
+                "versions": ["1"],
+                "url": base.replacen("http", "ws", 1)
+            },
+            "features": {"text": true}
+        })
+    }
+
+    fn flock_well_known(base: &str) -> serde_json::Value {
+        serde_json::json!({
+            "spec_version": "1.0.0-rc.1",
+            "flock": {
+                "name": "Test Flock",
+                "description": null,
+                "public_url": base
+            },
+            "api": {
+                "versions": ["v1"],
+                "base_url": format!("{base}/api/v1")
+            },
+            "features": {"reports": true, "federation": false}
+        })
+    }
+
+    fn listing(listing_id: &str, name: &str) -> serde_json::Value {
+        serde_json::json!({
+            "nest_id": listing_id,
+            "url": format!("https://{}.example.test", name.to_lowercase()),
+            "name": name,
+            "description": "A test nest.",
+            "icon_url": null,
+            "tags": ["gaming"],
+            "spec_version": "1.0.0-rc.1",
+            "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+            "api": {
+                "versions": ["v1"],
+                "base_url": format!("https://{}.example.test/api/v1", name.to_lowercase())
+            },
+            "gateway": {
+                "versions": ["1"],
+                "url": format!("wss://{}.example.test/gateway/v1", name.to_lowercase())
+            },
+            "features": {"voice": true},
+            "status": "listed",
+            "verified_at": "2026-12-08T12:00:00.000Z",
+            "last_seen_at": "2026-12-08T12:15:00.000Z",
+            "created_at": "2026-12-08T12:00:00.000Z",
+            "updated_at": "2026-12-08T12:15:00.000Z"
+        })
+    }
+
+    async fn mock_flock(server: &wiremock::MockServer, items: Vec<serde_json::Value>) {
+        use wiremock::matchers::{method, path};
+        let base = server.uri();
+        wiremock::Mock::given(method("GET"))
+            .and(path("/.well-known/huginn-flock.json"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(flock_well_known(&base)),
+            )
+            .mount(server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v1/nests"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "items": items,
+                    "page": {"next": null, "prev": null, "has_more": false}
+                })),
+            )
+            .mount(server)
+            .await;
+    }
+
+    #[test]
+    fn connect_nest_keeps_the_invite_for_registration() {
+        use wiremock::matchers::{method, path};
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let directory = tempfile::tempdir().expect("temp dir");
+        let services = Arc::new(AppServices::new(directory.path()).expect("services"));
+        services
+            .install_store(Arc::new(MemoryStore::new()))
+            .expect("install store");
+        let (identity, _phrase) = Identity::generate().expect("identity");
+        services
+            .save_identity(&identity, true)
+            .expect("save identity");
+
+        let nest_id = "nst_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let outcome = runtime.block_on(async {
+            let server = wiremock::MockServer::start().await;
+            let base = server.uri();
+            wiremock::Mock::given(method("GET"))
+                .and(path("/.well-known/huginn"))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(200)
+                        .set_body_json(nest_well_known(&base, nest_id)),
+                )
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("POST"))
+                .and(path("/api/v1/auth/challenge"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({
+                        "nest_id": nest_id,
+                        "challenge": "A".repeat(43),
+                        "expires_at": "2099-01-01T00:00:00.000Z"
+                    }),
+                ))
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("POST"))
+                .and(path("/api/v1/auth/verify"))
+                .respond_with(wiremock::ResponseTemplate::new(404).set_body_json(
+                    serde_json::json!({
+                        "error": {
+                            "code": "not_registered",
+                            "message": "Register first.",
+                            "request_id": null
+                        }
+                    }),
+                ))
+                .mount(&server)
+                .await;
+
+            connect_nest(services.clone(), server.uri(), "invite-code".to_owned())
+                .await
+                .expect("connect")
+        });
+        assert!(matches!(
+            outcome,
+            ConnectOutcome::RegistrationRequired { .. }
+        ));
+        let pending = services.current_nest().expect("pending nest");
+        assert_eq!(pending.invite_code.as_deref(), Some("invite-code"));
+    }
+
+    #[test]
+    fn search_merges_results_and_keeps_partial_flock_failures() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let directory = tempfile::tempdir().expect("temp dir");
+        let services = Arc::new(AppServices::new(directory.path()).expect("services"));
+        let outcome = runtime.block_on(async {
+            let good = wiremock::MockServer::start().await;
+            mock_flock(
+                &good,
+                vec![listing("nst_01ARZ3NDEKTSV4RRFFQ69G5FAV", "Alpha")],
+            )
+            .await;
+            let bad = wiremock::MockServer::start().await;
+
+            services
+                .install_discovery_flocks(vec![
+                    format!("{}/", good.uri()),
+                    format!("{}/", bad.uri()),
+                ])
+                .expect("flocks");
+
+            search_flocks(
+                services.clone(),
+                String::new(),
+                Vec::new(),
+                Vec::new(),
+                DiscoverySort::Name,
+            )
+            .await
+            .expect("search")
+        });
+        assert_eq!(outcome.results.len(), 1);
+        assert_eq!(outcome.results[0].name, "Alpha");
+        assert_eq!(
+            outcome
+                .flocks
+                .iter()
+                .filter(|flock| flock.health == FlockHealth::Ready)
+                .count(),
+            1
+        );
+        assert_eq!(
+            outcome
+                .flocks
+                .iter()
+                .filter(|flock| flock.health.is_failed())
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn add_flock_discovers_and_persists_only_working_flocks() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let directory = tempfile::tempdir().expect("temp dir");
+        let services = Arc::new(AppServices::new(directory.path()).expect("services"));
+        let (url, name) = runtime.block_on(async {
+            let server = wiremock::MockServer::start().await;
+            mock_flock(&server, Vec::new()).await;
+            let (url, name) = add_flock(services.clone(), server.uri())
+                .await
+                .expect("add flock");
+            assert!(add_flock(services.clone(), server.uri()).await.is_err());
+            assert!(
+                add_flock(services.clone(), "http://remote.example.test".to_owned())
+                    .await
+                    .is_err()
+            );
+            (url, name)
+        });
+        assert_eq!(name, "Test Flock");
+        assert_eq!(services.discovery_flocks(), vec![url]);
+    }
+
+    #[test]
+    fn join_errors_are_actionable() {
+        let invalid = ApiError::Status {
+            status: 403,
+            code: Some("invalid_invite".to_owned()),
+            request_id: None,
+            retry_after: None,
+        };
+        assert!(auth_error_message(&invalid).contains("invalid, expired"));
+        let closed = ApiError::Status {
+            status: 403,
+            code: Some("registration_closed".to_owned()),
+            request_id: None,
+            retry_after: None,
+        };
+        assert!(auth_error_message(&closed).contains("requires an invite"));
+        let banned = ApiError::Status {
+            status: 403,
+            code: Some("forbidden".to_owned()),
+            request_id: None,
+            retry_after: None,
+        };
+        assert!(auth_error_message(&banned).contains("blocked"));
+        let incompatible = ApiError::Incompatible {
+            nest_api: vec!["v9".to_owned()],
+            nest_gateway: vec!["9".to_owned()],
+        };
+        assert!(auth_error_message(&incompatible).contains("protocol version"));
     }
 
     #[test]

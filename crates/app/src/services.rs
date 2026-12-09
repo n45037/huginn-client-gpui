@@ -50,6 +50,8 @@ pub struct ConnectedNest {
     pub name: String,
     /// Negotiated REST and gateway versions.
     pub versions: NegotiatedVersions,
+    /// Invite code supplied before connecting, carried into registration.
+    pub invite_code: Option<String>,
 }
 
 /// A late-bound secret store.

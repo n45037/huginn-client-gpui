@@ -32,8 +32,12 @@ use gpui::{
 use crate::{
     components::{
         avatar::{Avatar, AvatarSize},
+        badge::{Badge, BadgeTone},
         button::Button,
         text_input::TextInput,
+    },
+    discovery::{
+        filter_values, DiscoveryResult, DiscoverySort, DiscoveryState, DiscoveryStatus, FlockHealth,
     },
     shell::SessionProfile,
     theme::{active_theme, Theme},
@@ -57,8 +61,10 @@ pub enum OnboardingPhase {
     UnlockVault,
     /// A new encrypted vault needs a passphrase.
     CreatePassphrase,
-    /// Nest URL entry.
+    /// Nest URL and invite entry.
     AddNest,
+    /// Multi-flock discovery and search.
+    Discover,
     /// New-account profile.
     Account,
     /// A background operation is running.
@@ -93,6 +99,29 @@ pub enum OnboardingIntent {
     ConnectNest {
         /// User-entered URL.
         url: String,
+        /// Optional invite code carried into registration.
+        invite_code: String,
+    },
+    /// Search every configured flock.
+    SearchFlocks {
+        /// Case-insensitive text query.
+        query: String,
+        /// Tag filters; every tag must match.
+        tags: Vec<String>,
+        /// Feature filters; every flag must be true.
+        features: Vec<String>,
+        /// Result ordering.
+        sort: DiscoverySort,
+    },
+    /// Validate and persist one flock URL.
+    AddFlock {
+        /// User-entered flock URL.
+        url: String,
+    },
+    /// Remove one configured flock.
+    RemoveFlock {
+        /// Flock URL.
+        url: String,
     },
     /// Register the identity on the current nest.
     Register {
@@ -124,9 +153,14 @@ pub struct OnboardingView {
     passphrase_input: Entity<TextInput>,
     passphrase_confirm_input: Entity<TextInput>,
     nest_input: Entity<TextInput>,
+    flock_input: Entity<TextInput>,
+    discovery_query: Entity<TextInput>,
+    tag_filter_input: Entity<TextInput>,
+    feature_filter_input: Entity<TextInput>,
     username_input: Entity<TextInput>,
     display_input: Entity<TextInput>,
     invite_input: Entity<TextInput>,
+    discovery: DiscoveryState,
     error: Option<SharedString>,
     status: Option<SharedString>,
     nest_name: Option<SharedString>,
@@ -175,6 +209,12 @@ impl OnboardingView {
                     .max_chars(256)
             }),
             nest_input: cx.new(|cx| TextInput::new("https://nest.example", cx).max_chars(2048)),
+            flock_input: cx.new(|cx| TextInput::new("https://flock.example", cx).max_chars(2048)),
+            discovery_query: cx.new(|cx| TextInput::new("Search public nests", cx).max_chars(200)),
+            tag_filter_input: cx
+                .new(|cx| TextInput::new("Tags (comma separated)", cx).max_chars(320)),
+            feature_filter_input: cx
+                .new(|cx| TextInput::new("Features (comma separated)", cx).max_chars(320)),
             username_input: cx.new(|cx| {
                 TextInput::new("username", cx)
                     .max_chars(32)
@@ -182,6 +222,7 @@ impl OnboardingView {
             }),
             display_input: cx.new(|cx| TextInput::new("Display name (optional)", cx).max_chars(64)),
             invite_input: cx.new(|cx| TextInput::new("Invite code (optional)", cx).max_chars(128)),
+            discovery: DiscoveryState::new(),
             error: None,
             status: None,
             nest_name: None,
@@ -278,6 +319,66 @@ impl OnboardingView {
         self.phase = OnboardingPhase::AddNest;
         self.error = None;
         self.status = None;
+        cx.notify();
+    }
+
+    /// Shows the multi-flock discovery step.
+    pub fn show_discovery(&mut self, cx: &mut Context<Self>) {
+        self.phase = OnboardingPhase::Discover;
+        self.error = None;
+        self.status = None;
+        cx.notify();
+    }
+
+    /// The discovery and search state.
+    pub fn discovery(&self) -> &DiscoveryState {
+        &self.discovery
+    }
+
+    /// Replaces the configured flock URLs.
+    pub fn set_discovery_flocks(&mut self, flocks: Vec<String>, cx: &mut Context<Self>) {
+        self.discovery.set_flock_urls(flocks);
+        cx.notify();
+    }
+
+    /// Replaces merged search results and returns to the discovery step.
+    pub fn set_discovery_results(&mut self, results: Vec<DiscoveryResult>, cx: &mut Context<Self>) {
+        self.phase = OnboardingPhase::Discover;
+        self.discovery.set_results(results);
+        self.error = None;
+        self.status = None;
+        cx.notify();
+    }
+
+    /// Shows a search in progress.
+    pub fn begin_discovery_search(&mut self, cx: &mut Context<Self>) {
+        self.phase = OnboardingPhase::Discover;
+        self.discovery.begin_search();
+        self.error = None;
+        cx.notify();
+    }
+
+    /// Shows a discovery failure while keeping the page usable.
+    pub fn fail_discovery(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let message = message.into();
+        self.phase = OnboardingPhase::Discover;
+        self.discovery.fail_search(message.to_string());
+        self.error = Some(message);
+        cx.notify();
+    }
+
+    /// Updates one flock's display name and health.
+    pub fn set_discovery_flock(
+        &mut self,
+        url: &str,
+        name: Option<&str>,
+        health: FlockHealth,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(name) = name {
+            self.discovery.set_flock_name(url, name);
+        }
+        self.discovery.set_flock_health(url, health);
         cx.notify();
     }
 
@@ -502,12 +603,91 @@ impl OnboardingView {
             cx.notify();
             return;
         }
+        let invite_code = self.invite_input.read(cx).value().trim().to_owned();
         self.emit_io(
-            OnboardingIntent::ConnectNest { url },
+            OnboardingIntent::ConnectNest { url, invite_code },
             "Looking up the nest…",
             window,
             cx,
         );
+    }
+
+    fn submit_discovery_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.discovery.has_flocks() {
+            self.error = Some("Add at least one flock URL first.".into());
+            cx.notify();
+            return;
+        }
+        let query = self.discovery_query.read(cx).value().trim().to_owned();
+        let tags = filter_values(self.tag_filter_input.read(cx).value());
+        let features = filter_values(self.feature_filter_input.read(cx).value());
+        let sort = self.discovery.sort();
+        self.begin_discovery_search(cx);
+        self.emit(
+            OnboardingIntent::SearchFlocks {
+                query,
+                tags,
+                features,
+                sort,
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn submit_add_flock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let url = self.flock_input.read(cx).value().trim().to_owned();
+        if url.is_empty() {
+            self.error = Some("Enter a flock URL.".into());
+            cx.notify();
+            return;
+        }
+        self.error = None;
+        cx.notify();
+        self.emit(OnboardingIntent::AddFlock { url }, window, cx);
+    }
+
+    fn remove_discovery_flock(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.discovery.remove_flock(url) {
+            self.discovery.remove_flock_results(url);
+            cx.notify();
+            self.emit(
+                OnboardingIntent::RemoveFlock {
+                    url: url.to_owned(),
+                },
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn select_discovery_result(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.discovery.select(index) {
+            return;
+        }
+        let Some(result) = self.discovery.selected_result().cloned() else {
+            return;
+        };
+        let invite_code = self.invite_input.read(cx).value().trim().to_owned();
+        self.emit_io(
+            OnboardingIntent::ConnectNest {
+                url: result.url,
+                invite_code,
+            },
+            "Looking up the nest…",
+            window,
+            cx,
+        );
+    }
+
+    fn set_discovery_sort(&mut self, sort: DiscoverySort, cx: &mut Context<Self>) {
+        self.discovery.set_sort(sort);
+        cx.notify();
     }
 
     fn submit_registration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -854,23 +1034,302 @@ impl OnboardingView {
                 .flex_col()
                 .gap_3()
                 .child(self.heading(
-                    "Connect to a nest",
-                    "Enter the URL of a self-hosted Huginn nest. Plain HTTP is allowed only on loopback.",
+                    "Join a nest",
+                    "Connect directly by URL and invite, or search public flocks. Direct URLs work without any flock.",
                     &theme,
                 ))
                 .child(Self::field("Nest URL", &self.nest_input, &theme))
+                .child(Self::field("Invite code (optional)", &self.invite_input, &theme))
                 .child(
                     div()
                         .text_xs()
                         .text_color(theme.text_muted)
-                        .child("Discovery uses /.well-known/huginn and version negotiation."),
+                        .child("The client verifies /.well-known/huginn and negotiates versions directly with the nest."),
                 )
-                .child(Self::local_window_button(
-                    "Connect",
-                    |view, window, cx| view.submit_nest(window, cx),
-                    cx,
-                ))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(Self::local_window_button(
+                            "Connect",
+                            |view, window, cx| view.submit_nest(window, cx),
+                            cx,
+                        ))
+                        .child(Self::local_button(
+                            "Search public flocks",
+                            |view, cx| view.show_discovery(cx),
+                            cx,
+                        )),
+                )
                 .into_any_element(),
+
+            OnboardingPhase::Discover => {
+                let mut card = div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(self.heading(
+                        "Discover nests",
+                        "Search every configured flock. Listings are hints: the client verifies the nest directly before connecting.",
+                        &theme,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(div().flex_1().child(Self::field(
+                                "Search by name or description",
+                                &self.discovery_query,
+                                &theme,
+                            )))
+                            .child(Self::local_window_button(
+                                "Search",
+                                |view, window, cx| view.submit_discovery_search(window, cx),
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(div().flex_1().child(Self::field(
+                                "Tags (comma separated)",
+                                &self.tag_filter_input,
+                                &theme,
+                            )))
+                            .child(div().flex_1().child(Self::field(
+                                "Features (comma separated)",
+                                &self.feature_filter_input,
+                                &theme,
+                            ))),
+                    );
+
+                let mut sort_row = div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .child("Sort"),
+                    );
+                for sort in [DiscoverySort::Name, DiscoverySort::LastSeen, DiscoverySort::Created] {
+                    let selected = self.discovery.sort() == sort;
+                    let this = cx.weak_entity();
+                    sort_row = sort_row.child(
+                        div()
+                            .id(SharedString::from(format!("huginn-sort-{}", sort.label())))
+                            .cursor_pointer()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_md()
+                            .text_xs()
+                            .text_color(if selected {
+                                theme.accent
+                            } else {
+                                theme.text_muted
+                            })
+                            .bg(if selected {
+                                theme.surface_hover
+                            } else {
+                                gpui::rgba(0x0000_0000)
+                            })
+                            .child(sort.label())
+                            .on_click(move |_, _, cx| {
+                                this.update(cx, |view, cx| view.set_discovery_sort(sort, cx))
+                                    .ok();
+                            }),
+                    );
+                }
+                card = card.child(sort_row);
+
+                card = card.child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(div().flex_1().child(Self::field(
+                            "Add a flock URL",
+                            &self.flock_input,
+                            &theme,
+                        )))
+                        .child(Self::local_window_button(
+                            "Add flock",
+                            |view, window, cx| view.submit_add_flock(window, cx),
+                            cx,
+                        )),
+                );
+
+                let mut flocks = div()
+                    .id("huginn-discovery-flocks")
+                    .debug_selector(|| "huginn-discovery-flocks".to_owned())
+                    .flex()
+                    .flex_wrap()
+                    .gap_2();
+                if self.discovery.flocks().is_empty() {
+                    flocks = flocks.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .child("No flocks configured. Direct nest URLs still work."),
+                    );
+                }
+                for flock in self.discovery.flocks() {
+                    let (health, tone) = match &flock.health {
+                        FlockHealth::Unknown => ("Not searched", BadgeTone::Neutral),
+                        FlockHealth::Ready => ("Ready", BadgeTone::Accent),
+                        FlockHealth::Failed(_) => ("Failed", BadgeTone::Danger),
+                    };
+                    let url = flock.url.clone();
+                    let this = cx.weak_entity();
+                    flocks = flocks.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(theme.surface_hover)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.text)
+                                    .child(flock.label().to_owned()),
+                            )
+                            .child(Badge::new(health).tone(tone))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "huginn-remove-flock-{}",
+                                        flock.url
+                                    )))
+                                    .cursor_pointer()
+                                    .px_1()
+                                    .text_xs()
+                                    .text_color(theme.text_muted)
+                                    .child("×")
+                                    .on_click(move |_, window, cx| {
+                                        let url = url.clone();
+                                        this.update(cx, |view, cx| {
+                                            view.remove_discovery_flock(&url, window, cx)
+                                        })
+                                        .ok();
+                                    }),
+                            ),
+                    );
+                }
+                card = card.child(flocks);
+
+                let mut results = div()
+                    .id("huginn-discovery-results")
+                    .debug_selector(|| "huginn-discovery-results".to_owned())
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .max_h(px(240.0))
+                    .overflow_hidden();
+                if self.discovery.is_searching() {
+                    results = results.child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.text_muted)
+                            .child("Searching configured flocks…"),
+                    );
+                } else if self.discovery.results().is_empty() {
+                    results = results.child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.text_muted)
+                            .child("No public nests yet. Search or add another flock."),
+                    );
+                } else {
+                    for (index, result) in self.discovery.results().iter().enumerate() {
+                        let this = cx.weak_entity();
+                        let mut row = div()
+                            .id(SharedString::from(format!("huginn-discovery-result-{index}")))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .p_2()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(theme.border)
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(theme.surface_hover))
+                            .on_click(move |_, window, cx| {
+                                this.update(cx, |view, cx| {
+                                    view.select_discovery_result(index, window, cx)
+                                })
+                                .ok();
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(result.name.clone()),
+                                    )
+                                    .child(Badge::new(match result.status {
+                                        DiscoveryStatus::Listed => "Listed",
+                                        DiscoveryStatus::Unreachable => "Unreachable",
+                                    })
+                                    .tone(match result.status {
+                                        DiscoveryStatus::Listed => BadgeTone::Accent,
+                                        DiscoveryStatus::Unreachable => BadgeTone::Danger,
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.text_muted)
+                                    .truncate()
+                                    .child(result.url.clone()),
+                            );
+                        if let Some(description) = &result.description {
+                            row = row.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.text_muted)
+                                    .truncate()
+                                    .child(description.clone()),
+                            );
+                        }
+                        let mut meta = div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .child(format!("from {}", result.source_flock));
+                        for tag in &result.tags {
+                            meta = meta.child(format!("#{tag}"));
+                        }
+                        row = row.child(meta);
+                        results = results.child(row);
+                    }
+                }
+                card = card.child(results);
+
+                card.child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(Self::local_button(
+                            "Back to direct URL",
+                            |view, cx| view.show_add_nest(cx),
+                            cx,
+                        )),
+                )
+                .into_any_element()
+            }
 
             OnboardingPhase::Account => {
                 let nest = self
@@ -1117,6 +1576,165 @@ mod tests {
     fn phases_are_distinct() {
         assert_ne!(OnboardingPhase::Welcome, OnboardingPhase::Done);
         assert_ne!(OnboardingPhase::Account, OnboardingPhase::AddNest);
+        assert_ne!(OnboardingPhase::Discover, OnboardingPhase::AddNest);
+    }
+
+    fn discovery_result(index: usize) -> DiscoveryResult {
+        DiscoveryResult {
+            nest_id: format!("nst_01ARZ3NDEKTSV4RRFFQ69G5FA{index}"),
+            url: format!("https://nest{index}.example.test"),
+            name: format!("Nest {index}"),
+            description: Some("A public nest.".to_owned()),
+            icon_url: None,
+            tags: vec!["gaming".to_owned()],
+            features: vec!["voice".to_owned()],
+            status: DiscoveryStatus::Listed,
+            source_flock: "https://flock.example.test/".to_owned(),
+        }
+    }
+
+    fn redraw(cx: &mut gpui::VisualTestContext) {
+        cx.update(|window, cx| {
+            window.refresh();
+            let _ = window.draw(cx);
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn discovery_search_emits_filters_and_carries_the_invite(cx: &mut gpui::TestAppContext) {
+        let intents = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = intents.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = OnboardingView::new("1.0.0", OnboardingPhase::AddNest, cx);
+            view.set_intent_handler(move |intent, _, _| {
+                captured.lock().expect("intents").push(intent);
+            });
+            view
+        });
+
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.set_discovery_flocks(
+                vec![
+                    "https://flock.example.test/".to_owned(),
+                    "https://flock2.example.test/".to_owned(),
+                ],
+                cx,
+            );
+            view.show_discovery(cx);
+            view.discovery_query
+                .update(cx, |input, cx| input.set_value("void", cx));
+            view.tag_filter_input
+                .update(cx, |input, cx| input.set_value("gaming, community", cx));
+            view.feature_filter_input
+                .update(cx, |input, cx| input.set_value("voice", cx));
+            view.set_discovery_sort(DiscoverySort::LastSeen, cx);
+            view.submit_discovery_search(window, cx);
+
+            view.invite_input
+                .update(cx, |input, cx| input.set_value("invite-code", cx));
+            view.nest_input.update(cx, |input, cx| {
+                input.set_value("https://nest.example.test", cx)
+            });
+            view.submit_nest(window, cx);
+        });
+
+        let intents = intents.lock().expect("intents");
+        assert!(intents.iter().any(|intent| matches!(
+            intent,
+            OnboardingIntent::SearchFlocks { query, tags, features, sort }
+                if query == "void"
+                    && tags == &vec!["gaming".to_owned(), "community".to_owned()]
+                    && features == &vec!["voice".to_owned()]
+                    && *sort == DiscoverySort::LastSeen
+        )));
+        assert!(intents.iter().any(|intent| matches!(
+            intent,
+            OnboardingIntent::ConnectNest { url, invite_code }
+                if url == "https://nest.example.test" && invite_code == "invite-code"
+        )));
+    }
+
+    #[gpui::test]
+    fn discovery_results_render_and_select_a_connect_intent(cx: &mut gpui::TestAppContext) {
+        let intents = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = intents.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = OnboardingView::new("1.0.0", OnboardingPhase::AddNest, cx);
+            view.set_intent_handler(move |intent, _, _| {
+                captured.lock().expect("intents").push(intent);
+            });
+            view
+        });
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.set_discovery_flocks(vec!["https://flock.example.test/".to_owned()], cx);
+            view.set_discovery_results(vec![discovery_result(1), discovery_result(2)], cx);
+            view.set_discovery_flock(
+                "https://flock.example.test/",
+                Some("Example Flock"),
+                FlockHealth::Ready,
+                cx,
+            );
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-discovery-flocks").is_some());
+        assert!(cx.debug_bounds("huginn-discovery-results").is_some());
+
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.select_discovery_result(0, window, cx);
+        });
+        let intents = intents.lock().expect("intents");
+        assert!(intents.iter().any(|intent| matches!(
+            intent,
+            OnboardingIntent::ConnectNest { url, .. } if url == "https://nest1.example.test"
+        )));
+    }
+
+    #[gpui::test]
+    fn flock_controls_and_failures_keep_the_page_usable(cx: &mut gpui::TestAppContext) {
+        let intents = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = intents.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = OnboardingView::new("1.0.0", OnboardingPhase::Discover, cx);
+            view.set_intent_handler(move |intent, _, _| {
+                captured.lock().expect("intents").push(intent);
+            });
+            view
+        });
+
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.flock_input.update(cx, |input, cx| {
+                input.set_value("https://flock.example.test", cx)
+            });
+            view.submit_add_flock(window, cx);
+
+            view.set_discovery_flocks(vec!["https://flock.example.test/".to_owned()], cx);
+            view.set_discovery_flock(
+                "https://flock.example.test/",
+                Some("Example Flock"),
+                FlockHealth::Failed("offline".to_owned()),
+                cx,
+            );
+            view.fail_discovery("Every flock failed.", cx);
+            view.remove_discovery_flock("https://flock.example.test/", window, cx);
+        });
+
+        assert_eq!(
+            view.read_with(cx, |view, _| view.phase()),
+            OnboardingPhase::Discover
+        );
+        let discovery = view.read_with(cx, |view, _| view.discovery().clone());
+        assert!(discovery.flocks().is_empty());
+        assert_eq!(discovery.error(), Some("Every flock failed."));
+
+        let intents = intents.lock().expect("intents");
+        assert!(intents
+            .iter()
+            .any(|intent| matches!(intent, OnboardingIntent::AddFlock { .. })));
+        assert!(intents
+            .iter()
+            .any(|intent| matches!(intent, OnboardingIntent::RemoveFlock { .. })));
     }
 
     #[test]
