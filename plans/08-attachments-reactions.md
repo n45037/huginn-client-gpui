@@ -1,6 +1,6 @@
 # C08 — Attachments and reactions
 
-Status: in progress
+Status: complete
 Goal: upload and render message attachments with progress, cancellation, image previews, a lightbox, file cards, and safe link handling; add reaction pills, a quick emoji picker, and gateway reaction application.
 Prerequisites: C07 complete and `make check` green.
 Read first: `AGENTS.md`, `docs/PLAN.md`, this file, `docs/PROGRESS.md`, `docs/architecture.md`, `docs/security.md`, `spec/docs/messages.md` §5–§8, `spec/docs/events.md` §6/§7, the nest attachments/reactions OpenAPI operations, and the attachment/reaction schemas.
@@ -32,7 +32,7 @@ Normative reminders:
 - [x] **Task 4 — App upload, download, reaction, and link orchestration.**
   Read files off the foreground thread with the advertised size limit, upload with progress/cancel, send `attachment_ids` through the outbox, download authenticated previews and user-requested files, apply `reaction.add`/`reaction.remove` to the cache/UI, send optimistic reaction add/remove, and open only validated `https` links in the OS browser. Tests cover large files, failed/cancelled uploads, preview/download writes, reaction event ordering, reaction REST failure, and link command validation.
 
-- [ ] **Task 5 — Docs and verification.**
+- [x] **Task 5 — Docs and verification.**
   Fill `CLIENT_GUIDE.md` §10, the reaction parts of §7/§9, and the reference map; update `docs/PLAN.md`, `docs/architecture.md`, and `docs/PROGRESS.md`. Run `make check`, smoke-test the app process, and record remaining stubs: GIFs, voice, and settings are later chunks. Stop before C09.
 
 ## Acceptance criteria
@@ -46,9 +46,15 @@ Normative reminders:
 
 ## Verification
 
-- `make check` — green locally on macOS arm64.
-- Targeted tests recorded per task in the hand-off.
-- Process smoke test — the app starts, stays alive, and logs no panic.
+- `make check` — green locally on macOS arm64; 347 tests, 1 ignored.
+- `cargo test -p huginn-api` — 98 passed, including multipart/download/reaction
+  routes and reaction-event validation.
+- `cargo test -p huginn-ui` — 117 passed, including upload progress, reactions,
+  links, attachment rendering, and lightbox.
+- `cargo test -p huginn-client` — 52 passed, including upload task progress and
+  failures, private file permissions, reaction application, and link validation.
+- Process smoke test — `target/debug/huginn-client` stayed alive for six
+  seconds with a file key store and a temporary data directory; no panic.
 - `git status` clean after the final task commit.
 
 ## Stop rule

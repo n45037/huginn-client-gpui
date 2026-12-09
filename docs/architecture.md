@@ -1,10 +1,11 @@
 # Architecture
 
-Status: C07. The crate boundaries and runtime rules below are stable. Identity,
+Status: C08. The crate boundaries and runtime rules below are stable. Identity,
 secure storage, nest and flock discovery, authentication, onboarding, the
 community shell, the gateway client, the SQLite cache, text chat, members,
-roles, presence, typing, advisory unread badges, multi-flock search, and
-invite-code joins are implemented; attachments, media, and voice are not.
+roles, presence, typing, advisory unread badges, multi-flock search,
+invite-code joins, attachments, reactions, private image previews, and safe
+external links are implemented; GIFs, media, and voice are not.
 
 ## Goals
 
@@ -133,6 +134,22 @@ fresh `READY`, and applies member/role mutations, `presence.update`, and
 `typing.start` before acknowledging the sequence. A full resync clears presence,
 typing, and advisory unread counts. Unread counts increment only for channels
 that are not currently active and clear when a channel opens or is marked read.
+
+## Attachments and reactions
+
+The app uploads files off the foreground thread after checking the discovered
+`attachment_mb` limit, emits progress, and aborts the task on cancel. Only
+completed attachment IDs enter message create requests and the outbox. Uploaded
+media is downloaded with bearer auth only when the URL resolves to the connected
+nest origin; absolute foreign URLs are rejected so a token cannot leak. Image
+previews and user-requested saves are written as owner-only files under the data
+directory and never expose storage keys.
+
+Reaction add/remove is optimistic in the view and confirmed by the REST call or
+a `reaction.add`/`reaction.remove` event. Events set the exact count, with `me`
+derived from the authenticated user; zero-count removals drop the summary.
+External links are limited to absolute HTTPS URLs without credentials and open
+through the OS handler; remote content is never rendered or executed.
 
 ## Data flow
 

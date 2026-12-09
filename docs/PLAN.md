@@ -1,6 +1,6 @@
 # PLAN.md — Huginn Client
 
-Status: C07 complete; C08 next
+Status: C08 complete; C09 next
 Updated: 2026-12-09
 Repository: `huginn-client`
 
@@ -297,7 +297,7 @@ Maintenance:
 | C05 Text chat | complete | `plans/05-text-chat.md` |
 | C06 Members, presence, typing | complete | `plans/06-members-presence.md` |
 | C07 Discovery and invites | complete | `plans/07-discovery-invites.md` |
-| C08 Attachments and reactions | not started | `plans/08-attachments-reactions.md` |
+| C08 Attachments and reactions | complete | `plans/08-attachments-reactions.md` |
 | C09 GIF picker and provider integration | not started | `plans/09-gif-picker.md` |
 | C10 Voice | not started | `plans/10-voice.md` |
 | C11 Video and screen share | not started | `plans/11-video.md` |
@@ -377,7 +377,12 @@ Create ADRs in `docs/adr/` for:
   flock search with filters and partial failures, direct-URL and invite-code
   joins, invite carry-over into registration, and actionable closed/invalid/
   banned/incompatible/unreachable errors.
+- C08 is complete: attachment upload/download API, reaction add/remove and
+  event types, composer upload state with progress/cancel, drag-and-drop and
+  paste-image actions, private image previews via authenticated same-origin
+  downloads, file cards with save, lightbox, reaction pills with a quick picker,
+  gateway reaction application, and https-only external link opening.
 - `make check` is green locally on macOS arm64. CI is green on macOS, Linux,
-  and Windows for C04; C05–C07 CI results are pending at hand-off.
-- No attachments, reactions, GIFs, voice, video, or settings exist yet.
-- Next: create `plans/08-attachments-reactions.md` from this index and start C08.
+  and Windows for C04; C05–C08 CI results are pending at hand-off.
+- No GIFs, voice, video, or settings exist yet.
+- Next: create `plans/09-gif-picker.md` from this index and start C09.

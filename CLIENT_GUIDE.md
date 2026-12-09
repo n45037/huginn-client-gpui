@@ -514,8 +514,9 @@ prune, and the unread boundary. `views::shell` renders a virtualized bottom-
 aligned list and a single-line composer; Enter sends, Shift+Enter is reserved
 for a future multiline editor. The app's Tokio chat worker owns SQLite, REST,
 and gateway application, and acknowledges a sequence only after the cache write.
-`READY.resumed == false` triggers a channel/channel-list refetch. Reactions,
-attachments, GIFs, members, presence, and typing are later chunks.
+`READY.resumed == false` triggers a channel/channel-list refetch. Attachments,
+reactions, members, presence, and typing are implemented; GIFs are a later
+chunk.
 
 **Common mistakes.**
 
@@ -526,10 +527,47 @@ attachments, GIFs, members, presence, and typing are later chunks.
 - Letting an unknown event type stall the sequence.
 
 
-## 10. Attachments and message embeds
+## 10. Attachments, reactions, and message embeds
 
-**Pending (C08).** Will cover upload/download, limits from discovery metadata,
-embed rendering rules, and URL validation.
+**Upload.** `POST /api/v1/channels/{channel_id}/attachments` is
+`multipart/form-data` with one `file` part. It requires bearer auth plus
+`VIEW_CHANNEL`/`SEND_MESSAGES`, returns `201 Attachment` with `message_id: null`,
+and is limited by the nest's advertised `limits.attachment_mb`. Read the file
+only after checking its size, show progress, and let the user cancel before the
+request is committed. Pasting image bytes is supported; write any temporary
+copy with owner-only permissions and upload the same `file` part.
+
+**Attach and send.** Upload first, then send `attachment_ids` with the message.
+IDs must refer to the same member's unattached uploads; unknown or foreign IDs
+return `400 invalid_request`. Attachments are immutable after send. Optimistic
+message rows may preview local metadata, but only server attachment IDs go into
+the create request. A failed upload stays removable and never blocks a
+text-only send.
+
+**Download and render.** `Attachment.url` is either an absolute `/api/v1/...`
+path or an absolute `https://` URL. Every download requires bearer auth. Resolve
+paths against the connected nest and reject any absolute URL with a different
+origin, so the token can never leak to another host. Do not follow redirects.
+Image attachments (`content_type` starts with `image/`) can be downloaded into a
+private owner-only preview file and rendered with `img`; use a lightbox for the
+full view. Other types render as a file card (name, media type, size) with an
+explicit save action. Attachment URLs are private, not shareable links.
+
+**Reactions.** `PUT`/`DELETE` on
+`/api/v1/channels/{channel_id}/messages/{message_id}/reactions/{emoji}/@me` add
+and remove the current member's reaction. Both are idempotent `204`. The emoji
+is exact UTF-8, percent-encoded in the path, 1–64 code points; do not normalize.
+`reaction.add`/`reaction.remove` carry `{channel_id, message_id, user_id, emoji,
+count}`. Apply the exact count; `me` becomes true for an add by the current user
+and false for a removal by the current user. `remove.count` may be 0, which
+drops the summary. A delete for an unknown message is ignored. Optimistic
+reaction UI must roll back or reload when the REST call fails.
+
+**Links.** Detect absolute `https://` URLs in message text and offer an explicit
+open action. Only `https` may leave the client; reject `http`, `file`, `data`,
+custom schemes, and URLs with embedded credentials. Never render remote HTML or
+execute remote content. Emebds remain later work; keep unknown embedding types
+untouched.
 
 ## 11. GIF provider integration and attribution
 
@@ -618,6 +656,8 @@ Current mapping:
 | Chat list, composer, and message actions | `crates/ui/src/views/shell.rs` |
 | Member column, profile card, typing row | `crates/ui/src/views/shell.rs` |
 | Chat worker, hydration, outbox retry | `crates/app/src/chat.rs` |
+| Attachment upload/download and reactions | `crates/api/src/{client,protocol/chat}.rs` |
+| Upload, preview, reaction, and link orchestration | `crates/app/src/chat.rs` |
 | Discovery and invite state | `crates/ui/src/discovery.rs` |
 | Flock search and join orchestration | `crates/app/src/onboarding.rs` |
 | Gateway frames and token redaction | `crates/api/src/protocol/gateway.rs` |
