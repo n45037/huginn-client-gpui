@@ -47,9 +47,9 @@ Normative reminders:
 
 ## Verification
 
-- `make check` — green locally on macOS arm64; 268 tests, 1 ignored.
-- `cargo test -p huginn-store` — 11 passed.
-- `cargo test -p huginn-api` — 70 passed, including chat route tests.
+- `make check` — green locally on macOS arm64; 270 tests, 1 ignored.
+- `cargo test -p huginn-store` — 12 passed.
+- `cargo test -p huginn-api` — 71 passed, including chat route tests.
 - `cargo test -p huginn-ui` — 88 passed.
 - `cargo test -p huginn-client` — 34 passed.
 - `cargo test -p huginn-gateway` — 25 unit plus 5 loopback tests.

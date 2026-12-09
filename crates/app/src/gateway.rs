@@ -253,10 +253,12 @@ fn apply_chat_update(view: &mut ShellView, update: ChatUpdate, cx: &mut gpui::Co
             boundary,
             cleared,
         } => {
-            if view.chat().channel_id() == Some(channel_id.as_str())
-                && (cleared || !view.prune_chat(boundary.as_deref(), cx))
-            {
-                view.set_chat_history(Vec::new(), false, None, cx);
+            if view.chat().channel_id() == Some(channel_id.as_str()) {
+                if cleared {
+                    view.prune_chat(None, cx);
+                } else if !view.prune_chat(boundary.as_deref(), cx) {
+                    view.set_chat_history(Vec::new(), false, None, cx);
+                }
             }
         }
         ChatUpdate::Reloaded {

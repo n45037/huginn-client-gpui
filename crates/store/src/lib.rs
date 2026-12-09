@@ -171,6 +171,16 @@ impl Store {
             }
         }
         let connection = Connection::open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = std::fs::metadata(path)
+                .map_err(|error| StoreError::InvalidData(error.to_string()))?
+                .permissions();
+            permissions.set_mode(0o600);
+            std::fs::set_permissions(path, permissions)
+                .map_err(|error| StoreError::InvalidData(error.to_string()))?;
+        }
         Self::from_connection(connection)
     }
 
@@ -1123,5 +1133,20 @@ mod tests {
             store.setting("theme").expect("setting"),
             Some("dark".to_owned())
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cache_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().expect("temp");
+        let path = directory.path().join("cache.sqlite");
+        let _store = Store::open(&path).expect("store");
+        let mode = std::fs::metadata(&path)
+            .expect("metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 }

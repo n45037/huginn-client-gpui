@@ -15,7 +15,7 @@ Updated: 2026-12-09 by OpenCode (C05 text chat)
 - **Exact next task:** create `plans/06-members-presence.md`, then C06 task 1.
   Do not start C06 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
-  268 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
+  270 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
   0. C05 CI has not reported yet at hand-off time; run it before assuming
   Linux/Windows are green. The new pieces are bundled SQLite (`rusqlite`) and
   the app cache/chat worker.
@@ -49,7 +49,7 @@ Updated: 2026-12-09 by OpenCode (C05 text chat)
     malformed messages, and edit/delete routes.
 - `huginn-ui` chat:
   - `ChatState` with five-minute/author grouping, clock formatting, pending and
-    failed rows, style of own-message actions, unread divider, prune, optimistic
+    failed rows, own-message actions, unread divider, prune, optimistic
     edit, and history reload that preserves optimistic rows.
   - `ShellView` now renders a virtualized bottom-aligned message list, a
     single-line composer (Enter sends), load-older button, edit/delete actions,
@@ -281,5 +281,5 @@ cargo test -p huginn-ui chat::
 - Added the Tokio chat worker: hydration, cached-first history, optimistic
   sends, outbox retry, edit/delete rollback, gateway message/prune application,
   `resumed: false` refetch, and ack-after-commit.
-- `make check` green; 268 tests, 1 ignored. Process smoke test stayed alive and
+- `make check` green; 270 tests, 1 ignored. Process smoke test stayed alive and
   logged no panic. CI result pending at hand-off.

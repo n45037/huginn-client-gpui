@@ -1323,6 +1323,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn edit_conflicts_are_typed_errors() {
+        let server = MockServer::start().await;
+        Mock::given(method("PATCH"))
+            .and(path(
+                "/api/v1/channels/chn_01ARZ3NDEKTSV4RRFFQ69G5FAV/messages/msg_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            ))
+            .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+                "error": {
+                    "code": "conflict",
+                    "message": "message changed",
+                    "details": null,
+                    "request_id": "req-2"
+                }
+            })))
+            .mount(&server)
+            .await;
+
+        let client = NestClient::new(&server.uri()).expect("client");
+        let error = client
+            .edit_message(
+                &chat_token(),
+                "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                &MessageUpdateRequest::content("edited"),
+            )
+            .await
+            .expect_err("edit conflict");
+        assert_eq!(error.code(), Some("conflict"));
+        assert_eq!(error.status_code(), Some(409));
+    }
+
+    #[tokio::test]
     async fn nonce_conflict_and_malformed_messages_are_typed_errors() {
         let server = MockServer::start().await;
         mock_well_known(&server, &["v1"]).await;
