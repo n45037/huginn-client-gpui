@@ -1417,7 +1417,8 @@ Current mapping:
 | Desktop notification policy and queue | `crates/app/src/notifications.rs` |
 | Unread title and macOS dock badge | `crates/ui/src/{shell,platform}.rs` |
 | Discovery and invite state | `crates/ui/src/discovery.rs` |
-| Flock search and join orchestration | `crates/app/src/onboarding.rs` |
+| Add-nest screen and remembered rail | `crates/ui/src/views/shell.rs`, `crates/ui/src/shell.rs` |
+| Flock search, join, and switch orchestration | `crates/app/src/onboarding.rs`, `crates/app/src/gateway.rs` |
 | Gateway frames and token redaction | `crates/api/src/protocol/gateway.rs` |
 | Gateway connection, heartbeat, resume | `crates/gateway/src/{client,heartbeat,session}.rs` |
 | Backoff, sequencing, close policy | `crates/gateway/src/{backoff,sequence,close}.rs` |
