@@ -86,6 +86,11 @@ Updated: 2026-12-09 by OpenCode (C11 Video)
   permissions. For video it relies on the nest returning `403` for
   `self_video`/`self_stream` without `STREAM`; it cannot pre-emptively hide or
   disable the action. AV `SPEAK`/`STREAM` permission resolution remains a gap.
+- **Server-side STREAM loss does not stop local capture immediately.** The shell
+  applies the cleared `self_video`/`self_stream` flags from `voice.state`, but
+  the worker keeps the capture thread until the next camera/screen toggle,
+  leave, or rejoin. The nest stops forwarding, so this is wasted local work,
+  not a forwarding bug.
 - **Simulcast publishing is not implemented.** C11 sends one RID-less VP8 layer
   per source. The SFU treats it as full quality and still selects layers and
   applies REMB for subscribers, but the client does not send the `q`/`h`/`f`

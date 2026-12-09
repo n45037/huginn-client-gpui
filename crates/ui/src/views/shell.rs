@@ -766,6 +766,15 @@ impl ShellView {
         participant: VoiceParticipant,
         cx: &mut Context<Self>,
     ) {
+        let is_self = self.voice.own_user_id() == Some(participant.user_id.as_str());
+        if is_self {
+            match channel_id {
+                Some(_) => self
+                    .video
+                    .set_self_flags(participant.self_video, participant.self_stream),
+                None => self.video.end_session(),
+            }
+        }
         let participant = self.resolve_voice_participant(participant);
         match channel_id {
             Some(channel_id) => self.voice.upsert_participant(&channel_id, participant),

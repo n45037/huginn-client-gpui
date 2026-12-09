@@ -810,19 +810,31 @@ impl Worker {
     async fn handle_video_event(&mut self, event: VideoCaptureEvent) {
         match event {
             VideoCaptureEvent::Camera(CaptureEvent::Encoded(frame)) => {
-                if let Some(media) = &self.media {
-                    media.handle.push_camera_frame(frame);
+                if self.video_camera {
+                    if let Some(media) = &self.media {
+                        media.handle.push_camera_frame(frame);
+                    }
                 }
             }
             VideoCaptureEvent::Screen(CaptureEvent::Encoded(frame)) => {
-                if let Some(media) = &self.media {
-                    media.handle.push_screen_frame(frame);
+                if self.video_screen {
+                    if let Some(media) = &self.media {
+                        media.handle.push_screen_frame(frame);
+                    }
                 }
             }
-            VideoCaptureEvent::Camera(CaptureEvent::Preview(frame))
-            | VideoCaptureEvent::Screen(CaptureEvent::Preview(frame)) => {
-                if let Some(image) = render_image(frame.width(), frame.height(), frame.rgba()) {
-                    self.send(VoiceUpdate::VideoPreview(image));
+            VideoCaptureEvent::Camera(CaptureEvent::Preview(frame)) => {
+                if self.video_camera {
+                    if let Some(image) = render_image(frame.width(), frame.height(), frame.rgba()) {
+                        self.send(VoiceUpdate::VideoPreview(image));
+                    }
+                }
+            }
+            VideoCaptureEvent::Screen(CaptureEvent::Preview(frame)) => {
+                if self.video_screen {
+                    if let Some(image) = render_image(frame.width(), frame.height(), frame.rgba()) {
+                        self.send(VoiceUpdate::VideoPreview(image));
+                    }
                 }
             }
             VideoCaptureEvent::Camera(CaptureEvent::Started)
