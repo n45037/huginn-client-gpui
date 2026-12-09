@@ -25,6 +25,7 @@ pub mod components;
 pub mod discovery;
 pub mod members;
 pub mod root;
+pub mod settings;
 pub mod shell;
 pub mod theme;
 pub mod video;
@@ -53,6 +54,10 @@ pub use discovery::{
 };
 pub use members::{MemberGroup, MemberProfile, MemberRow, MembersState, Presence, RoleInfo};
 pub use root::RootView;
+pub use settings::{
+    default_shortcuts, AboutInfo, AccountInfo, DeviceChoice, SettingsModel, SettingsStatus,
+    SettingsTab, SettingsValues, ShortcutInfo,
+};
 pub use shell::{
     ChannelEntry, ChannelKind, ConnectionState, NestEntry, RoomEntry, SessionProfile, ShellLayout,
     ShellState, ShellStatus,

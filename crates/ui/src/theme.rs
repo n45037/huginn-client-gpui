@@ -23,7 +23,8 @@
 use gpui::{rgb, Rgba};
 
 /// The supported color schemes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
     /// The default dark palette.
     #[default]

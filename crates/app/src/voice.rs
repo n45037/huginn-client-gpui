@@ -97,6 +97,13 @@ pub enum VoiceCommand {
         /// Selected screen source ID.
         screen_source: Option<u32>,
     },
+    /// Replace the audio/video defaults used by the next join.
+    Configure {
+        /// Audio device and self-flag defaults.
+        voice: VoiceConfig,
+        /// Camera and screen defaults.
+        video: VideoConfig,
+    },
     /// One server `VOICE_SIGNAL` frame.
     Signal(Box<VoiceSignal>),
     /// The gateway is no longer online; voice sessions do not resume.
@@ -314,6 +321,10 @@ async fn run(
                     }
                     VoiceCommand::UpdateVideo { self_video, self_stream, camera_device, screen_source } => {
                         worker.update_video(self_video, self_stream, camera_device, screen_source).await;
+                    }
+                    VoiceCommand::Configure { voice, video } => {
+                        worker.bootstrap.config = voice;
+                        worker.bootstrap.video_config = video;
                     }
                     VoiceCommand::Signal(signal) => worker.signal(*signal).await,
                     VoiceCommand::GatewayOffline => {

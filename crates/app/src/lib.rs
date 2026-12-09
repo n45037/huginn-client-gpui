@@ -33,14 +33,15 @@ pub mod gateway;
 pub mod logging;
 pub mod onboarding;
 pub mod services;
+pub mod settings;
 pub mod voice;
 
 /// Runs the desktop application until the last window closes.
 pub fn run() -> anyhow::Result<()> {
     let loaded = config::LoadedConfig::load()?;
-    let theme = Theme::for_mode(loaded.config.theme_mode()?);
     let key_store = loaded.config.key_store_mode()?;
-    let gif_provider = loaded.config.gif_provider()?;
+    let _ = loaded.config.theme_mode()?;
+    let _ = loaded.config.gif_provider()?;
     let flock_urls = loaded
         .config
         .flock_urls()?
@@ -51,21 +52,31 @@ pub fn run() -> anyhow::Result<()> {
     logging::init(&loaded.config.logging.filter)?;
     crash::install(loaded.paths.data_dir.join("crash.log"));
 
+    let services = Arc::new(services::AppServices::new(&loaded.paths.data_dir)?);
+    let settings = settings::load(services.cache(), &loaded.config);
+    services.configure_settings(settings.clone());
+    services.configure_gif(settings::gif_config(&settings));
+    services.configure_voice(settings::voice_config(&settings));
+    services.configure_video(settings::video_config(&settings));
+    services.configure_notifications(config::NotificationsConfig {
+        desktop: settings.desktop_notifications,
+    });
+    services.install_discovery_flocks(flock_urls)?;
+
+    let theme = Theme::for_mode(settings.theme);
+    let gif_provider = huginn_gif::GifProvider::parse(&settings.gif_provider)
+        .unwrap_or(huginn_gif::GifProvider::Klipy);
+
     info!(
         version = env!("CARGO_PKG_VERSION"),
         spec_version = huginn_api::spec_version(),
         key_store = key_store.as_str(),
         gif_provider = gif_provider.as_str(),
-        gif_autoplay = loaded.config.gif.autoplay,
+        gif_autoplay = settings.gif_autoplay,
         config = %loaded.paths.config_file.display(),
         "starting Huginn client"
     );
 
-    let services = Arc::new(services::AppServices::new(&loaded.paths.data_dir)?);
-    services.install_discovery_flocks(flock_urls)?;
-    services.configure_gif(loaded.config.gif.clone());
-    services.configure_voice(loaded.config.voice.clone());
-    services.configure_video(loaded.config.video.clone());
     let startup = onboarding::prepare(&services, key_store);
 
     Application::new().run(move |cx: &mut App| {

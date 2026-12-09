@@ -32,7 +32,7 @@ use huginn_identity::{
 use huginn_store::Store;
 use tokio::runtime::Runtime;
 
-use crate::config::{GifConfig, VideoConfig, VoiceConfig};
+use crate::config::{GifConfig, NotificationsConfig, VideoConfig, VoiceConfig};
 
 /// The encrypted fallback vault file name inside the data directory.
 pub const VAULT_FILE_NAME: &str = "vault.huginn";
@@ -121,6 +121,8 @@ pub struct AppServices {
     gif: Mutex<GifConfig>,
     voice: Mutex<VoiceConfig>,
     video: Mutex<VideoConfig>,
+    settings: Mutex<huginn_ui::SettingsValues>,
+    notifications: Mutex<NotificationsConfig>,
 }
 
 impl AppServices {
@@ -151,6 +153,8 @@ impl AppServices {
             gif: Mutex::new(GifConfig::default()),
             voice: Mutex::new(VoiceConfig::default()),
             video: Mutex::new(VideoConfig::default()),
+            settings: Mutex::new(huginn_ui::SettingsValues::default()),
+            notifications: Mutex::new(NotificationsConfig::default()),
         })
     }
 
@@ -181,6 +185,36 @@ impl AppServices {
         self.video
             .lock()
             .map(|video| video.clone())
+            .unwrap_or_default()
+    }
+
+    /// Installs the full settings snapshot.
+    pub fn configure_settings(&self, settings: huginn_ui::SettingsValues) {
+        if let Ok(mut stored) = self.settings.lock() {
+            *stored = settings;
+        }
+    }
+
+    /// The current settings snapshot.
+    pub fn settings_values(&self) -> huginn_ui::SettingsValues {
+        self.settings
+            .lock()
+            .map(|settings| settings.clone())
+            .unwrap_or_default()
+    }
+
+    /// Installs desktop notification preferences.
+    pub fn configure_notifications(&self, config: NotificationsConfig) {
+        if let Ok(mut notifications) = self.notifications.lock() {
+            *notifications = config;
+        }
+    }
+
+    /// The effective desktop notification preferences.
+    pub fn notifications_config(&self) -> NotificationsConfig {
+        self.notifications
+            .lock()
+            .map(|notifications| notifications.clone())
             .unwrap_or_default()
     }
 

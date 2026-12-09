@@ -107,6 +107,9 @@ pub const ENV_VIDEO_START_CAMERA: &str = "HUGINN_VIDEO_START_CAMERA";
 /// Environment variable overriding `video.start_screen`.
 pub const ENV_VIDEO_START_SCREEN: &str = "HUGINN_VIDEO_START_SCREEN";
 
+/// Environment variable overriding `notifications.desktop`.
+pub const ENV_NOTIFICATIONS_DESKTOP: &str = "HUGINN_NOTIFICATIONS_DESKTOP";
+
 /// Runtime configuration for the desktop client.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -125,6 +128,8 @@ pub struct Config {
     pub voice: VoiceConfig,
     /// Camera and screen capture settings.
     pub video: VideoConfig,
+    /// Desktop notification settings.
+    pub notifications: NotificationsConfig,
 }
 
 /// Secret-storage configuration.
@@ -194,6 +199,20 @@ impl Default for VideoConfig {
             start_camera: false,
             start_screen: false,
         }
+    }
+}
+
+/// Desktop notification preferences.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationsConfig {
+    /// Show native notifications for inactive-channel messages.
+    pub desktop: bool,
+}
+
+impl Default for NotificationsConfig {
+    fn default() -> Self {
+        Self { desktop: true }
     }
 }
 
@@ -427,6 +446,13 @@ impl Config {
                             value: value.as_ref().to_owned(),
                         })?;
                 }
+                ENV_NOTIFICATIONS_DESKTOP => {
+                    self.notifications.desktop = parse_bool(value.as_ref()).ok_or_else(|| {
+                        ConfigError::InvalidNotificationFlag {
+                            value: value.as_ref().to_owned(),
+                        }
+                    })?;
+                }
                 _ => {}
             }
         }
@@ -658,6 +684,13 @@ pub enum ConfigError {
         /// The rejected value.
         value: String,
     },
+
+    /// The configured desktop notification flag is not a boolean.
+    #[error("invalid notifications.desktop value {value:?}; expected true or false")]
+    InvalidNotificationFlag {
+        /// The rejected value.
+        value: String,
+    },
 }
 
 #[cfg(test)]
@@ -730,6 +763,7 @@ future_ui_key = "ignored"
             gif: GifConfig::default(),
             voice: VoiceConfig::default(),
             video: VideoConfig::default(),
+            notifications: NotificationsConfig::default(),
         };
         config
             .apply_env([
@@ -758,6 +792,7 @@ future_ui_key = "ignored"
                 (ENV_VIDEO_SCREEN_BITRATE, "1200000"),
                 (ENV_VIDEO_START_CAMERA, "true"),
                 (ENV_VIDEO_START_SCREEN, "no"),
+                (ENV_NOTIFICATIONS_DESKTOP, "false"),
                 ("HUGINN_UNRELATED", "ignored"),
             ])
             .expect("apply env");
@@ -796,6 +831,7 @@ future_ui_key = "ignored"
         assert_eq!(config.video.screen_bitrate_bps, 1_200_000);
         assert!(config.video.start_camera);
         assert!(!config.video.start_screen);
+        assert!(!config.notifications.desktop);
     }
 
     #[test]
@@ -880,6 +916,10 @@ future_ui_key = "ignored"
                 field: "start_camera",
                 ..
             })
+        ));
+        assert!(matches!(
+            config.apply_env([(ENV_NOTIFICATIONS_DESKTOP, "sometimes")]),
+            Err(ConfigError::InvalidNotificationFlag { .. })
         ));
     }
 
