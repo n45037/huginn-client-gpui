@@ -23,6 +23,7 @@
 
 use std::{
     ffi::OsString,
+    fmt,
     path::{Path, PathBuf},
 };
 
@@ -136,7 +137,7 @@ pub struct DiscoveryConfig {
 }
 
 /// Client-side GIF provider configuration.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GifConfig {
     /// Provider name: `klipy` (default) or `giphy`.
@@ -160,6 +161,19 @@ impl Default for GifConfig {
             rating: "pg-13".to_owned(),
             autoplay: true,
         }
+    }
+}
+
+impl fmt::Debug for GifConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("GifConfig")
+            .field("provider", &self.provider)
+            .field("api_key", &"<redacted>")
+            .field("content_filter", &self.content_filter)
+            .field("rating", &self.rating)
+            .field("autoplay", &self.autoplay)
+            .finish()
     }
 }
 
@@ -586,6 +600,16 @@ future_ui_key = "ignored"
             .apply_env([(ENV_GIF_AUTOPLAY, "yes")])
             .expect("boolean alias");
         assert!(config.gif.autoplay);
+
+        let debug = format!(
+            "{:?}",
+            GifConfig {
+                api_key: "super-secret-key".to_owned(),
+                ..GifConfig::default()
+            }
+        );
+        assert!(!debug.contains("super-secret-key"));
+        assert!(debug.contains("<redacted>"));
     }
 
     #[test]
