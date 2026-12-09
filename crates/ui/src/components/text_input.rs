@@ -210,7 +210,7 @@ pub struct TextInput {
     on_submit: Option<SubmitHandler>,
 }
 
-type SubmitHandler = Box<dyn Fn(&str, &mut Window, &mut App) + 'static>;
+type SubmitHandler = Box<dyn Fn(&str, &mut Window, &mut App) -> bool + 'static>;
 
 impl TextInput {
     /// Creates an empty input with a placeholder.
@@ -225,7 +225,14 @@ impl TextInput {
     }
 
     /// Calls the handler when Enter is pressed (without Shift).
-    pub fn on_submit(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
+    ///
+    /// The handler returns `true` when the value was accepted; the input then
+    /// clears itself. Returning `false` keeps the text so a rejected submit
+    /// (for example, an unfinished upload) can be corrected.
+    pub fn on_submit(
+        mut self,
+        handler: impl Fn(&str, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
         self.on_submit = Some(Box::new(handler));
         self
     }
@@ -317,9 +324,15 @@ impl TextInput {
             }
             "enter" | "return" => {
                 if !keystroke.modifiers.shift {
-                    if let Some(handler) = &self.on_submit {
+                    let submitted = if let Some(handler) = &self.on_submit {
                         let value = self.buffer.value().to_owned();
-                        handler(&value, window, cx);
+                        handler(&value, window, cx)
+                    } else {
+                        false
+                    };
+                    if submitted {
+                        self.buffer.clear();
+                        cx.notify();
                     }
                 }
                 return;
@@ -481,6 +494,7 @@ mod tests {
             let captured = captured.clone();
             TextInput::new("Message", cx).on_submit(move |text, _, _| {
                 captured.lock().expect("submitted").push(text.to_owned());
+                true
             })
         });
         cx.update_window_entity(&view, |input, window, _| input.focus(window));
@@ -490,5 +504,20 @@ mod tests {
             submitted.lock().expect("submitted").as_slice(),
             ["hello".to_owned()]
         );
+        cx.update_window_entity(&view, |input, _, _| {
+            assert_eq!(input.value(), "", "accepted submit clears the input");
+        });
+    }
+
+    #[gpui::test]
+    fn rejected_submit_keeps_the_text(cx: &mut gpui::TestAppContext) {
+        let (view, cx) =
+            cx.add_window_view(|_, cx| TextInput::new("Message", cx).on_submit(|_, _, _| false));
+        cx.update_window_entity(&view, |input, window, _| input.focus(window));
+        cx.simulate_input("keep me");
+        cx.simulate_keystrokes("enter");
+        cx.update_window_entity(&view, |input, _, _| {
+            assert_eq!(input.value(), "keep me");
+        });
     }
 }

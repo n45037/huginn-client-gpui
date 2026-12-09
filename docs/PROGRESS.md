@@ -1,6 +1,6 @@
 # PROGRESS.md — Huginn Client
 
-Updated: 2026-12-09 by OpenCode (C08 attachments and reactions)
+Updated: 2026-12-09 by OpenCode (C08 attachments and reactions; composer send fix)
 
 ## Hand-off
 
@@ -8,7 +8,9 @@ Updated: 2026-12-09 by OpenCode (C08 attachments and reactions)
   reaction add/remove and events, composer upload state with progress/cancel,
   drag-and-drop and paste-image actions, private image previews, file cards,
   lightbox, reaction pills with a quick picker, gateway reaction application,
-  and https-only external links).
+  and https-only external links). Also fixed the composer send crash: pressing
+  Enter or Send cleared the `TextInput` from inside its own key handler, which
+  aborted the app with a GPUI re-entrant entity update.
 - **Current chunk:** C08 — Attachments and reactions. Status: **complete**.
 - **Next chunk:** C09 — GIF picker and provider integration.
   `plans/09-gif-picker.md` does not exist yet; create it from the chunk index in
@@ -16,7 +18,7 @@ Updated: 2026-12-09 by OpenCode (C08 attachments and reactions)
 - **Exact next task:** create `plans/09-gif-picker.md`, then C09 task 1.
   Do not start C09 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
-  347 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
+  349 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
   0. C05–C08 CI have not reported yet at hand-off time; run CI before assuming
   Linux/Windows are green. New cross-platform risk: `reqwest` multipart (enabled
   on the workspace dependency) and GPUI clipboard/drag-drop APIs.
@@ -292,6 +294,16 @@ cargo test -p huginn-ui chat::tests::reactions
   invalid, banned, incompatible, and unreachable errors.
 - `make check` green; 331 tests, 1 ignored. Process smoke test stayed alive and
   logged no panic. CI result pending at hand-off.
+
+### 2026-12-09 — composer send crash fix
+- Fixed the GPUI "cannot update TextInput while it is already being updated"
+  abort triggered by Enter or Send: the submit callback cleared the composer
+  entity from inside the input's key handler. `TextInput::on_submit` now returns
+  whether the value was accepted and the input clears itself; the Send button
+  clears after `submit_composer` returns.
+- Added component tests for accepted and rejected submits and a shell test that
+  drives the real focus/type/Enter path.
+- `make check` green; 349 tests, 1 ignored. No protocol-visible change.
 
 ### 2026-12-09 — C08 attachments and reactions
 - Created `plans/08-attachments-reactions.md`.

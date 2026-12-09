@@ -229,7 +229,7 @@ impl ShellView {
                 .max_chars(4000)
                 .on_submit(move |text, window, cx| {
                     this.update(cx, |view, cx| view.submit_composer(text, window, cx))
-                        .ok();
+                        .unwrap_or(false)
                 })
         });
         Self {
@@ -523,42 +523,39 @@ impl ShellView {
         }
     }
 
-    fn submit_composer(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit_composer(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let content = text.trim().to_owned();
         let attachment_ids = self.chat.attachment_ids();
         if content.is_empty() && attachment_ids.is_empty() {
-            return;
+            return false;
         }
         if !self.chat.uploads().is_empty() && !self.chat.uploads_ready() {
             self.attachment_note =
                 Some("Wait for attachments to finish uploading, or remove them.".into());
             cx.notify();
-            return;
+            return false;
         }
         let Some(channel) = self.selected_text_channel() else {
-            return;
+            return false;
         };
         let channel_id = channel.id.clone();
         if let Some(message_id) = self.chat.editing().map(str::to_owned) {
-            if content.is_empty() {
-                return;
+            if content.is_empty() || !self.chat.apply_edit(&message_id, content.clone()) {
+                return false;
             }
-            if self.chat.apply_edit(&message_id, content.clone()) {
-                self.chat.cancel_edit();
-                self.composer.update(cx, |input, cx| input.clear(cx));
-                self.chat_list.reset(self.chat.messages().len());
-                self.emit(
-                    ShellIntent::EditMessage {
-                        channel_id,
-                        message_id,
-                        content,
-                    },
-                    window,
-                    cx,
-                );
-                cx.notify();
-            }
-            return;
+            self.chat.cancel_edit();
+            self.chat_list.reset(self.chat.messages().len());
+            self.emit(
+                ShellIntent::EditMessage {
+                    channel_id,
+                    message_id,
+                    content,
+                },
+                window,
+                cx,
+            );
+            cx.notify();
+            return true;
         }
 
         let nonce = new_nonce();
@@ -592,7 +589,6 @@ impl ShellView {
         self.chat.clear_uploads();
         self.attachment_note = None;
         self.sync_chat_list(true);
-        self.composer.update(cx, |input, cx| input.clear(cx));
         self.emit(
             ShellIntent::SendMessage {
                 channel_id,
@@ -604,6 +600,7 @@ impl ShellView {
             cx,
         );
         cx.notify();
+        true
     }
 
     /// Fills in metadata read by the app for a queued upload.
@@ -2143,8 +2140,12 @@ impl ShellView {
                 .child(div().flex_1().min_w_0().child(self.composer.clone()))
                 .child(Button::new(send_label).on_click(move |_, window, cx| {
                     let value = input.read(cx).value().to_owned();
-                    this.update(cx, |view, cx| view.submit_composer(&value, window, cx))
-                        .ok();
+                    this.update(cx, |view, cx| {
+                        if view.submit_composer(&value, window, cx) {
+                            view.composer.update(cx, |input, cx| input.clear(cx));
+                        }
+                    })
+                    .ok();
                 })),
         )
     }
@@ -2984,6 +2985,41 @@ mod tests {
             intent,
             ShellIntent::DeleteMessage { message_id, .. } if message_id.as_str() == message_id_label()
         )));
+    }
+
+    #[gpui::test]
+    fn composer_enter_submits_and_clears_without_reentrant_update(cx: &mut gpui::TestAppContext) {
+        let intents = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = intents.clone();
+        let channel = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = ShellView::new(chat_state(), cx);
+            let captured = captured.clone();
+            view.set_intent_handler(move |intent, _, _| {
+                captured.lock().expect("intents").push(intent);
+            });
+            view
+        });
+        cx.update_window_entity(&view, |view, window, cx| {
+            view.begin_chat_channel(channel, cx);
+            view.set_chat_history(vec![], false, None, cx);
+            view.composer.update(cx, |input, _cx| input.focus(window));
+        });
+        redraw(cx);
+
+        cx.simulate_input("sent with enter");
+        cx.simulate_keystrokes("enter");
+
+        assert!(intents
+            .lock()
+            .expect("intents")
+            .iter()
+            .any(|intent| matches!(
+                intent,
+                ShellIntent::SendMessage { content, .. } if content == "sent with enter"
+            )));
+        let value = view.read_with(cx, |view, cx| view.composer.read(cx).value().to_owned());
+        assert_eq!(value, "", "the composer clears after an accepted send");
     }
 
     fn message_id_label() -> &'static str {
