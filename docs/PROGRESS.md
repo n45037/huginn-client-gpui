@@ -27,6 +27,7 @@ Updated: 2026-12-09 by OpenCode (C12 Settings)
   - `feat(settings): add the settings pane and runtime apply`
   - `feat(notifications): add desktop alerts and unread badge`
   - `feat(settings): add keyboard access and shortcut catalog`
+  - `fix(settings): redact provider keys and scope shortcut actions`
   - `docs: complete C12 settings hand-off`
 
 ### What works
