@@ -101,6 +101,12 @@ pub fn is_presence_status(value: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_')
 }
 
+/// Whether `value` is a reaction emoji key: 1-64 characters with no controls.
+pub fn is_reaction_emoji(value: &str) -> bool {
+    let count = value.chars().count();
+    (1..=64).contains(&count) && !value.chars().any(char::is_control)
+}
+
 /// Whether `value` is a public flock listing tag.
 pub fn is_tag(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -359,6 +365,11 @@ mod tests {
         assert!(!is_presence_status(""));
         assert!(!is_presence_status(&"a".repeat(33)));
 
+        assert!(is_reaction_emoji("👍"));
+        assert!(is_reaction_emoji("👍️"));
+        assert!(!is_reaction_emoji(""));
+        assert!(!is_reaction_emoji(&"a".repeat(65)));
+        assert!(!is_reaction_emoji("bad\nemoji"));
         assert!(is_tag("gaming"));
         assert!(is_tag("2d-art"));
         assert!(!is_tag("Gaming"));

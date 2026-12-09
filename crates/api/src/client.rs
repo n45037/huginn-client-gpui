@@ -27,8 +27,8 @@ use std::{
 };
 
 use reqwest::{
-    header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, RETRY_AFTER},
-    Response, StatusCode,
+    header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER},
+    Method, Response, StatusCode,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
@@ -42,8 +42,8 @@ use crate::{
             RegistrationProfile, TokenPair, VerifyRequest,
         },
         chat::{
-            ChannelListResponse, Message, MessageCreateRequest, MessageListResponse, MessageQuery,
-            MessageUpdateRequest, RoomListResponse,
+            Attachment, ChannelListResponse, Message, MessageCreateRequest, MessageListResponse,
+            MessageQuery, MessageUpdateRequest, RoomListResponse,
         },
         member::{MemberListResponse, RoleListResponse},
         well_known::WellKnown,
@@ -59,6 +59,15 @@ use huginn_identity::{PublicKey, Signature};
 const USER_AGENT: &str = concat!("huginn-client/", env!("CARGO_PKG_VERSION"));
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_RETRY_AFTER_SECONDS: u64 = 7 * 24 * 60 * 60;
+
+/// Bytes returned by an authenticated attachment download.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadedAttachment {
+    /// File bytes.
+    pub bytes: Vec<u8>,
+    /// Response media type, when supplied.
+    pub content_type: Option<String>,
+}
 
 /// A validated discovery result for one nest.
 #[derive(Clone, Debug)]
@@ -465,6 +474,169 @@ impl NestClient {
         self.delete_authed(url, &authorization).await
     }
 
+    /// Uploads one file for a message. The caller enforces the nest's
+    /// advertised size limit before reading the file.
+    pub async fn upload_attachment(
+        &self,
+        access_token: &str,
+        channel_id: &str,
+        filename: &str,
+        content_type: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Attachment, ApiError> {
+        if !is_channel_id(channel_id) {
+            return Err(ApiError::InvalidRequest {
+                reason: "channel ID is invalid".to_owned(),
+            });
+        }
+        let filename = filename.trim();
+        if filename.is_empty()
+            || filename.chars().count() > 255
+            || filename.contains(['/', '\\', '\0'])
+        {
+            return Err(ApiError::InvalidRequest {
+                reason: "attachment filename is invalid".to_owned(),
+            });
+        }
+        if content_type.is_empty()
+            || content_type.len() > 255
+            || !content_type.contains('/')
+            || content_type.chars().any(char::is_control)
+        {
+            return Err(ApiError::InvalidRequest {
+                reason: "attachment content type is invalid".to_owned(),
+            });
+        }
+        if bytes.len() > 1_073_741_824 {
+            return Err(ApiError::InvalidRequest {
+                reason: "attachment exceeds the protocol size limit".to_owned(),
+            });
+        }
+        let authorization = bearer(access_token)?;
+        let url = self.endpoint(&format!("channels/{channel_id}/attachments"))?;
+        let part = reqwest::multipart::Part::bytes(bytes)
+            .file_name(filename.to_owned())
+            .mime_str(content_type)
+            .map_err(|_| ApiError::InvalidRequest {
+                reason: "attachment content type cannot be encoded".to_owned(),
+            })?;
+        let form = reqwest::multipart::Form::new().part("file", part);
+        let response = self
+            .http
+            .post(url)
+            .header(AUTHORIZATION, authorization)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(ApiError::Transport)?;
+        tracing::debug!(status = response.status().as_u16(), "nest REST response");
+        let attachment: Attachment = self.decode(response).await?;
+        attachment.validate()?;
+        Ok(attachment)
+    }
+
+    /// Downloads an attachment with bearer auth. Only the connected nest's
+    /// origin receives the token; absolute foreign URLs are rejected.
+    pub async fn download_attachment(
+        &self,
+        access_token: &str,
+        url: &str,
+        max_bytes: usize,
+    ) -> Result<DownloadedAttachment, ApiError> {
+        if max_bytes == 0 {
+            return Err(ApiError::InvalidRequest {
+                reason: "download limit must be positive".to_owned(),
+            });
+        }
+        let authorization = bearer(access_token)?;
+        let url = parse_attachment_download_url(url, &self.origin)?;
+        let response = self
+            .http
+            .get(url)
+            .header(AUTHORIZATION, authorization)
+            .send()
+            .await
+            .map_err(ApiError::Transport)?;
+        if !response.status().is_success() {
+            let (meta, body) = read_response(response).await?;
+            check_success(&meta, &body)?;
+            return Err(ApiError::Decode("attachment download failed".to_owned()));
+        }
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.split(';').next().unwrap_or(value).trim().to_owned())
+            .filter(|value| !value.is_empty() && value.len() <= 255);
+        let mut body = Vec::new();
+        let mut response = response;
+        while let Some(chunk) = response.chunk().await.map_err(ApiError::Transport)? {
+            if body.len() + chunk.len() > max_bytes {
+                return Err(ApiError::ResponseTooLarge);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(DownloadedAttachment {
+            bytes: body,
+            content_type,
+        })
+    }
+
+    /// Adds the authenticated member's reaction. Idempotent.
+    pub async fn add_reaction(
+        &self,
+        access_token: &str,
+        channel_id: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> Result<(), ApiError> {
+        let authorization = bearer(access_token)?;
+        let url = self.reaction_url(channel_id, message_id, emoji)?;
+        self.method_authed(Method::PUT, url, &authorization).await
+    }
+
+    /// Removes the authenticated member's reaction. Idempotent.
+    pub async fn remove_reaction(
+        &self,
+        access_token: &str,
+        channel_id: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> Result<(), ApiError> {
+        let authorization = bearer(access_token)?;
+        let url = self.reaction_url(channel_id, message_id, emoji)?;
+        self.method_authed(Method::DELETE, url, &authorization)
+            .await
+    }
+
+    fn reaction_url(
+        &self,
+        channel_id: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> Result<Url, ApiError> {
+        if !is_channel_id(channel_id) || !is_message_id(message_id) {
+            return Err(ApiError::InvalidRequest {
+                reason: "channel or message ID is invalid".to_owned(),
+            });
+        }
+        if !crate::validation::is_reaction_emoji(emoji) {
+            return Err(ApiError::InvalidRequest {
+                reason: "reaction emoji is invalid".to_owned(),
+            });
+        }
+        let mut url = self.endpoint(&format!(
+            "channels/{channel_id}/messages/{message_id}/reactions"
+        ))?;
+        url.path_segments_mut()
+            .map_err(|_| ApiError::InvalidBaseUrl {
+                reason: "API base URL cannot be joined with a reaction".to_owned(),
+            })?
+            .push(emoji)
+            .push("@me");
+        Ok(url)
+    }
+
     /// Revokes a refresh token. Callers must clear local tokens regardless of
     /// the result.
     pub async fn logout(&self, refresh_token: &str) -> Result<(), ApiError> {
@@ -574,6 +746,24 @@ impl NestClient {
         let response = self
             .http
             .delete(url)
+            .header(ACCEPT, "application/json")
+            .header(AUTHORIZATION, authorization.clone())
+            .send()
+            .await
+            .map_err(ApiError::Transport)?;
+        tracing::debug!(status = response.status().as_u16(), "nest REST response");
+        self.expect_success(response).await
+    }
+
+    async fn method_authed(
+        &self,
+        method: Method,
+        url: Url,
+        authorization: &HeaderValue,
+    ) -> Result<(), ApiError> {
+        let response = self
+            .http
+            .request(method, url)
             .header(ACCEPT, "application/json")
             .header(AUTHORIZATION, authorization.clone())
             .send()
@@ -737,6 +927,38 @@ pub fn parse_nest_url(input: &str) -> Result<Url, ApiError> {
     Ok(url)
 }
 
+/// Resolves an attachment URL against the connected nest and rejects foreign
+/// origins, so a bearer token can never be sent to another host.
+pub fn parse_attachment_download_url(input: &str, origin: &Url) -> Result<Url, ApiError> {
+    let input = input.trim();
+    if input.is_empty() || input.len() > 2048 {
+        return Err(ApiError::InvalidRequest {
+            reason: "attachment URL is invalid".to_owned(),
+        });
+    }
+    let mut url = if input.starts_with("/api/v1/") {
+        origin.join(input).map_err(|_| ApiError::InvalidBaseUrl {
+            reason: "attachment URL cannot be resolved".to_owned(),
+        })?
+    } else {
+        Url::parse(input).map_err(|_| ApiError::InvalidBaseUrl {
+            reason: "attachment URL is not a URL".to_owned(),
+        })?
+    };
+    if !is_secure_or_loopback(&url) {
+        return Err(ApiError::InvalidBaseUrl {
+            reason: "attachment URL must use HTTPS".to_owned(),
+        });
+    }
+    if normalized_origin(&url) != normalized_origin(origin) {
+        return Err(ApiError::InvalidBaseUrl {
+            reason: "attachment URL must use the connected nest origin".to_owned(),
+        });
+    }
+    url.set_fragment(None);
+    Ok(url)
+}
+
 /// Validates a REST base URL and keeps a trailing slash for relative joins.
 pub fn parse_api_base_url(input: &str) -> Result<Url, ApiError> {
     let mut url = parse_http_url(input)?;
@@ -859,7 +1081,7 @@ mod tests {
     use huginn_identity::Identity;
     use serde_json::json;
     use wiremock::{
-        matchers::{header, method, path, query_param, query_param_is_missing},
+        matchers::{header, method, path, path_regex, query_param, query_param_is_missing},
         Mock, MockServer, ResponseTemplate,
     };
 
@@ -1217,6 +1439,19 @@ mod tests {
         })
     }
 
+    fn attachment_json() -> Value {
+        json!({
+            "id": "att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "message_id": null,
+            "filename": "photo.png",
+            "content_type": "image/png",
+            "size_bytes": 3,
+            "width": 1,
+            "height": 1,
+            "url": "/api/v1/attachments/att_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+        })
+    }
+
     fn chat_token() -> String {
         "a".repeat(32)
     }
@@ -1363,6 +1598,133 @@ mod tests {
             .await
             .expect_err("invalid role");
         assert!(matches!(error, ApiError::Decode(_)));
+    }
+
+    #[tokio::test]
+    async fn attachment_upload_uses_multipart_and_bearer_auth() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(
+                "/api/v1/channels/chn_01ARZ3NDEKTSV4RRFFQ69G5FAV/attachments",
+            ))
+            .respond_with(ResponseTemplate::new(201).set_body_json(attachment_json()))
+            .mount(&server)
+            .await;
+
+        let client = NestClient::new(&server.uri()).expect("client");
+        let token = chat_token();
+        let attachment = client
+            .upload_attachment(
+                &token,
+                "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "photo.png",
+                "image/png",
+                vec![1, 2, 3],
+            )
+            .await
+            .expect("upload");
+        assert_eq!(attachment.id, "att_01ARZ3NDEKTSV4RRFFQ69G5FAV");
+        assert_eq!(attachment.message_id, None);
+
+        let requests = server.received_requests().await.expect("requests");
+        let request = requests.first().expect("upload request");
+        assert_eq!(request.headers["authorization"], format!("Bearer {token}"));
+        let content_type = request.headers["content-type"].to_str().expect("type");
+        assert!(content_type.starts_with("multipart/form-data; boundary="));
+        assert!(String::from_utf8_lossy(&request.body).contains("photo.png"));
+    }
+
+    #[tokio::test]
+    async fn attachment_download_stays_on_the_nest_origin_and_enforces_the_limit() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/attachments/att_01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "image/png")
+                    .set_body_bytes(vec![1, 2, 3]),
+            )
+            .mount(&server)
+            .await;
+
+        let client = NestClient::new(&server.uri()).expect("client");
+        let token = chat_token();
+        let downloaded = client
+            .download_attachment(
+                &token,
+                "/api/v1/attachments/att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                64,
+            )
+            .await
+            .expect("download");
+        assert_eq!(downloaded.bytes, vec![1, 2, 3]);
+        assert_eq!(downloaded.content_type.as_deref(), Some("image/png"));
+
+        let error = client
+            .download_attachment(
+                &token,
+                "/api/v1/attachments/att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                2,
+            )
+            .await
+            .expect_err("limit");
+        assert!(matches!(error, ApiError::ResponseTooLarge));
+
+        let error = client
+            .download_attachment(&token, "https://evil.example.test/file.png", 64)
+            .await
+            .expect_err("foreign origin");
+        assert!(matches!(error, ApiError::InvalidBaseUrl { .. }));
+    }
+
+    #[tokio::test]
+    async fn reactions_use_put_and_delete_with_encoded_emoji_paths() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path_regex(
+                r"^/api/v1/channels/chn_[0-9A-Z]+/messages/msg_[0-9A-Z]+/reactions/.+/@me$",
+            ))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path_regex(
+                r"^/api/v1/channels/chn_[0-9A-Z]+/messages/msg_[0-9A-Z]+/reactions/.+/@me$",
+            ))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+
+        let client = NestClient::new(&server.uri()).expect("client");
+        let token = chat_token();
+        client
+            .add_reaction(
+                &token,
+                "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "👍",
+            )
+            .await
+            .expect("add");
+        client
+            .remove_reaction(
+                &token,
+                "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "👍",
+            )
+            .await
+            .expect("remove");
+
+        let requests = server.received_requests().await.expect("requests");
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].method.as_str(), "PUT");
+        assert_eq!(requests[1].method.as_str(), "DELETE");
+        assert!(requests[0].url.path().contains("%F0%9F%91%8D"));
+        assert_eq!(
+            requests[0].headers["authorization"],
+            format!("Bearer {token}")
+        );
     }
 
     #[tokio::test]

@@ -22,7 +22,9 @@ use url::Url;
 use super::{common::Timestamp, user::UserSummary};
 use crate::{
     error::ApiError,
-    validation::{is_attachment_id, is_channel_id, is_message_id, is_room_id},
+    validation::{
+        is_attachment_id, is_channel_id, is_message_id, is_reaction_emoji, is_room_id, is_user_id,
+    },
 };
 
 /// Cursor pagination metadata.
@@ -307,6 +309,53 @@ impl ReactionSummary {
     pub fn validate(&self) -> Result<(), ApiError> {
         if !(1..=64).contains(&self.emoji.chars().count()) || self.count < 1 {
             return Err(ApiError::Decode("reaction summary is invalid".to_owned()));
+        }
+        Ok(())
+    }
+}
+
+/// One `reaction.add` or `reaction.remove` payload.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactionEvent {
+    /// Owning channel.
+    pub channel_id: String,
+    /// Reacted message.
+    pub message_id: String,
+    /// Member who changed their reaction.
+    pub user_id: String,
+    /// Exact emoji key.
+    pub emoji: String,
+    /// Reaction count after the change; zero on the last removal.
+    pub count: u32,
+}
+
+impl ReactionEvent {
+    /// Rejects malformed reaction events. `added` enforces the add minimum.
+    pub fn validate(&self, added: bool) -> Result<(), ApiError> {
+        if !is_channel_id(&self.channel_id) {
+            return Err(ApiError::Decode(
+                "reaction event channel_id is invalid".to_owned(),
+            ));
+        }
+        if !is_message_id(&self.message_id) {
+            return Err(ApiError::Decode(
+                "reaction event message_id is invalid".to_owned(),
+            ));
+        }
+        if !is_user_id(&self.user_id) {
+            return Err(ApiError::Decode(
+                "reaction event user_id is invalid".to_owned(),
+            ));
+        }
+        if !is_reaction_emoji(&self.emoji) {
+            return Err(ApiError::Decode(
+                "reaction event emoji is invalid".to_owned(),
+            ));
+        }
+        if added && self.count < 1 {
+            return Err(ApiError::Decode(
+                "reaction.add count must be at least one".to_owned(),
+            ));
         }
         Ok(())
     }
@@ -844,6 +893,29 @@ mod tests {
         assert_eq!(serialized["nonce"], "nonce-0123456789");
         assert_eq!(serialized["content"], "hello");
         assert_eq!(serialized["reply_to"], "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    }
+
+    #[test]
+    fn reaction_events_validate_counts_and_ids() {
+        let event: ReactionEvent = serde_json::from_value(serde_json::json!({
+            "channel_id": "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "message_id": "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "user_id": "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "emoji": "👍",
+            "count": 1
+        }))
+        .expect("event");
+        event.validate(true).expect("add");
+        event.validate(false).expect("remove");
+
+        let mut zero = event.clone();
+        zero.count = 0;
+        assert!(zero.validate(true).is_err());
+        assert!(zero.validate(false).is_ok());
+
+        let mut bad = event;
+        bad.emoji = String::new();
+        assert!(bad.validate(false).is_err());
     }
 
     #[test]
