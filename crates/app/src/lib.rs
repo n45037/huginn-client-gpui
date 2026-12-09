@@ -27,6 +27,7 @@ use huginn_ui::{OnboardingView, Theme};
 use tracing::{error, info};
 
 pub mod chat;
+pub mod cli;
 pub mod config;
 pub mod crash;
 pub mod gateway;
@@ -37,8 +38,24 @@ pub mod services;
 pub mod settings;
 pub mod voice;
 
-/// Runs the desktop application until the last window closes.
+/// Runs the requested command, starting the desktop application when there are
+/// no arguments.
 pub fn run() -> anyhow::Result<()> {
+    match cli::parse_args(std::env::args_os().skip(1)).map_err(anyhow::Error::msg)? {
+        cli::Command::Run => run_app(),
+        cli::Command::Version => {
+            println!("{}", cli::version_text());
+            Ok(())
+        }
+        cli::Command::Help => {
+            println!("{}", cli::help_text());
+            Ok(())
+        }
+    }
+}
+
+/// Runs the desktop application until the last window closes.
+fn run_app() -> anyhow::Result<()> {
     let loaded = config::LoadedConfig::load()?;
     let key_store = loaded.config.key_store_mode()?;
     let _ = loaded.config.theme_mode()?;

@@ -28,7 +28,7 @@ Normative reminders:
 - [x] **Task 3 — Packaging and release workflow.**
   Add release-profile settings, a portable Unix packaging script, a PowerShell packaging script, and a tag-driven GitHub release workflow. Packages include the binary, `README.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`; the macOS build is assembled as a `Huginn.app` bundle with camera/microphone usage strings; artifacts and `SHA256SUMS` are produced per platform. Do not use signing or notarization secrets. Run the macOS packaging path locally and verify the archive contents.
 
-- [ ] **Task 4 — Release hardening and update policy.**
+- [x] **Task 4 — Release hardening and update policy.**
   Add `SECURITY.md`, `CHANGELOG.md`, `docs/release.md`, and ADR 0007 covering artifact layout, signing/notarization gaps, manual update policy, and release rollback. Add a local `--version`/`--help` CLI path that exits before GPUI starts and reports the client and pinned protocol versions; keep GUI startup unchanged for no arguments. Update the About text to describe the documented manual-update policy. Tests cover argument parsing and the version/help output.
 
 - [ ] **Task 5 — Final docs and verification.**

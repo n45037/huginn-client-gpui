@@ -1,0 +1,63 @@
+# Changelog
+
+All notable changes to the Huginn Client are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+semantic versions for the client build. The pinned protocol version is tracked
+separately in [`SPEC_VERSION`](SPEC_VERSION).
+
+No release has been tagged from this tree yet. The release process is in
+[`docs/release.md`](docs/release.md).
+
+## [Unreleased]
+
+### Added
+
+- Native GPUI desktop shell with onboarding, nest rail, room/channel sidebar,
+  chat, members, voice, video, settings, and responsive layout.
+- Ed25519 identity generation, a 24-word BIP39 recovery phrase, OS keychain
+  storage, and an Argon2id + XChaCha20-Poly1305 encrypted-file fallback.
+- Nest discovery, version negotiation, challenge-response login/registration,
+  token refresh, and multi-flock discovery with direct-URL and invite-code
+  joins.
+- Gateway client with `HELLO`/`IDENTIFY`/`READY`, heartbeat acknowledgement,
+  sequence gating, resume, jittered reconnect backoff, and close-code policy.
+- SQLite cache with rooms, channels, messages, members, roles, read states,
+  advisory unread counts, drafts, settings, and an offline outbox.
+- Text chat with cursor pagination, optimistic sends, idempotency nonces,
+  edit/delete, unread divider, members, roles, presence, and typing.
+- Attachments with progress/cancel, authenticated same-origin previews, file
+  cards, private saves, reactions, a lightbox, and HTTPS-only external links.
+- Client-side GIF search with Klipy (default) and Giphy (fallback), attribution,
+  autoplay controls, and `gif` message embeds. Provider media is never proxied
+  or cached.
+- WebRTC voice with cpal capture/playback, Opus, roster/self-state UI, and
+  polite-offer negotiation; camera/screen video with pure-Rust VP8 encode/decode
+  and GPUI tiles.
+- Persisted settings for account/audio/video/appearance/notifications/GIF/
+  shortcuts/about; native desktop notifications with an inactive-channel policy;
+  unread count in the window title and a macOS dock badge.
+- `--version` and `--help` command-line paths that exit before GPUI starts.
+- Tag-driven release workflow with macOS `Huginn.app`, Linux tar.gz, Windows
+  zip, and per-release SHA-256 checksums.
+- Documentation integrity checks for links, anchors, the 21 guide sections, and
+  the pinned protocol version.
+
+### Security
+
+- Private keys, recovery phrases, and tokens never enter the SQLite cache or
+  logs. TLS verification is never disabled.
+- Release artifacts are unsigned and have no automatic updater. Verify
+  `SHA256SUMS` before running a downloaded build. See
+  [`SECURITY.md`](SECURITY.md).
+
+### Known gaps
+
+- No account sign-out UI, password recovery, or portable-identity controls.
+- No automatic update check, installer, code signing, or notarization.
+- No Windows/Linux native unread badge.
+- GPUI 0.2.2 has no platform accessibility tree; screen-reader semantics are
+  limited.
+- AEC/NS/AGC, effective permission resolution, simulcast publishing, and live
+  SFU/TURN/device testing remain follow-ups.
+- Channel/room gateway events are not applied to the sidebar without a full
+  resync; gateway resume state does not survive a restart.

@@ -3209,10 +3209,10 @@ impl ShellView {
                     ))
                     .child(Self::settings_note(
                         theme,
-                        "Automatic update checks are not configured. Releases are published on GitHub.",
+                        "Updates are manual. Download a release from GitHub; the app does not check for or install updates automatically.",
                     ))
                     .child(
-                        Button::new("Open releases")
+                        Button::new("View releases")
                             .variant(crate::components::button::ButtonVariant::Secondary)
                             .on_click(move |_, window, cx| {
                                 releases_this
