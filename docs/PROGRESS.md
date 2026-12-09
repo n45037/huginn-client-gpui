@@ -30,6 +30,8 @@ Updated: 2026-12-09 by OpenCode (C11 Video)
   - `fix(video): drop stale previews and sync self flags`
   - `fix(media): cap the remote VP8 decoder at 4K`
   - `fix(video): keep audio when the video config is invalid`
+  - `docs: record the final C11 commits`
+  - `fix(media): accept YUYV or packed RGB camera frames`
 
 ### What works
 
