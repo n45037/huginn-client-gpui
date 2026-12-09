@@ -25,7 +25,7 @@ Normative reminders:
 - [x] **Task 2 — Enforce guide integrity in CI.**
   Add a repository-level documentation check, preferably a Rust integration test in `crates/app/tests/docs.rs`, that scans root `*.md`, `docs/**/*.md`, and `plans/*.md` for relative links and anchors, verifies `SPEC_VERSION` against `spec/SPEC_VERSION` and `spec/manifest.json`, requires all 21 `CLIENT_GUIDE.md` sections, and rejects unfinished pending markers. Add a `make docs-check` target and an explicit CI step. Tests cover valid and broken links, anchor slugs, and version mismatch.
 
-- [ ] **Task 3 — Packaging and release workflow.**
+- [x] **Task 3 — Packaging and release workflow.**
   Add release-profile settings, a portable Unix packaging script, a PowerShell packaging script, and a tag-driven GitHub release workflow. Packages include the binary, `README.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`; the macOS build is assembled as a `Huginn.app` bundle with camera/microphone usage strings; artifacts and `SHA256SUMS` are produced per platform. Do not use signing or notarization secrets. Run the macOS packaging path locally and verify the archive contents.
 
 - [ ] **Task 4 — Release hardening and update policy.**

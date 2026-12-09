@@ -18,7 +18,7 @@ SHELL := /bin/sh
 CARGO ?= cargo
 SPEC_SOURCE ?= ../protocol/dist/spec-snapshot
 
-.PHONY: dev build test fmt lint check docs-check sync-spec
+.PHONY: dev build test fmt lint check docs-check package sync-spec
 
 dev:
 	$(CARGO) run -p huginn-client
@@ -40,6 +40,9 @@ check: lint test build
 
 docs-check:
 	$(CARGO) test -p huginn-client --test docs
+
+package:
+	./scripts/package.sh
 
 sync-spec:
 	./scripts/sync-spec.sh "$(SPEC_SOURCE)"

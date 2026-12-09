@@ -2,6 +2,9 @@
 /target/
 **/*.rs.bk
 
+# Local release packages
+/dist/
+
 # Local configuration and secrets
 .env
 .env.*

@@ -1,0 +1,152 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: package (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos
+            os: macos-latest
+            shell: bash
+            command: ./scripts/package.sh
+          - name: linux
+            os: ubuntu-latest
+            shell: bash
+            command: ./scripts/package.sh
+          - name: windows
+            os: windows-latest
+            shell: pwsh
+            command: ./scripts/package.ps1
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies for GPUI
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            cmake \
+            libasound2-dev \
+            libclang-dev \
+            libdbus-1-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libpipewire-0.3-dev \
+            libspa-0.2-dev \
+            libssl-dev \
+            libvulkan-dev \
+            libwayland-dev \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
+            libxcb-randr0-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-shm0-dev \
+            libxcb-xfixes0-dev \
+            libxcb-xkb-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            pkg-config \
+            wayland-protocols
+
+      - name: Install the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
+          components: clippy, rustfmt
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify the vendored spec version
+        shell: bash
+        run: |
+          test -f SPEC_VERSION
+          test -f spec/SPEC_VERSION
+          test -f spec/manifest.json
+          test "$(tr -d '\r\n' < SPEC_VERSION)" = "$(tr -d '\r\n' < spec/SPEC_VERSION)"
+
+      - name: Verify the tag matches the workspace version
+        shell: bash
+        run: |
+          version=$(awk '
+            /^\[workspace\.package\]$/ { in_section = 1; next }
+            /^\[/ { in_section = 0 }
+            in_section && $1 == "version" {
+              value = $3
+              gsub(/"/, "", value)
+              print value
+              exit
+            }
+          ' Cargo.toml)
+          tag="${GITHUB_REF_NAME#v}"
+          test -n "$version"
+          test "$version" = "$tag"
+
+      - name: Run the test suite
+        run: cargo test --workspace
+
+      - name: Build the platform package
+        shell: ${{ matrix.shell }}
+        run: ${{ matrix.command }}
+
+      - name: Upload the platform package
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+  publish:
+    name: publish the GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download the platform packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: artifacts
+
+      - name: Assemble the release files and checksums
+        shell: bash
+        run: |
+          mkdir -p release
+          find artifacts -type f \( -name '*.zip' -o -name '*.tar.gz' \) -exec cp {} release/ \;
+          test -n "$(ls -A release)"
+          (cd release && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release/* --clobber
+          else
+            gh release create "$tag" release/* --title "Huginn $tag" --generate-notes
+          fi

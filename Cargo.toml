@@ -97,6 +97,12 @@ unsafe_code = "forbid"
 dbg_macro = "warn"
 todo = "warn"
 
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
 # `xattr` 0.2.x does not build on Linux with current libc; see vendor/xattr.
 [patch.crates-io]
 xattr = { path = "vendor/xattr" }
