@@ -1,6 +1,6 @@
 # C05 — Text chat
 
-Status: in progress
+Status: complete
 Goal: load rooms, channels, and message history from a nest, render a virtualized chat timeline, send/edit/delete messages with optimistic updates and an offline outbox, apply message gateway events in order, prune cached history on `messages.pruned`, and persist everything in SQLite.
 Prerequisites: C04 complete and `make check` green.
 Read first: `AGENTS.md`, `docs/PLAN.md`, this file, `docs/PROGRESS.md`, `docs/architecture.md`, `docs/security.md`, `docs/adr/0002-tokio-gpui-bridge.md`, and the pinned chat contract (`spec/docs/messages.md`, `spec/docs/retention.md`, `spec/docs/events.md` §7/§9, `spec/openapi/nest.v1.yaml` rooms/channels/messages, and the message/channel/room/page schemas).
@@ -31,7 +31,7 @@ Normative reminders:
 - [x] **Task 4 — App chat orchestration.**
   Add a Tokio chat worker: hydrate rooms/channels and the selected channel at `READY`, load cache first then REST, apply dispatch events and ack only after persistence, handle `resumed: false` with a REST refetch, send/edit/delete with optimistic updates, persist the outbox, retry due entries with backoff, and update read states. Send `ChatUpdate` values to the GPUI shell through a weak entity. Tests cover send failure, edit conflict, cache reload, prune, outbox retry, and status transitions without a live nest.
 
-- [ ] **Task 5 — Docs and verification.**
+- [x] **Task 5 — Docs and verification.**
   Fill `CLIENT_GUIDE.md` §8, §9, and the message-event parts of §7/§15; update `docs/PLAN.md`, `docs/architecture.md`, and `docs/PROGRESS.md`. Run `make check`, smoke-test the app process, and record remaining stubs: reactions, attachments, GIFs, members, presence, and typing are later chunks. Stop before C06.
 
 ## Acceptance criteria
@@ -47,12 +47,16 @@ Normative reminders:
 
 ## Verification
 
-- `make check` — pending.
-- `cargo test -p huginn-store` — pending.
-- `cargo test -p huginn-api` — pending.
-- `cargo test -p huginn-ui` — pending.
-- `cargo test -p huginn-client` — pending.
-- App smoke test — pending.
+- `make check` — green locally on macOS arm64; 268 tests, 1 ignored.
+- `cargo test -p huginn-store` — 11 passed.
+- `cargo test -p huginn-api` — 70 passed, including chat route tests.
+- `cargo test -p huginn-ui` — 88 passed.
+- `cargo test -p huginn-client` — 34 passed.
+- `cargo test -p huginn-gateway` — 25 unit plus 5 loopback tests.
+- Process smoke test — `target/debug/huginn-client` stayed alive for six
+  seconds in file key-store mode and produced no panic.
+- CI — pending at hand-off; bundled SQLite is the main new cross-platform risk.
+- `git status` clean after the final task commit.
 
 ## Stop rule
 

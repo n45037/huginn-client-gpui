@@ -1,163 +1,161 @@
 # PROGRESS.md — Huginn Client
 
-Updated: 2026-12-09 by OpenCode (C04 gateway client)
+Updated: 2026-12-09 by OpenCode (C05 text chat)
 
 ## Hand-off
 
-- **Last session:** 2026-12-09 — completed C04 (gateway v1 frame types,
-  redacted tokens, jittered backoff, sequenced dispatches, heartbeat watchdog,
-  close-code policy, the Tokio WebSocket loop with resume, loopback integration
-  tests, and app bootstrap with token refresh and shell status updates).
-- **Current chunk:** C04 — Gateway client. Status: **complete**.
-- **Next chunk:** C05 — Text chat. `plans/05-text-chat.md` does not exist yet;
-  create it from the chunk index in `docs/PLAN.md` before writing C05 code.
-- **Exact next task:** create `plans/05-text-chat.md`, then C05 task 1. Do not
-  start C05 in this session.
+- **Last session:** 2026-12-09 — completed C05 (SQLite cache and outbox,
+  room/channel/message REST types and routes, optimistic sends, edit/delete,
+  virtualized chat timeline, unread divider, gateway dispatch persistence with
+  ack-after-commit, prune handling, and read states).
+- **Current chunk:** C05 — Text chat. Status: **complete**.
+- **Next chunk:** C06 — Members, presence, typing. `plans/06-members-presence.md`
+  does not exist yet; create it from the chunk index in `docs/PLAN.md` before
+  writing C06 code.
+- **Exact next task:** create `plans/06-members-presence.md`, then C06 task 1.
+  Do not start C06 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
-  228 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
-  0. CI is green on macOS, Linux, and Windows (run `48302744880`). This run
-  confirms the new `tokio-tungstenite`/rustls stack and the loopback WebSocket
-  integration tests on all three hosts.
-- **Git:** main has the C01–C03 history plus these C04 commits:
-  - `feat(api): add gateway v1 frame types`
-  - `feat(gateway): add backoff, sequencing, heartbeat, and session state`
-  - `feat(gateway): connect, heartbeat, resume, and dispatch loop`
-  - `feat: connect the gateway after shell hand-off and refresh tokens`
-  - `docs: complete C04 gateway hand-off`
+  268 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
+  0. C05 CI has not reported yet at hand-off time; run it before assuming
+  Linux/Windows are green. The new pieces are bundled SQLite (`rusqlite`) and
+  the app cache/chat worker.
+- **Git:** main has the C01–C04 history plus these C05 commits:
+  - `feat(store): add SQLite cache, outbox, drafts, and read states`
+  - `feat(api): add rooms, channels, and message REST types`
+  - `feat(ui): add chat timeline, composer, and message actions`
+  - `feat: hydrate chat, persist dispatches, and retry the outbox`
+  - `docs: complete C05 text chat hand-off`
 
 ### What works
 
-- `huginn-api::protocol::gateway`:
-  - Typed `HELLO`, `IDENTIFY`, `READY`, `HEARTBEAT`, and `DISPATCH` frames,
-    plus client `IDENTIFY`/`HEARTBEAT` serialization.
-  - `GatewayToken` wraps access and resume tokens, redacts `Debug`, and zeroizes
-    on drop. `IdentifyPayload` Debug is safe.
-  - Validation for versions, session IDs, token lengths, heartbeat policy,
-    capabilities, event names, and object payloads.
-  - Unknown server opcodes map to `GatewayMessage::Unknown`; unknown fields are
-    ignored. Malformed known frames are rejected.
-- `huginn-gateway` core:
-  - `Backoff` starts at 1 s, doubles, caps at 60 s, and applies ±20% jitter.
-  - `SequenceGate` applies dispatches in order, ignores duplicates, and reports
-    gaps without advancing. Fresh and resumed `READY` start points differ.
-  - `HeartbeatWatchdog` expires after one interval plus one timeout of silence.
-  - `classify_close` covers `1000`, `1001`, `1009`, `1011`, every documented
-    `400x`/`401x` code, unknown `4xxx`, and abnormal transport closes.
-  - `GatewaySessionStore` keeps the resume token, safe session snapshot, and a
-    monotonic acknowledgement point. Invalid `READY` does not replace state.
-- WebSocket controller:
-  - `start`/`start_with_session` spawn a Tokio task and return
-    `GatewayHandle` plus `GatewayEvents`.
-  - Handshake: HELLO (5 s), version check, IDENTIFY (10 s to READY), valid
-    READY, then online.
-  - Answers server heartbeats with the highest acknowledged sequence and
-    rate-limits unsolicited acknowledgements to one per second.
-  - Emits dispatches only in sequence order; a gap emits `SequenceGap`, closes,
-    and reconnects with resume.
-  - Reconnects with backoff and the latest resume token. `4009` waits at least
-    10 s. Auth/version/unknown-`4xxx` closes stop the controller.
-  - Unsupported HELLO version closes with `1000`, reports `Incompatible`, and
-    does not retry.
-- App wiring:
-  - After **Open shell**, the app loads the stored session off-thread,
-    rediscovers the gateway URL and version, refreshes an access token expiring
-    within 60 s, persists the rotated pair, and starts the controller.
-  - Gateway events update the shell connection banner/status. Ready clears a
-    previous error. Terminal closes show a safe error message.
-  - Dispatch names and sequence numbers are logged at debug level; payloads are
-    never logged. Each dispatch is acknowledged immediately in C04 because the
-    event is ignored; C05 must move this after the SQLite commit.
-- Tests:
-  - 10 new `huginn-api` gateway tests.
-  - 25 `huginn-gateway` unit tests and 5 loopback WebSocket tests: handshake,
-    heartbeat acks, resume with duplicate replay, heartbeat timeout, invalid
-    token, and unsupported version.
-  - App tests for refresh-window decisions, status mapping, fatal messages, and
-    the existing root-replacement test.
+- `huginn-store`:
+  - Bundled SQLite with `user_version` migrations, WAL, foreign keys, and a
+    busy timeout.
+  - Tables for nests, rooms, channels, messages, read states, outbox, drafts,
+    and settings.
+  - Canonical message JSON plus indexed channel/author/time columns.
+  - Ordered upsert/recent reads, prune boundaries (missing boundary reported),
+    null-boundary clear, read states, drafts, settings.
+  - Outbox enqueue/due/attempt/remove with persisted attempt counts.
+- `huginn-api` chat:
+  - `Room`, `Channel`, `Message`, `MessageEmbed`, `Attachment`,
+    `ReactionSummary`, `PageInfo`, list responses, create/update requests, and
+    `MessageQuery`.
+  - Full validation for IDs, content length, nonce printable-ASCII rules,
+    embed HTTPS URLs, attachment metadata, event cursors, and page envelopes.
+  - Authenticated cursor loops for rooms/channels, message page listing with one
+    selector, create with nonce, edit, and delete.
+  - Wiremock tests for cursor pages, bearer auth, create replay conflict,
+    malformed messages, and edit/delete routes.
+- `huginn-ui` chat:
+  - `ChatState` with five-minute/author grouping, clock formatting, pending and
+    failed rows, style of own-message actions, unread divider, prune, optimistic
+    edit, and history reload that preserves optimistic rows.
+  - `ShellView` now renders a virtualized bottom-aligned message list, a
+    single-line composer (Enter sends), load-older button, edit/delete actions,
+    and loading/error/empty states.
+  - Shell nest/room/channel entries now carry protocol IDs; channel selection
+    emits `ShellIntent::ChannelSelected`.
+  - `TextInput` supports an Enter-submit callback and a GPUI test for it.
+- App chat worker:
+  - Hydrates rooms/channels from REST into SQLite, then the selected channel.
+  - Sends cached history first, then the newest REST page, preserving offline
+    readability.
+  - Generates optimistic rows in the view; the worker persists the outbox and
+    sends with the same nonce.
+  - Confirms/fails optimistic rows, retries due outbox entries on a 2-second
+    tick while online, and reloads from cache after edit/delete failures.
+  - Applies `message.create/update/delete` and `messages.pruned` to SQLite and
+    acknowledges the gateway sequence only after the cache write.
+  - Clears/refetches on a missing prune boundary, applies read states, and
+    refetches channels/history after `READY.resumed == false`.
+  - GPUI receives `ChatUpdate` values on a channel and applies them through a
+    weak `ShellView`.
+- App startup:
+  - `AppServices` now opens `<data_dir>/cache.sqlite` at startup and exposes it
+    to the chat worker.
+  - The gateway intent handler maps shell chat intents to worker commands.
+  - Tests cover intent mapping, chat update application, nest ordering, cache
+    round-trips, retry scheduling, and event payload decoding.
 
 ### What is broken or stubbed
 
-- The shell still has no channels or members. Gateway `DISPATCH` data is
-  acknowledged and discarded; C05 adds the cache and chat hydration.
-- Acknowledgements happen when the event is delivered to the app, not after a
-  database commit. C05 must move the acknowledgement to the cache boundary.
-- Resume state lives only in memory. A process restart starts a fresh gateway
-  session; persisting the resume token belongs with the cache chunk.
-- `READY.resumed == false` is reported but the app does not refetch REST state
-  yet. C05 must trigger a full channel/message resync.
-- Terminal authentication/version closes show an error, but there is no
-  re-authentication or return-to-onboarding flow. C12 owns settings/auth UX.
-- The app sends no gateway capabilities yet (`media.v1` waits for the voice
-  chunks).
-- The gateway starts only after the user clicks **Open shell**. Restored
-  sessions still stop on the signed-in screen first.
-- App bootstrap has unit tests for decisions but no end-to-end app test against
-  a fake nest/gateway. The gateway library itself has loopback coverage.
-- No real-nest interactive gateway test was performed.
+- No channel/room gateway events are applied yet: `channel.create/update/delete`
+  and `room.*` still advance the sequence but leave the sidebar stale until a
+  reconnect/hydrate. C06 or a dedicated sidebar-sync task should handle them.
+- No members, presence, typing, roles, or member column data.
+- Embeds are parsed and cached but not rendered; attachments, reactions, GIFs,
+  replies, mentions, and link handling are later chunks.
+- The composer is single-line. Shift+Enter is reserved for a multiline editor
+  but does not insert a newline. IME/selection/mouse caret are still missing.
+- Drafts have store methods and tests but no UI wiring yet.
+- The unread divider is rendered from the persisted read state, but the view
+  does not emit `MarkRead` yet; the worker has the command and handler.
+- Chat REST calls do not refresh an access token on `401 token_expired`. The
+  gateway bootstrap refreshes before connect, but a long-running session can
+  fail sends/edits until restart.
+- Resume state is still process-local. The outbox survives restart; gateway
+  resume tokens do not.
+- Message list scroll anchoring is basic: append and initial load scroll to the
+  bottom; prepending an older page uses `ListState::splice`. There is no
+  "new messages while scrolled up" affordance yet.
+- No cache eviction/size bound beyond retention prune; the newest 100 messages
+  per channel are loaded for display.
+- No live-nest chat smoke test was performed. Coverage is store/API/UI/wiremock
+  plus the loopback gateway tests.
 - `RootView` is still the static C01 view and is unused.
-- No SQLite, chat, attachments, GIFs, voice, or video.
+- Settings/auth-recovery UI is still absent.
 
 ### Traps and environment quirks
 
-- **Gateway v1 has no `RESUME`, `RESUMED`, `HEARTBEAT_ACK`, or
-  `INVALID_SESSION` opcode.** Resume is `IDENTIFY.d.resume_token`; acceptance is
-  `READY.d.resumed`. A rejected resume is a normal fresh `READY`, not an error.
-- **Acknowledge after processing or persisting, not on receipt.** The gateway
-  uses `ack_seq` as the resume point. C04 acknowledges after handing the event
-  to the app because there is no cache; C05 must not keep that shortcut.
-- **`tokio-tungstenite` needs the `url` feature** for `&Url` to implement
-  `IntoClientRequest`. The workspace also uses `connect` and
-  `rustls-tls-webpki-roots`; never disable TLS verification.
-- **The controller rate-limits unsolicited heartbeat acknowledgements to one
-  per second.** A server `HEARTBEAT` is always answered. Integration tests that
-  expect an immediate ack must arrange for no heartbeat in the preceding second.
-- **Loopback tests use real TCP and real WebSocket frames.** They bind
-  `127.0.0.1:0`; do not replace them with a mock transport that skips the
-  handshake.
-- **Heartbeat timeout integration test takes about two seconds** because the
-  schema minimum is 1000 ms interval plus 1000 ms timeout. Keep it; it proves
-  the watchdog is wired to reconnect.
-- **`GatewaySessionStore` clamps a preserved ack to the new `last_seq`.** A fresh
-  `READY` keeps the highest processed sequence but never acknowledges beyond the
-  server's current point.
-- **`GatewayConfig::validate` rejects userinfo, query strings, and fragments in
-  the gateway URL.** Tokens must stay out of URLs. It also rejects non-WS/WSS
-  schemes and unsupported versions.
-- **`GatewayToken` must stay opaque.** Use `.as_str()` only to build
-  `IDENTIFY`; never put it in `tracing` fields, errors, or URLs.
-- **Token refresh window is 60 seconds.** `access_needs_refresh` refreshes when
-  the expiry is within one minute or unparseable. Save the rotated pair before
-  connecting; the old refresh token is invalid after rotation.
-- **The app bootstrap runs on Tokio and applies results through a weak shell
-  entity.** Do not load the session or call discovery on the GPUI thread.
-- **Resume events can replay from the last acknowledged point.** A resumed
-  `READY` starts the `SequenceGate` at `last_ack + 1`; a fresh `READY` starts at
-  `last_seq + 1`. Do not use `READY.last_seq` for resumed sessions.
-- **Discovery re-runs on gateway start.** The stored session has no gateway URL;
-  the app fetches `/.well-known/huginn` again. This also re-checks the trusted
-  origin and negotiated version.
-- **GPUI is pinned to `=0.2.2`.** Do not upgrade without an ADR.
-- **GPUI test support needs the `test-support` feature.** It is set in the
-  `huginn-ui` and `huginn-client` dev-dependencies.
-- **`debug_bounds` is an accumulating map in GPUI 0.2.2.** Do not assert that a
-  selector disappeared after it has appeared; check visible widths or use a
-  fresh window.
-- **Actions need focus.** The shell root is focused after `replace_root`.
-- **`SharedString::as_deref()` is not `&str`.** Use `.as_str()` or `.as_ref()`.
+- **SQLite is bundled and synchronous.** Open it in `AppServices::new`, but
+  perform every query through `spawn_blocking` (the chat worker uses a helper).
+  Never touch SQLite on the GPUI foreground thread.
+- **`huginn-store` deliberately does not depend on `huginn-api`.** It stores
+  canonical JSON plus indexed columns; the app converts protocol objects to
+  cache records and validates cached JSON again before rendering.
+- **`AppServices::new` now creates `cache.sqlite`.** Tests that use a temp data
+  dir get a real SQLite file; keep temp dirs per test.
+- **Message order is `(created_at, message_id)`.** Do not sort by ULID or decode
+  IDs. The prune boundary uses the cached boundary's `(created_at, id)`.
+- **A missing prune boundary is not an error to swallow.** The worker clears the
+  channel cache and reloads; the UI must not keep stale older rows.
+- **Gateway acknowledgement now belongs to the chat worker.** Message events are
+  acked after the SQLite write; unknown events are acked immediately. Do not
+  reintroduce an ack in the gateway event loop.
+- **Outbox retries must reuse the exact nonce and body.** A new nonce on retry
+  can duplicate a message. `next_retry` starts at 1 s, doubles, caps at 60 s.
+- **Optimistic rows are keyed by nonce.** `ChatState::confirm` replaces the
+  pending row and removes a duplicate authoritative ID if the gateway event
+  arrived first.
+- **History reload preserves pending/failed rows, but channel switches clear
+  them from the view.** The outbox still has them and a later confirmation will
+  push them into the active timeline only if the channel matches. The app
+  ignores confirmations for other channels.
+- **`ChatState` owns presentation timestamps as RFC 3339 strings.** Parse with
+  `time`; never assume UTC offsets are absent.
+- **`ListState` count must track chat row count.** `ShellView` syncs via
+  `splice`/`reset`; forgetting this desynchronizes rendering and scrolling.
+- **Composer Enter is handled inside `TextInput`.** Shift+Enter is intentionally
+  not submitted; a multiline editor is future work.
+- **`debug_bounds` is an accumulating map in GPUI 0.2.2.** Do not assert a
+  selector disappeared after appearing; use visible widths or a fresh window.
+- **GPUI test support needs the `test-support` dev-dependency** in `huginn-ui`
+  and `huginn-client`.
+- **Gateway v1 has no `RESUME`/`RESUMED` opcode.** Resume is
+  `IDENTIFY.d.resume_token`; `READY.resumed == false` triggers refetch.
 - **`api.base_url` already includes `/api/v1`.**
 - **Cross-origin API/gateway URLs are rejected.** The connected origin is the
   trust anchor.
-- **User IDs are not derived from public keys.** `usr_` is a per-nest ULID.
+- **`SharedString::as_deref()` is not `&str`.** Use `.as_str()`.
 - **`SecretStoreSlot` must be installed before any vault call.**
-- **Encrypted vault defaults:** Argon2id 64 MiB, t=3, p=1; tests use 8 MiB, t=1.
-  Minimum passphrase length is 8 characters.
-- **Keyring features are enabled for all platforms.** Linux CI needs the
-  Wayland/X11/fontconfig/dbus packages already in the workflow.
+- **Encrypted vault defaults:** Argon2id 64 MiB, t=3, p=1. Minimum passphrase
+  length 8.
+- **GPUI is pinned to `=0.2.2`; the Metal Toolchain is missing locally.**
+  Keep `runtime_shaders`.
 - `cargo fmt --all -- --check` must pass; the Makefile runs it before clippy.
-- On macOS, current terminal runs report future-incompat warnings from
-  dependency crates (`block`, `proc-macro-error2`). They do not fail the build.
-- The Metal Toolchain is missing on this machine; keep GPUI's
-  `runtime_shaders` feature unless ADR 0001 changes.
+- macOS terminal runs report future-incompat warnings from `block` and
+  `proc-macro-error2`; they do not fail the build.
 
 ### Commands
 
@@ -168,52 +166,59 @@ make lint
 make check
 make sync-spec
 HUGINN_KEY_STORE=file HUGINN_DATA_DIR=/tmp/huginn-data cargo run -p huginn-client
-cargo test -p huginn-identity
+cargo test -p huginn-store
 cargo test -p huginn-api
 cargo test -p huginn-gateway
-cargo test -p huginn-gateway --test connection
 cargo test -p huginn-ui
 cargo test -p huginn-client
-cargo test -p huginn-client gateway
+cargo test -p huginn-client chat::
+cargo test -p huginn-ui chat::
 ```
 
 ### Open questions and gaps
 
-- Where should the resume token and gateway session snapshot be persisted?
-  C05's SQLite cache is the natural place, but the exact table and retention
-  need to be decided then.
-- How should `READY.resumed == false` trigger a REST resync without losing the
-  local outbox? C05 owns channel/message hydration and should define the
-  ordering.
-- Should the shell auto-enter and auto-connect on a restored session instead of
-  requiring **Open shell**? C04 keeps the confirmation screen.
-- Should a terminal `4002`/`4010` route the user back to onboarding immediately,
-  or wait for a settings/auth flow in C12?
-- Should `media.v1` be advertised only after the voice chunk lands? C04 sends
-  no capabilities.
-- CI for C04 is green on macOS, Linux, and Windows (run `48302744880`).
-- No unresolved protocol gaps. The implementation follows the pinned gateway
-  docs and schemas; no opcodes or fields were invented.
+- Where should channel/room gateway events be applied? C06 is members/presence,
+  but the sidebar sync has no owner yet. Consider a small channel-sync task in
+  C06 or C12.
+- Should chat REST calls refresh the access token on `401 token_expired` inside
+  the worker, or should C12 own all re-auth? A long session currently degrades
+  send/edit until restart.
+- Should the unread divider be cleared automatically when the channel is open
+  and visible? The worker persists the newest read point, but no `MarkRead`
+  intent is emitted yet.
+- Where should cross-restart gateway resume state live: the `nests` table, a
+  dedicated `gateway_sessions` table, or keychain-adjacent storage? Resume
+  tokens are bearer credentials for replaying private events.
+- Should older-page loading preserve an explicit scroll anchor when a user is
+  reading history? `ListState::splice` preserves the list offset, but the app
+  has no "jump to present" affordance.
+- CI has not yet run the bundled SQLite/chat worker on Linux and Windows; check
+  the first C05 run before assuming green.
+- No unresolved protocol gaps. The implementation follows the pinned chat and
+  retention contracts; no opcodes, fields, or events were invented.
 
 ## Current state
 
 | Item | State |
 |---|---|
-| Git repository | `main`, C01–C04 commits, origin configured |
+| Git repository | `main`, C01–C05 commits, origin configured |
 | Cargo workspace | complete, 10 crates plus the vendored `xattr` shim |
-| App window | onboarding; **Open shell** opens the shell and starts the gateway |
+| App window | onboarding → shell → gateway → chat hydration |
 | Identity / recovery phrase | implemented and tested |
 | Keychain / encrypted fallback | implemented; real-keychain test ignored |
 | Discovery / version negotiation | implemented and tested |
-| Auth / token refresh | login/register/refresh tested; app refreshes near expiry |
-| Onboarding UI | implemented; interactive flow not automated |
-| Shell navigation | implemented; no live channels yet |
-| Gateway frame types | implemented, redacted, and tested |
+| Auth / token refresh | login/register/refresh tested; gateway pre-connect refresh |
+| Shell navigation | implemented; channel IDs and live room/channel lists |
 | Gateway lifecycle | handshake, heartbeat, dispatch order, resume, backoff |
-| Gateway event bridge | status and dispatch events update the app/shell |
-| SQLite / chat | not started |
-| CI | green on macOS, Linux, and Windows (run `48302744880`) |
-| Next chunk | C05 — text chat |
+| SQLite cache | rooms, channels, messages, read states, outbox, drafts, settings |
+| Chat UI | virtualized timeline, grouping, composer, edit/delete, unread divider |
+| Outbox / optimistic sends | implemented; retries while gateway is online |
+| Gateway chat application | message create/update/delete and prune, ack after cache |
+| Members / presence / typing | not started |
+| Attachments / reactions / GIFs | not started |
+| Voice / video | not started |
+| CI | C05 run pending |
+| Next chunk | C06 — members, presence, typing |
 
 ## Session log
 
@@ -244,8 +249,6 @@ cargo test -p huginn-client gateway
   vaults, well-known discovery, version negotiation, and the auth client.
 - Added the editable text input, onboarding view, app services, Tokio/GPUI
   bridge, startup resume, and docs/guide updates.
-- Corrected stale `usr_` and well-known-path statements; implemented the
-  `/api/v1`-prefixed `api.base_url` from the golden fixture.
 - Fixed Linux/Wayland packages, `libdbus-1-dev`, the Windows clippy size lint,
   and the `xattr` build; made the crash test cross-platform.
 - Bound stored sessions to the owning public key and rejected cross-origin
@@ -254,28 +257,29 @@ cargo test -p huginn-client gateway
   (run `48127749829`).
 
 ### 2026-12-09 — C03 shell and navigation
-- Created `plans/03-shell-navigation.md`.
-- Added `huginn-ui::shell`: session profile, connection/status states, open
-  channel-kind parsing, nest/room/channel entries, responsive layout, and
-  index-based selection with wrapping navigation.
-- Added `ConnectionBanner`, `ChannelItem`, and `rail`/`content` theme tokens.
-- Built `ShellView`: rail, sidebar, main pane, user panel, optional member
-  column, banner, and empty/loading/error states.
-- Added GPUI actions, bindings, root focus, and the onboarding profile payload.
-- Wired app root replacement and enabled GPUI window tests.
+- Added the pure shell model, connection banner, channel row, theme layers,
+  responsive shell layout, keyboard shortcuts, and onboarding-to-shell hand-off.
+- Enabled GPUI window tests.
 - `make check` green; 184 tests, 1 ignored. CI green on all three platforms
   (run `48130289478`).
 
 ### 2026-12-09 — C04 gateway client
-- Created `plans/04-gateway.md`.
-- Added gateway v1 frame types and validated/redacted tokens in `huginn-api`.
-- Added backoff, sequence gate, heartbeat watchdog, close policy, and session
-  store to `huginn-gateway`.
-- Built the Tokio WebSocket controller with HELLO/IDENTIFY/READY, heartbeat
-  acks, ordered dispatches, resume, and jittered reconnect.
-- Added five loopback WebSocket tests covering handshake, heartbeat, resume
-  duplicate replay, heartbeat timeout, invalid token, and unsupported version.
-- Wired app bootstrap: stored session, 60-second refresh window, rediscovery,
-  gateway start after **Open shell**, and shell banner updates.
-- `make check` green; 228 tests, 1 ignored. Process smoke test stayed alive and
-  logged no panic. CI green on macOS, Linux, and Windows (run `48302744880`).
+- Added gateway frame types, redacted tokens, jittered backoff, sequence gate,
+  heartbeat watchdog, close policy, session store, and the Tokio WebSocket loop.
+- Added loopback handshake/resume/heartbeat-timeout tests.
+- Wired app bootstrap, token refresh, and shell connection states.
+- `make check` green; 228 tests, 1 ignored. CI green on all three platforms
+  (run `48302744880`).
+
+### 2026-12-09 — C05 text chat
+- Created `plans/05-text-chat.md`.
+- Added the SQLite cache with rooms, channels, messages, read states, outbox,
+  drafts, settings, migrations, prune, and retry state.
+- Added room/channel/message REST types and authenticated cursor routes.
+- Added the chat timeline model, virtualized list, composer, message actions,
+  unread divider, and shell protocol IDs.
+- Added the Tokio chat worker: hydration, cached-first history, optimistic
+  sends, outbox retry, edit/delete rollback, gateway message/prune application,
+  `resumed: false` refetch, and ack-after-commit.
+- `make check` green; 268 tests, 1 ignored. Process smoke test stayed alive and
+  logged no panic. CI result pending at hand-off.

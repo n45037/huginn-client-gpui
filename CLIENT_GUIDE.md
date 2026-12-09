@@ -242,8 +242,9 @@ and a `request_id` matching `X-Request-Id`. Clients ignore unknown envelope
 fields and unknown codes, decide recovery from the HTTP status plus the known
 code, and honor `Retry-After` on `429`. The reference client validates URLs,
 does not follow redirects, bounds response bodies, and never logs tokens or
-response bodies. Cursor pagination, idempotency nonces for message sends, and
-the remaining list conventions are filled in by C05/C08.
+response bodies. Cursor pagination and message idempotency nonces are implemented
+for the chat routes; the remaining list and attachment conventions arrive in
+later chunks.
 
 ## 7. Gateway lifecycle: hello, identify, ready, heartbeat, resume, dispatch
 
@@ -313,9 +314,11 @@ sequence gate, heartbeat watchdog, close policy, backoff, and in-memory resume
 state. The controller exposes an event channel and an acknowledgement handle to
 the app. The app refreshes an access token that expires within 60 seconds,
 rediscovers the gateway URL and negotiated version, then starts the controller
-after the shell opens. For C04 the app acknowledges each dispatch immediately
-because no cache exists yet; C05 must move the acknowledgement after the SQLite
-commit. Resume state is process-local until the cache chunk persists it.
+after the shell opens. The app hands every `DISPATCH` to a Tokio chat worker;
+message create/update/delete and `messages.pruned` are written to SQLite before
+the sequence is acknowledged. Unknown events are ignored and acknowledged
+immediately. Resume state is process-local; persisting it across restarts is
+still pending.
 
 **Common mistakes.**
 
@@ -329,13 +332,106 @@ commit. Resume state is process-local until the cache chunk persists it.
 
 ## 8. Local state and cache model
 
-**Pending (C05).** Will cover the SQLite schema, migrations, cache-as-disposable
-semantics, outbox, read states, drafts, and `MESSAGES_PRUNED` handling.
+**Protocol requirements.** The cache is disposable; the nest is authoritative.
+Store only data the client may show to the signed-in user, and never store
+access tokens, refresh tokens, private keys, recovery phrases, or provider media
+binaries. A logout or identity switch clears private cached data.
+
+**Reference schema (SQLite).** The reference client keeps one SQLite database
+per data directory with these tables:
+
+- `nests` — nest ID, canonical URL, name, negotiated REST/gateway major, last
+  seen.
+- `rooms` — nest ID, room ID, name, position, creation time.
+- `channels` — nest ID, channel ID, room ID, open `type`, name, topic, position,
+  NSFW, slowmode, creation time.
+- `messages` — nest ID, channel ID, message ID, author ID, plain text, creation
+  time, and the canonical serialized `Message` JSON.
+- `read_states` — channel ID, last read message ID, last read timestamp.
+- `outbox` — idempotency nonce, channel ID, plain text, canonical create-request
+  JSON, attempts, next retry time, creation time.
+- `drafts` — channel ID and unsaved composer text.
+- `settings` — local key/value settings; no secrets.
+
+The reference database enables WAL, `foreign_keys`, a busy timeout, and a
+`user_version` migration number. Rich objects are stored as canonical JSON plus
+indexed columns for ordering and pruning; clients must validate cached JSON
+again before rendering it.
+
+**Ordering and pruning.** Messages are cached and read oldest to newest by
+`(created_at, id)`. Upserts are idempotent by message ID. `messages.pruned` with
+a boundary deletes rows strictly older than that boundary; a null boundary
+clears the channel. A missing boundary means the cache cannot apply the prune
+locally and must refetch the channel. Never sort by message ID or decode ULIDs.
+
+**Outbox.** A send inserts the optimistic row and an outbox entry before the
+network call. The nonce is the primary key. Retries reuse the exact same nonce
+and body; success removes the entry and replaces the pending row with the
+authoritative message. Failures increment `attempts`, schedule `next_retry_at`
+with capped exponential backoff, and keep the row visible as failed. Outbox
+entries survive a restart and are retried when the gateway is online.
+
+**Reference implementation choices.** The app opens the database at startup,
+does all reads and writes on blocking Tokio tasks, and feeds the GPUI shell
+through a channel. It loads up to 100 recent cached messages, then fetches the
+newest 50 from REST. Drafts and read states are local convenience data, not
+protocol state.
+
+**Common mistakes.**
+
+- Treating the cache as authoritative after a failed resume.
+- Reusing a nonce with different content.
+- Storing provider GIF bytes or tokens in SQLite.
+- Applying a prune boundary by sorting message IDs.
+- Writing to SQLite on the GPUI foreground thread.
 
 ## 9. Text messages, pagination, optimistic sends, edits, deletes
 
-**Pending (C05).** Will cover message fetch, send, edit, delete, reply/reference
-rules, pagination, optimistic reconciliation, and failure rollback.
+**Protocol requirements.** Message pages are ordered oldest to newest by
+`(created_at, id)`. Send one of `before`, `after`, or `around` at most; `limit`
+is 1–100. `page.prev` walks toward older messages and `page.next` toward newer.
+Deduplicate by message ID across pages and gateway events.
+
+Creating a message requires a `nonce` of 16–128 printable ASCII characters,
+unique per author. A retry with the same nonce and equivalent body returns the
+original message (`200`); the first create is `201`. Reusing a nonce with
+different content is `409 nonce_conflict`. Content is limited by the smaller of
+4000 code points and the nest's advertised limit; whitespace-only content with
+no embeds or attachments is invalid. Edits replace content and/or embeds and set
+`edited_at`; attachments are immutable. Deletes are idempotent `204`. Authors
+may edit/delete their own messages; `MANAGE_MESSAGES` may act on others.
+
+**Optimistic flow.** Render a pending row immediately with a generated nonce and
+a local ID. Persist the outbox entry before the request. On success replace the
+pending row with the authoritative `Message` and acknowledge it in the cache. On
+failure keep the row as failed/retrying; do not invent a server message ID.
+Gateway `message.create`/`message.update` carry the full authoritative object:
+replace, do not merge. `message.delete` for an unknown message is ignored.
+`message.update` after a failed local edit wins; reload from the nest if the
+client cannot reconcile.
+
+**Read state and unread.** Store the last read message ID and timestamp. A
+retention prune keeps `last_read_at` as a fallback so evicting the cursor does
+not mark the channel unread again. The reference UI renders an unread divider
+before the first unread message.
+
+**Reference implementation choices.** `huginn-ui::chat` owns grouping (same
+author within five minutes), clock formatting, pending/failed rows, edit state,
+prune, and the unread boundary. `views::shell` renders a virtualized bottom-
+aligned list and a single-line composer; Enter sends, Shift+Enter is reserved
+for a future multiline editor. The app's Tokio chat worker owns SQLite, REST,
+and gateway application, and acknowledges a sequence only after the cache write.
+`READY.resumed == false` triggers a channel/channel-list refetch. Reactions,
+attachments, GIFs, members, presence, and typing are later chunks.
+
+**Common mistakes.**
+
+- Sending two pagination selectors or treating `page.next` as older history.
+- Generating a new nonce on retry.
+- Applying a gateway event before its sequence.
+- Acknowledging before the cache commit, then losing the event on reconnect.
+- Letting an unknown event type stall the sequence.
+
 
 ## 10. Attachments and message embeds
 
@@ -365,13 +461,14 @@ metadata, feature flags, limits, and the no-common-version screen.
 
 ## 15. Reconnect, offline, and error UX
 
-**Partially implemented (C03/C04).** The reference shell has explicit
+**Partially implemented (C03–C05).** The reference shell has explicit
 connection states — online, connecting, reconnecting, offline, and incompatible
 — with a banner for every non-online state, and separate empty, loading, and
 error content. The gateway reconnects with exponential backoff and resume, and
-maps terminal closes to an error state. The offline outbox, queued sends,
-message resync after `resumed: false`, and re-authentication screen remain
-pending (C05/C12).
+maps terminal closes to an error state. Sends are optimistic, persist to the
+outbox, and retry with capped backoff while online; `resumed: false` triggers a
+channel and history refetch. Terminal `4002`/`4010` closes show a session-expired
+error, but the re-authentication screen remains pending (C12).
 
 ## 16. Security requirements
 
@@ -407,6 +504,11 @@ Current mapping:
 | REST transport, errors, URL validation | `crates/api/src/{client,error,validation}.rs` |
 | Version negotiation | `crates/api/src/version.rs` |
 | Login-or-register flow | `crates/api/src/session.rs` |
+| Chat REST types and message routes | `crates/api/src/{protocol/chat,client}.rs` |
+| SQLite cache, outbox, drafts, read states | `crates/store/src/lib.rs` |
+| Chat timeline state and grouping | `crates/ui/src/chat.rs` |
+| Chat list, composer, and message actions | `crates/ui/src/views/shell.rs` |
+| Chat worker, hydration, outbox retry | `crates/app/src/chat.rs` |
 | Gateway frames and token redaction | `crates/api/src/protocol/gateway.rs` |
 | Gateway connection, heartbeat, resume | `crates/gateway/src/{client,heartbeat,session}.rs` |
 | Backoff, sequencing, close policy | `crates/gateway/src/{backoff,sequence,close}.rs` |

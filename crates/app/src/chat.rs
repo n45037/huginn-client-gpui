@@ -31,7 +31,7 @@ use huginn_gateway::GatewayHandle;
 use huginn_store::{
     CachedMessage, ChannelRecord, OutboxEntry, ReadStateRecord, RoomRecord, Store, StoreError,
 };
-use huginn_ui::{ChannelEntry, ChannelKind, ChatMessage, ChatStatus, NestEntry, RoomEntry};
+use huginn_ui::{ChannelEntry, ChannelKind, ChatMessage, NestEntry, RoomEntry};
 use serde::Deserialize;
 use serde_json::Value;
 use time::{format_description::well_known::Rfc3339, Duration, OffsetDateTime};
@@ -940,11 +940,6 @@ fn next_retry(attempts: u32) -> String {
     (OffsetDateTime::now_utc() + Duration::seconds(seconds as i64))
         .format(&Rfc3339)
         .unwrap_or_else(|_| now_rfc3339())
-}
-
-/// Maps a worker error to a chat status for the shell.
-pub fn chat_error_status(message: impl Into<String>) -> ChatStatus {
-    ChatStatus::error(message)
 }
 
 #[cfg(test)]

@@ -1,8 +1,9 @@
 # Architecture
 
-Status: C04. The crate boundaries and runtime rules below are stable. Identity,
-secure storage, discovery, authentication, onboarding, the community shell, and
-the gateway client are implemented; the cache, chat, and media are not.
+Status: C05. The crate boundaries and runtime rules below are stable. Identity,
+secure storage, discovery, authentication, onboarding, the community shell, the
+gateway client, the SQLite cache, and text chat are implemented; members,
+attachments, media, and voice are not.
 
 ## Goals
 
@@ -78,8 +79,31 @@ The app bootstrap loads the stored session off the foreground thread, refreshes
 an access token that expires within 60 seconds, rediscovers the gateway URL and
 negotiated version, persists the refreshed token pair, and starts the
 controller after the shell opens. Tokens never appear in the URL, handshake
-headers, logs, or error strings. Cross-restart resume persistence waits for the
-cache chunk.
+headers, logs, or error strings. Cross-restart resume persistence waits for a
+later cache change.
+
+## Local cache and chat
+
+`huginn-store` owns one SQLite database per data directory. Migrations are
+versioned through `PRAGMA user_version`; WAL, foreign keys, and a busy timeout
+are enabled. Rooms, channels, canonical message JSON, read states, outbox
+entries, drafts, and local settings live there. Tokens, keys, and provider media
+never do. The cache is disposable and every cached object is validated again
+before rendering.
+
+`huginn-store` does not depend on `huginn-api`; the app converts protocol
+objects to cache records. This keeps the storage layer unaware of wire versions.
+
+The app's chat worker runs on Tokio and owns REST chat calls, cache writes, and
+gateway dispatch application. UI intents enter through an unbounded command
+channel; `ChatUpdate` values return to a GPUI task that updates a weak
+`ShellView`. Gateway sequences are acknowledged by the worker only after the
+corresponding cache write. Optimistic sends insert an outbox row first and retry
+with the same nonce. Reads and writes use `spawn_blocking`.
+
+The GPUI chat view keeps a virtualized bottom-aligned list, a five-minute
+author-grouping rule, pending/failed rows, an unread divider, and a single-line
+composer. It performs no I/O and never sees an access token.
 
 ## Data flow
 
@@ -152,8 +176,11 @@ Startup order in C03:
    when it is near expiry, rediscovers the gateway URL and version, and starts
    the gateway controller. Status events update the shell connection banner;
    dispatch ordering and resume are handled by the controller.
+10. Once the gateway reaches `READY`, a Tokio chat worker hydrates rooms,
+    channels, and the active channel, then applies dispatches to SQLite before
+    acknowledging them. The shell receives plain view updates over a channel.
 
-The SQLite cache, token refresh loop, and gateway connect join this sequence in
+The token refresh loop and the remaining media pipeline join this sequence in
 later chunks.
 
 ## Cross-repo contracts
