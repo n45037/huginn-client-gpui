@@ -29,7 +29,9 @@ pub use capture::{
     enumerate_cameras, enumerate_screens, start_capture, CameraDevice, CaptureConfig, CaptureEvent,
     CaptureSource, ScreenSource, VideoCapture, MAX_HEIGHT, MAX_WIDTH, MIN_DIMENSION,
 };
-pub use codec::{EncodedVideoFrame, Vp8Decoder, Vp8Encoder, MAX_BITRATE_BPS, MIN_BITRATE_BPS};
+pub use codec::{
+    EncodedVideoFrame, Vp8Decoder, Vp8Encoder, MAX_BITRATE_BPS, MAX_DECODE_PIXELS, MIN_BITRATE_BPS,
+};
 pub use frame::{I420Frame, VideoFrame, MAX_DIMENSION, MAX_PIXELS};
 
 use thiserror::Error;

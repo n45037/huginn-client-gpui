@@ -34,6 +34,9 @@ pub const MIN_BITRATE_BPS: u32 = 32_000;
 /// The largest accepted target bitrate.
 pub const MAX_BITRATE_BPS: u32 = 20_000_000;
 
+/// The largest number of pixels accepted by the remote VP8 decoder.
+pub const MAX_DECODE_PIXELS: u64 = 3840 * 2160;
+
 /// One encoded VP8 frame, starting at the frame tag.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EncodedVideoFrame {
@@ -161,7 +164,7 @@ impl Vp8Decoder {
     /// Creates a decoder waiting for its first keyframe.
     pub fn new() -> Self {
         let mut inner = Decoder::new();
-        inner.set_max_pixels(MAX_PIXELS);
+        inner.set_max_pixels(MAX_DECODE_PIXELS);
         Self { inner }
     }
 
