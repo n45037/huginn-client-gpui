@@ -1,12 +1,12 @@
 # Architecture
 
-Status: C10. The crate boundaries and runtime rules below are stable. Identity,
+Status: C11. The crate boundaries and runtime rules below are stable. Identity,
 secure storage, nest and flock discovery, authentication, onboarding, the
 community shell, the gateway client, the SQLite cache, text chat, members,
 roles, presence, typing, advisory unread badges, multi-flock search,
 invite-code joins, attachments, reactions, private image previews, safe
-external links, client-side GIF search/embeds, and WebRTC voice are
-implemented; video, settings UI, and camera/screen capture are not.
+external links, client-side GIF search/embeds, WebRTC voice, camera capture,
+screen share, and video rendering are implemented; settings UI is not.
 
 ## Goals
 
@@ -201,6 +201,36 @@ reference implementation does not yet run AEC/NS/AGC; those are deferred.
 speaking expiry, and per-user volume. `views::shell` renders voice channel
 participants and a join/leave/mute/deafen panel. The surface is hidden when the
 effective discovery voice flag is false.
+
+## Video
+
+Video rides the same `VoiceSession`, PeerConnection, ICE servers, and
+`VOICE_SIGNAL` frames. `features.video` (or inherited `features.media`) and a
+common VP8 entry in `VoiceSession.media.video_codecs` gate the surface. The
+client never adds video tracks or sets `self_video`/`self_stream` when either
+gate is false.
+
+`huginn-media` owns camera enumeration and capture through `nokhwa`, screen
+enumeration and polling through `xcap`, RGBA/I420 conversion and letterboxing,
+and pure-Rust VP8 encode/decode. Capture runs on a dedicated thread; encoded
+frames reach the peer through a Tokio channel. No capture or codec call runs on
+the GPUI foreground thread.
+
+`huginn-rtc` adds a camera and/or screen `TrackLocalStaticSample` to the
+existing peer, each with its own VP8 transceiver. A toggle adds or removes the
+track and creates a fresh offer under the same polite-negotiation rules.
+Remote `video-<user_id>-<mid>` tracks are depacketized with the VP8 RTP
+depacketizer, decoded to RGBA, downscaled for the UI, and emitted to the app;
+decode gaps send a rate-limited PLI. C11 publishes one RID-less layer per
+source, which the SFU treats as full quality. Simulcast publishing and client
+layer hints are a recorded follow-up.
+
+`crates/app/src/voice.rs` updates `self_video`/`self_stream` through REST before
+starting or stopping capture, keeps camera and screen failures isolated from
+audio, and tears video down on leave, move, gateway loss, or fatal signaling.
+`huginn-ui::video` owns the stage model, device choices, source picker, local
+preview, and remote tiles; `views::shell` renders them with GPUI
+`RenderImage` values prepared off the foreground thread.
 
 ## Data flow
 

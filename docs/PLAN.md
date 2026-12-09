@@ -1,6 +1,6 @@
 # PLAN.md — Huginn Client
 
-Status: C10 complete; C11 next
+Status: C11 complete; C12 next
 Updated: 2026-12-09
 Repository: `huginn-client`
 
@@ -228,11 +228,12 @@ Voice (C10):
 
 Video (C11):
 
-- Camera capture and encode.
-- Screen capture and source picker.
-- Render decoded frames in GPUI.
-- Simulcast/subscription and bandwidth hints.
-- Handle permission denied and device unplug.
+- Camera and screen capture on a dedicated thread.
+- VP8 encode/decode in pure Rust; single-layer publishing.
+- Render decoded frames in GPUI as a local preview and remote tiles.
+- Camera/screen toggles, source picker, and REST self flags.
+- Handle permission denied, device unplug, and no common codec.
+- Simulcast publishing and layer hints remain a recorded follow-up.
 
 ## 12. Third-party client guide
 
@@ -302,7 +303,7 @@ Maintenance:
 | C08 Attachments and reactions | complete | `plans/08-attachments-reactions.md` |
 | C09 GIF picker and provider integration | complete | `plans/09-gif-picker.md` |
 | C10 Voice | complete | `plans/10-voice.md` |
-| C11 Video and screen share | not started | `plans/11-video.md` |
+| C11 Video and screen share | complete | `plans/11-video.md` |
 | C12 Settings and notifications | not started | `plans/12-settings-notifications.md` |
 | C13 Polish and release | not started | `plans/13-polish-release.md` |
 
@@ -344,6 +345,7 @@ Create ADRs in `docs/adr/` for:
 - Local cache schema and migration strategy.
 - Voice audio pipeline and AEC choice — `docs/adr/0004-voice-audio.md` (AEC
   deferred by the ADR).
+- Video capture, VP8, and single-layer publishing — `docs/adr/0005-video.md`.
 - GIF provider default and key policy — `docs/adr/0003-gif-provider.md`.
 - Packaging and update strategy.
 
@@ -395,8 +397,15 @@ Create ADRs in `docs/adr/` for:
   the `media.v1` capability, a pure roster/speaking/self-state model, voice
   channel UI and controls, cpal capture/playback, Opus encode/decode, a
   webrtc 0.21 peer with polite-offer rollback and SDP validation, and app
-  orchestration. Full AEC/NS/AGC and video tracks are deferred.
+  orchestration. Full AEC/NS/AGC remains deferred.
+- C11 is complete: camera and screen enumeration/capture, RGBA/I420 conversion,
+  pure-Rust VP8 encode/decode, camera and screen tracks on the existing voice
+  PeerConnection, remote VP8 depacketization/decode with PLI requests, a pure
+  video-stage model with source picker and tiles, GPUI `RenderImage` rendering,
+  `[video]` configuration, REST `self_video`/`self_stream` orchestration, and
+  per-source permission/device failure isolation. Simulcast publishing remains
+  a recorded follow-up.
 - `make check` is green locally on macOS arm64. CI is green on macOS, Linux,
-  and Windows for C04; C05–C10 CI results are pending at hand-off.
-- No video, settings UI, or media capture beyond voice exists yet.
-- Next: create `plans/11-video.md` from this index and start C11.
+  and Windows for C04; C05–C11 CI results are pending at hand-off.
+- Settings UI, notification support, and release packaging do not exist yet.
+- Next: create `plans/12-settings-notifications.md` from this index and start C12.

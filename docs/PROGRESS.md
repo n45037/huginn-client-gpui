@@ -1,121 +1,112 @@
 # PROGRESS.md — Huginn Client
 
-Updated: 2026-12-09 by OpenCode (C10 Voice)
+Updated: 2026-12-09 by OpenCode (C11 Video)
 
 ## Hand-off
 
-- **Last session:** 2026-12-09 — completed C10 (voice REST/session lifecycle,
-  `VOICE_SIGNAL` gateway transport, roster/self-state UI, cpal + Opus audio,
-  webrtc 0.21 peer, app voice worker, and docs).
-- **Current chunk:** C10 — Voice. Status: **complete**.
-- **Next chunk:** C11 — Video and screen share. `plans/11-video.md` does not
-  exist yet; create it from the chunk index in `docs/PLAN.md` before writing C11
-  code.
-- **Exact next task:** create `plans/11-video.md`, then C11 task 1. Do not start
-  C11 in this session.
+- **Last session:** 2026-12-09 — completed C11 (camera and screen capture,
+  pure-Rust VP8, video tracks on the existing voice peer, video-stage UI,
+  `[video]` config, REST self-flag orchestration, and docs/ADR 0005).
+- **Current chunk:** C11 — Video and screen share. Status: **complete**.
+- **Next chunk:** C12 — Settings and notifications. `plans/12-settings-notifications.md`
+  does not exist yet; create it from the chunk index in `docs/PLAN.md` before
+  writing C12 code.
+- **Exact next task:** create `plans/12-settings-notifications.md`, then C12
+  task 1. Do not start C12 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
-  418 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
-  0. CI for C05–C10 has not reported yet at hand-off time; run CI before
-  assuming Linux/Windows are green. New cross-platform risk: `webrtc` 0.21,
-  `cpal` 0.18, and the bundled `opus` build (cmake) on all three platforms.
+  453 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
+  0. CI has not yet run C11 on Linux/Windows; new cross-platform risk is the
+  `nokhwa`/`xcap` capture backends plus PipeWire/SPA headers on Linux.
 - **Smoke test:** `target/debug/huginn-client` stayed alive for six seconds with
   `HUGINN_KEY_STORE=file` and a temporary data directory; no panic in the log.
-  No real microphone, TURN server, SFU, or second peer was available.
-- **Git:** main has the C01–C09 history plus these C10 commits:
-  - `feat(api): add voice session and signaling types`
-  - `feat(gateway): carry unsequenced voice signals`
-  - `feat(ui): add voice roster and channel controls`
-  - `feat(audio): add Opus, cpal, and WebRTC voice media`
-  - `feat: wire voice sessions into the app`
-  - `docs: complete C10 voice hand-off`
+  No real camera, screen, TURN server, SFU, or second peer was available.
+- **Git:** main has the C01–C10 history plus these C11 commits:
+  - `feat(media): add camera, screen, and VP8 capture`
+  - `feat(rtc): negotiate camera and screen video tracks`
+  - `feat: add video stage and camera/screen orchestration`
+  - `docs: complete C11 video hand-off`
 
 ### What works
 
-- `huginn-api` voice protocol:
-  - `VoiceSession`, `VoiceState`, `VoiceRoster`, `VoiceSpeakingEvent`,
-    `VoiceJoinRequest`, `VoiceUpdateRequest`, `VoiceModerationRequest`,
-    `VoiceMediaPolicy`, `OpusPolicy`, `IceServer`, `VoiceSignal`, and
-    `VoiceCandidate`, all validated against the pinned schemas.
-  - `IceServer` and `VoiceSignal`/`VoiceCandidate` redact TURN credentials, SDP,
-    and candidate strings from `Debug`.
-  - `VoiceSignal.candidate` distinguishes an absent field from
-    `candidate: null` (end-of-candidates) with `Option<Option<VoiceCandidate>>`.
-  - `NestClient` methods: `voice_roster`, `join_voice`, `update_voice`,
-    `leave_voice`, `moderate_voice`, with bearer auth and response validation.
-  - `WellKnown::voice_enabled()`/`video_enabled()` implement the
-    `voice`/`video` → `media` inheritance rule.
-- `huginn-gateway`:
-  - `GatewayMessage::VoiceSignal`, `GatewayClientMessage::VoiceSignal`,
-    `GatewayEvent::VoiceSignal`, and `GatewayHandle::send_voice_signal`.
-  - Signaling consumes no sequence and is never replayed; malformed frames are
-    rejected before emission.
-  - The default `IDENTIFY` capabilities include `media.v1`.
-  - Loopback tests prove offer/answer round trips and unsequenced dispatch.
-- `huginn-ui`:
-  - Pure `VoiceModel` with per-channel rosters, upsert/remove by user, moves,
-    self mute/deafen, server mute/deafen, speaking expiry, per-user volume, and
-    feature gating.
-  - Voice channel rows show participants and speaking/mute/deafen state; the
-    main pane shows join/leave, self mute/deafen, the authoritative roster,
-    per-user volume controls, and connecting/error/unsupported states.
-  - Display names resolve from the member list and refresh when members load.
-- `huginn-audio`:
-  - cpal 0.18 device enumeration, input/output stream setup on a dedicated
-    audio thread, 48 kHz f32/i16 conversion, downmix, and a bounded per-user
-    playback mixer.
-  - Opus 0.4 encode/decode with the session's channel count, bitrate, FEC, and
-    DTX; packet-loss concealment helper; mixer volume and buffer bounds tested.
+- `huginn-media`:
+  - Validated RGBA frames, black-frame and letterbox helpers, fit-within
+    downscaling for previews, and tightly packed I420 conversion.
+  - Camera enumeration/capture through `nokhwa` with the native AVFoundation,
+    Media Foundation, or V4L2 backend and a YUYV format request.
+  - Screen enumeration and polling capture through `xcap`.
+  - Dedicated named capture thread, target frame rate throttling, local
+    preview frames, and VP8 encode-on-thread with safe cancellation.
+  - Pure-Rust VP8 encoder/decoder wrappers, keyframe requests, rate changes,
+    and `NeedKeyframe` reporting.
+  - Typed `MediaError` with permission/device/invalid-frame/config/encode/
+    decode/capture variants and safe user messages.
 - `huginn-rtc`:
-  - webrtc 0.21 PeerConnection with the Tokio runtime, ICE server mapping, one
-    local Opus track, `create_offer`, remote answer/offer application, trickle
-    ICE, polite-offer rollback and fresh re-offer, remote-track polling by
-    `audio-<user_id>`, and clean shutdown.
-  - SDP profile validation requires `v=0`, `m=audio`, `UDP/TLS/RTP/SAVPF`,
-    `a=rtcp-mux`, `a=group:BUNDLE`, `a=fingerprint:`, and `a=setup:` before an
-    offer or answer is applied.
+  - Optional `RtcVideoConfig` with camera and screen bitrates, dimensions,
+    frame rate, and initial flags.
+  - Local camera and screen `TrackLocalStaticSample` VP8 tracks, dynamic
+    add/remove by `set_video_tracks`, and a fresh offer after each change.
+  - Remote `video-<user_id>-<mid>` track parsing, VP8 RTP depacketization,
+    decode to RGBA, 640×360 downscaling for the UI, and rate-limited PLI
+    requests on decode gaps.
+  - `RemoteVideoFrame`, `VideoTrackEnded`, and non-fatal `VideoError` events.
+  - Per-m-line video SDP validation: RTP profile, `a=rtcp-mux`, `a=mid`, and
+    `VP8/90000`; audio-only offers still validate.
+- `huginn-ui`:
+  - Pure `VideoModel` with support gating, camera/screen flags, camera and
+    screen choices, primary-screen selection, source picker, local preview,
+    per-track tiles, frame generations, name refresh, and per-source failure.
+  - `render_image` RGBA→BGRA conversion to GPUI `RenderImage` off the
+    foreground thread.
+  - Video stage in the voice panel with camera/screen toggles, source picker,
+    local preview tile, remote tiles, and explicit idle/starting/live/error
+    states.
+  - Video state is hidden when unsupported and cleared on leave/end.
 - App orchestration:
-  - `[voice]` config with input/output device IDs and join mute/deafen defaults,
-    plus `HUGINN_VOICE_*` overrides.
-  - One voice worker per process: REST join/leave/update, audio start/stop,
-    RTC start/stop, media bridge, gateway signal routing, fatal-signal cleanup,
-    and gateway-disconnect handling. Sessions are not resumed.
-  - `voice.state` and `voice.speaking` are applied by the chat worker (ack after
-    emission) and rendered by the shell; `VOICE_SIGNAL` bypasses the chat worker
-    and goes to the voice worker.
-  - Self mute/deafen and per-user volume reach the audio/RTC layers; speaking
-    indicators expire through a foreground timer.
-- Retained from C05–C09: cache/outbox, chat, members/presence/typing, unread,
-  multi-flock discovery/invite flows, attachments, reactions, safe links, GIFs.
+  - `[video]` config: camera device, screen source, width, height, fps,
+    camera/screen bitrates, and start-camera/start-screen defaults, with
+    `HUGINN_VIDEO_*` overrides and validation.
+  - Voice worker video lifecycle: device enumeration on join, REST
+    `self_video`/`self_stream` updates before capture, camera/screen capture
+    start/stop, RTC track renegotiation, encoded frame forwarding, local
+    preview and remote frame conversion, and per-source failure isolation.
+  - Video is gated by the discovery `video`/`media` flag and a VP8 entry in
+    `VoiceSession.media.video_codecs`.
+  - A camera or screen failure stops only that source, clears its REST flag,
+    and keeps audio, roster, and the other source alive.
+- Retained from C05–C10: cache/outbox, chat, members/presence/typing, unread,
+  multi-flock discovery/invite flows, attachments, reactions, safe links, GIFs,
+  voice, Opus/cpal, and WebRTC audio.
 
 ### What is broken or stubbed
 
-- **AEC/NS/AGC are not implemented.** Capture has no acoustic echo canceller,
-  noise suppressor, or automatic gain control. CRM/headset use is the expected
-  v1 setup; ADR 0004 records the deferral and the follow-up choice.
-- **Listen-only gating is missing.** The client does not compute effective
-  permissions, so it cannot know whether the user has `SPEAK`; it publishes an
-  audio track even though the nest may ignore it. This violates the protocol's
-  "must not publish without SPEAK" rule and needs permission resolution or a
-  server-provided hint. Do not claim voice is permission-complete.
-- No live nest/SFU/two-peer test was performed. Coverage is unit tests plus the
-  offer-creation and signaling loopback tests; Opus RTP through a real SFU,
-  real TURN, and real devices remain manual.
-- No moderation action controls. Server mute/deafen state is displayed, but a
-  moderator cannot issue `PATCH .../voice/{user_id}` from the UI yet.
-- No device hot-plug or default-device switching. A stream error ends the
-  session with an error; the user rejoins manually.
-- No jitter-buffer prefill or RTP loss detection; the mixer absorbs PCM but
-  Opus PLC is not invoked for missing RTP sequences.
-- No ICE restart or TURN credential refresh. A long session with expired TURN
-  credentials requires leaving and rejoining.
-- Self update failures are logged but do not roll back the optimistic mute/
-  deafen UI.
-- Voice sessions end on gateway reconnect and do not auto-rejoin; this matches
-  the protocol but is a UX choice to revisit.
-- Unjoined voice channels have no initial REST roster fetch; their sidebar
-  rosters fill only from `voice.state` events or a local join.
-- No voice settings UI; configuration is file/env only.
-- Video, camera, screen share, and media rendering are C11.
+- **AEC/NS/AGC are still not implemented.** Capture has no acoustic echo
+  canceller, noise suppressor, or automatic gain control. ADR 0004 records the
+  deferral.
+- **Listen-only gating is still missing.** The client cannot compute effective
+  permissions. For video it relies on the nest returning `403` for
+  `self_video`/`self_stream` without `STREAM`; it cannot pre-emptively hide or
+  disable the action. AV `SPEAK`/`STREAM` permission resolution remains a gap.
+- **Simulcast publishing is not implemented.** C11 sends one RID-less VP8 layer
+  per source. The SFU treats it as full quality and still selects layers and
+  applies REMB for subscribers, but the client does not send the `q`/`h`/`f`
+  encodings. No client subscription message or layer hint exists in v1.
+- No live camera, screen, SFU, TURN, or two-peer test was performed. Coverage is
+  unit tests, codec round trips, SDP/offer tests, config tests, model tests, and
+  a process smoke test.
+- No device hot-plug or mid-session default-device switching. A capture error
+  stops that source; the user retries.
+- Camera capture requests YUYV. A camera or backend that only exposes MJPEG
+  will fail with a device error rather than falling back to a JPEG decoder.
+- Screen capture polls the monitor at the configured frame rate; a 4K screen at
+  30 fps is CPU-heavy even after letterboxing.
+- No camera/screen settings UI beyond the in-call source picker. Size, fps,
+  bitrates, and start defaults are file/env only.
+- v1 has no camera/screen label per remote track. Tiles show the publisher name
+  only; `self_video`/`self_stream` are declared state, not a track label.
+- Voice self update failures are logged but do not roll back the optimistic
+  mute/deafen UI (video failures do send an authoritative failure update).
+- Voice sessions still end on gateway reconnect and do not auto-rejoin.
+- Unjoined voice channels still have no initial REST roster fetch.
 - Channel/room gateway events are still not applied; the sidebar refreshes only
   on a full resync.
 - Chat REST calls still do not refresh an access token on `401 token_expired`.
@@ -126,56 +117,57 @@ Updated: 2026-12-09 by OpenCode (C10 Voice)
 
 ### Traps and environment quirks
 
-- **`VOICE_SIGNAL` is not a dispatch.** It consumes no sequence, is never
-  acknowledged, and must not enter the resume buffer. Route it directly to the
-  voice worker.
-- **Never log SDP, ICE candidates, TURN credentials, or `voice_session_id`.**
-  `VoiceSignal`/`IceServer`/`VoiceCandidate` redact them; do not add them to
-  diagnostics or user messages.
-- **Never send the bearer token to a STUN/TURN server.** ICE credentials are
-  ephemeral and come only from the join response.
-- **Clients send only `offer`, `answer`, and `ice`.** Only the server sends
-  `error`; `fatal` is authoritative.
-- **`candidate: null` is meaningful.** Keep the `Option<Option<...>>` shape so
-  end-of-candidates is serialized, not omitted.
-- **The `media.v1` capability is required** for the gateway to accept
-  `VOICE_SIGNAL`. The default gateway config advertises it.
-- **Voice inherits `media`.** An absent `voice` flag means the value of
-  `features.media`; an explicit false disables voice.
-- **Polite negotiation.** On a server offer while a local offer is outstanding,
-  roll back, answer, then send a fresh offer with a new negotiation ID.
-- **SDP profile validation is a precondition.** Do not apply an answer or offer
-  missing BUNDLE, rtcp-mux, DTLS fingerprint, setup, or the RTP profile.
-- **The initial offer is created by the media bridge,** after the RTC handle
-  exists. Do not call `create_offer` before the bridge is spawned.
-- **Audio devices must support 48 kHz f32 or i16.** The engine fails with a
-  typed error rather than resampling today; record the device if this is
-  reported.
-- **Capture frames are 960 mono samples at 48 kHz (20 ms).** Stereo is produced
-  by duplicating the mono channel before Opus; do not change the frame duration
-  without changing the RTP timestamp duration.
-- **Audio starts on a dedicated thread.** Never call `huginn_audio::start` on
-  the GPUI foreground thread; the voice worker uses `spawn_blocking`.
-- **Device loss ends the media path.** Do not silently keep a dead stream.
-- **`voice.state` is a full replacement per user.** A null `channel_id` means
-  the member left; do not merge flags with a stale record.
-- **Speaking is advisory.** Expire the local indicator even if a `false` event
-  is lost.
-- **Member names arrive separately.** Voice participants carry user IDs; the
-  shell resolves and refreshes display names from `MembersState`.
-- **The chat worker owns voice-event acknowledgement.** `voice.state` and
-  `voice.speaking` are acknowledged after the update is emitted.
+- **Video is gated twice.** The effective discovery `video` flag (absent means
+  inherit `media`) and a VP8 entry in `VoiceSession.media.video_codecs` must
+  both be true. Do not add tracks or set `self_video`/`self_stream` otherwise.
+- **REST before tracks.** Set `self_video`/`self_stream` through `PATCH /voice`
+  before starting capture or adding a track. A `403` means `STREAM` is missing;
+  stop that source and keep audio.
+- **`RtcEvent::VideoError` is non-fatal.** It means track add/remove or
+  renegotiation failed; do not route it through the fatal peer-error path.
+- **Camera and screen are separate m-lines.** A second video m-line is a second
+  SFU source. Do not merge them.
+- **No source metadata in v1.** Track IDs are `video-<user_id>-<mid>`. The mid
+  is opaque; do not infer camera vs screen from it.
+- **RID-less is valid.** Do not synthesize simulcast RIDs or fake layers. One
+  track without a RID is full quality to the SFU.
+- **VP8 frame boundaries use the RTP marker bit.** The depacketizer strips the
+  VP8 payload descriptor; append payloads until marker, then decode. A new
+  frame start flushes a partial buffer.
+- **PLI requests are rate-limited to one per second per track.** Decode gaps
+  and corrupt frames request a keyframe; do not flood the publisher.
+- **Capture runs on a std thread.** Never call `huginn_media::start_capture`,
+  enumerate devices, or encode on the GPUI foreground thread.
+- **`VideoCapture::stop` waits up to two seconds** for the device thread, then
+  detaches. A stuck driver must not block the worker forever.
+- **`RenderImage` is BGRA.** `huginn_ui::video::render_image` swaps RGBA before
+  constructing the image. Remote frames are converted on the worker, not the
+  foreground.
+- **Remote frames are downscaled to 640×360** before they reach the UI. Do not
+  send full decoded frames through the update channel.
+- **Camera failure must not end audio.** `fail_camera`/`fail_screen` stop one
+  source; `fail` is for a generic video failure.
+- **The first offer may be audio-only.** Join creates an audio offer; a default
+  camera/screen start then adds tracks and creates a second offer. Do not
+  assume one offer per join.
+- **`nokhwa` needs a native backend feature.** The crate is built with
+  `input-native`; Linux CI needs the V4L2 headers/toolchain, and macOS may
+  prompt for camera permission during enumeration.
+- **`xcap` on Linux needs PipeWire/SPA headers** (`libpipewire-0.3-dev`,
+  `libspa-0.2-dev`); the CI workflow installs them. Wayland capture needs a
+  portal/PipeWire session.
+- **VP8 codec crates ship a BSD notice.** Do not drop `THIRD_PARTY_NOTICES.md`
+  or the dependency `NOTICE` from release artifacts.
 - **GPUI `debug_bounds` accumulates in 0.2.2.** Assert state or use a fresh
   window; do not assert a selector disappeared.
 - **GPUI is pinned to `=0.2.2`.** Keep `runtime_shaders`.
-- **The workspace forbids unsafe code.** Do not add raw cpal/webrtc shims that
+- **The workspace forbids unsafe code.** Do not add raw capture/codec shims that
   need `unsafe`; use the safe APIs.
-- **CI needs cmake and ALSA.** The Linux job installs cmake and
-  `libasound2-dev`; macOS/Windows runners provide cmake. `opusic-sys` builds
-  bundled libopus.
+- **CI needs cmake and ALSA.** The Linux job installs cmake,
+  `libasound2-dev`, PipeWire/SPA, and (for codec builds) clang.
 - `cargo fmt --all -- --check` must pass; the Makefile runs it before clippy.
-- macOS terminal runs report future-incompat warnings from `block` and
-  `proc-macro-error2`; they do not fail the build.
+- macOS terminal runs report future-incompat warnings from `block`,
+  `proc-macro-error2`, and older ecosystem crates; they do not fail the build.
 
 ### Commands
 
@@ -186,51 +178,53 @@ make lint
 make check
 make sync-spec
 HUGINN_KEY_STORE=file HUGINN_DATA_DIR=/tmp/huginn-data cargo run -p huginn-client
-HUGINN_VOICE_INPUT=<device-id> HUGINN_VOICE_OUTPUT=<device-id> cargo run -p huginn-client
-cargo test -p huginn-api
-cargo test -p huginn-gateway
+HUGINN_VIDEO_CAMERA=<device-id> HUGINN_VIDEO_START_CAMERA=true cargo run -p huginn-client
+HUGINN_VIDEO_SCREEN=<source-id> HUGINN_VIDEO_START_SCREEN=true cargo run -p huginn-client
+cargo test -p huginn-media
 cargo test -p huginn-rtc
-cargo test -p huginn-audio
-cargo test -p huginn-ui
+cargo test -p huginn-ui video
 cargo test -p huginn-client
-cargo test -p huginn-api protocol::voice
-cargo test -p huginn-gateway --test connection
-cargo test -p huginn-audio codec::tests
-cargo test -p huginn-rtc peer_creates_a_profile_offer
+cargo test -p huginn-media codec::tests
+cargo test -p huginn-rtc peer_offers_camera_and_screen_video_tracks
+cargo test -p huginn-ui video_stage_renders_tiles_and_emits_video_intents
 ```
 
 ### Open questions and gaps
 
-- Which audio-processing stack should provide AEC/NS/AGC: `webrtc-audio-processing`,
-  `sonora`, or a custom pipeline? This needs real-device measurement and an ADR.
+- Which audio-processing stack should provide AEC/NS/AGC:
+  `webrtc-audio-processing`, `sonora`, or a custom pipeline? Needs real-device
+  measurement and an ADR.
 - How should the client learn `SPEAK`/`STREAM` permission? Add effective
   permission resolution or a session hint before claiming listen-only support.
-- Should the client fetch `GET /voice` for every visible voice channel so
-  unjoined rosters show counts? Current rosters only update from events/joins.
-- Should voice auto-rejoin after gateway reconnect, or always require a user
-  click? The protocol says sessions do not resume; the UX is unset.
-- Should self mute/deafen roll back on a failed REST update, or leave the
-  optimistic state until the next event/resync?
-- Should device hot-plug/default switching be handled in C11 or C12?
+- Should C12 or a later chunk add simulcast publishing with `q`/`h`/`f`, or is
+  single-layer enough for release? The SFU already selects subscriber layers.
+- Should camera/screen device switching be exposed in C12 settings, or remain
+  in the in-call source picker?
+- Should device hot-plug/default switching be handled before release?
+- Should screen capture use platform frame callbacks instead of polling?
+- Should the camera fall back to MJPEG when YUYV is unavailable?
+- Should voice auto-rejoin after gateway reconnect?
+- Should self mute/deafen roll back on a failed REST update?
 - Should the jitter buffer prefill 2–3 frames and run Opus PLC on sequence gaps?
 - Should ICE restart or TURN credential refresh be exposed before release?
-- Should moderation controls ship only after permission resolution?
 - Where should channel/room gateway events be applied? The sidebar sync still
   has no owner.
 - Should chat REST calls refresh an access token on `401 token_expired` inside
   the worker, or should C12 own all re-auth?
 - Where should cross-restart gateway resume state live?
-- CI has not yet run cpal/webrtc/opus on Linux and Windows.
-- No unresolved protocol gaps. The voice REST, `VOICE_SIGNAL`, ICE, media, and
-  event contracts follow the pinned spec; AEC/NS/AGC are implementation choices.
+- CI has not yet run C11 on Linux and Windows; xcap/nokhwa/PipeWire are the
+  main build risks.
+- No unresolved protocol gaps. Video uses the pinned media policy, separate
+  m-lines, `VOICE_SIGNAL`, and the declared self flags; no source metadata,
+  simulcast requirement, or new opcode was invented.
 
 ## Current state
 
 | Item | State |
 |---|---|
-| Git repository | `main`, C01–C10 commits, origin configured |
+| Git repository | `main`, C01–C11 commits, origin configured |
 | Cargo workspace | complete, 10 crates plus the vendored `xattr` shim |
-| App window | onboarding → discovery → shell → chat + members + voice |
+| App window | onboarding → discovery → shell → chat + members + voice + video |
 | Identity / recovery phrase | implemented and tested |
 | Keychain / encrypted fallback | implemented; real-keychain test ignored |
 | Nest discovery / version negotiation | implemented and tested |
@@ -249,10 +243,10 @@ cargo test -p huginn-rtc peer_creates_a_profile_offer
 | Links | https-only external open |
 | GIFs | Klipy default, Giphy fallback, picker search/trending, embeds, autoplay setting |
 | Voice | REST lifecycle, VOICE_SIGNAL, roster/self-state UI, cpal+Opus, webrtc 0.21 peer; AEC/listen-only gaps |
-| Video / screen share | not started |
+| Video / screen share | camera/screen capture, pure-Rust VP8, tracks, tiles, source picker, per-source failure; no simulcast/live test |
 | Settings UI | not started |
-| CI | C05–C10 runs pending |
-| Next chunk | C11 — Video and screen share |
+| CI | C05–C11 runs pending |
+| Next chunk | C12 — Settings and notifications |
 
 ## Session log
 
@@ -404,3 +398,21 @@ cargo test -p huginn-rtc peer_creates_a_profile_offer
 - `make check` green; 418 tests, 1 ignored. Process smoke test stayed alive and
   logged no panic. No live microphone/SFU/TURN/second peer was available;
   AEC/NS/AGC and listen-only permission gating remain gaps; CI result pending.
+
+### 2026-12-09 — C11 Video and screen share
+- Created `plans/11-video.md` from the chunk index.
+- Added `huginn-media` camera/screen capture, frame validation/letterboxing,
+  RGBA/I420 conversion, pure-Rust VP8 encode/decode, previews, and errors.
+- Added camera/screen VP8 tracks to `huginn-rtc`, dynamic track renegotiation,
+  remote video depacketization/decode, PLI requests, and per-m-line SDP checks.
+- Added the pure `huginn-ui::video` model, source picker, video stage, local
+  preview, remote tiles, and GPUI `RenderImage` conversion.
+- Added `[video]` config/env, join-time device enumeration, REST self-flag
+  updates, capture lifecycle, remote frame forwarding, and per-source failure
+  isolation in the voice worker.
+- Added ADR 0005, third-party VP8 notices, guide/architecture/security/README
+  updates, and Linux CI PipeWire/SPA packages.
+- `make check` green; 453 tests, 1 ignored. Process smoke test stayed alive and
+  logged no panic. No live camera, screen, SFU, TURN, or second peer was
+  available; simulcast publishing, AEC/NS/AGC, and effective permission gating
+  remain gaps; CI result pending.

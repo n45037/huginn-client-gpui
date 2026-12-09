@@ -10,14 +10,15 @@ implements that contract; it does not define it.
 
 ## Status
 
-C10 (Voice) is complete. The repository builds a Cargo workspace and provides
-Ed25519 identities, a 24-word BIP39 recovery phrase, keychain and encrypted-file
-storage, nest and flock discovery, version negotiation, challenge-response
-login/registration, token storage and refresh, the gateway client, a SQLite
-cache with an offline outbox, chat, members, presence, typing, attachments,
-reactions, safe links, client-side GIF search with Klipy (default) and Giphy
-(fallback), and WebRTC voice with Opus capture/playback. Video, settings, and
-packaging are later chunks.
+C11 (Video and screen share) is complete. The repository builds a Cargo
+workspace and provides Ed25519 identities, a 24-word BIP39 recovery phrase,
+keychain and encrypted-file storage, nest and flock discovery, version
+negotiation, challenge-response login/registration, token storage and refresh,
+the gateway client, a SQLite cache with an offline outbox, chat, members,
+presence, typing, attachments, reactions, safe links, client-side GIF search
+with Klipy (default) and Giphy (fallback), WebRTC voice with Opus
+capture/playback, and camera/screen video with pure-Rust VP8 encode/decode.
+Settings, packaging, and release hardening are later chunks.
 
 The OS keychain is the default secret store. Set `security.key_store = "file"`
 in the config or `HUGINN_KEY_STORE=file` to use the Argon2id +
@@ -32,8 +33,10 @@ traps.
 - macOS, Linux, or Windows. GPUI is pre-1.0; the version is pinned in
   `Cargo.toml` and explained in
   [`docs/adr/0001-gpui-version.md`](docs/adr/0001-gpui-version.md).
-- On Linux, the X11/Wayland, D-Bus, and font development packages listed in
-  `.github/workflows/ci.yml`.
+- On Linux, the X11/Wayland, D-Bus, font, PipeWire, SPA, and codec build
+  packages listed in `.github/workflows/ci.yml`. Camera and screen capture use
+  the platform native backends; screen capture on Wayland needs the desktop
+  portal/PipeWire session.
 - The pinned GPUI pulls a tar crate that needs the small `xattr` compatibility
   shim in `vendor/xattr`; it is patched through `[patch.crates-io]`.
 
@@ -80,6 +83,17 @@ input_device = ""       # empty uses the system default
 output_device = ""      # empty uses the system default
 self_mute = false
 self_deaf = false
+
+[video]
+camera_device = ""      # empty uses the first camera
+# screen_source = 1     # omitted uses the primary screen
+width = 1280
+height = 720
+fps = 30
+camera_bitrate_bps = 1500000
+screen_bitrate_bps = 2500000
+start_camera = false    # never capture without an explicit default
+start_screen = false
 ```
 
 Environment overrides:
@@ -101,6 +115,15 @@ Environment overrides:
 | `HUGINN_VOICE_OUTPUT` | Overrides `voice.output_device` |
 | `HUGINN_VOICE_SELF_MUTE` | Overrides `voice.self_mute` |
 | `HUGINN_VOICE_SELF_DEAF` | Overrides `voice.self_deaf` |
+| `HUGINN_VIDEO_CAMERA` | Overrides `video.camera_device` |
+| `HUGINN_VIDEO_SCREEN` | Overrides `video.screen_source` |
+| `HUGINN_VIDEO_WIDTH` | Overrides `video.width` |
+| `HUGINN_VIDEO_HEIGHT` | Overrides `video.height` |
+| `HUGINN_VIDEO_FPS` | Overrides `video.fps` |
+| `HUGINN_VIDEO_CAMERA_BITRATE` | Overrides `video.camera_bitrate_bps` |
+| `HUGINN_VIDEO_SCREEN_BITRATE` | Overrides `video.screen_bitrate_bps` |
+| `HUGINN_VIDEO_START_CAMERA` | Overrides `video.start_camera` |
+| `HUGINN_VIDEO_START_SCREEN` | Overrides `video.start_screen` |
 
 Logs go to stderr. The crash log records the panic location, panic message,
 client version, and a timestamp; it does not dump the environment or

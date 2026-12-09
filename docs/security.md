@@ -100,6 +100,20 @@ and the recovery phrase loses the identity.
   answer or offer. Refuse a changed certificate without a new negotiation.
 - Media is DTLS-SRTP to the nest SFU; the SFU can see media and is part of the
   nest trust boundary. There is no end-to-end encryption in v1.
+- Video is gated by the effective discovery `video`/`media` flag and a common
+  VP8 entry in the session media policy. Do not enumerate capture devices,
+  request OS permission, add video m-lines, or set `self_video`/`self_stream`
+  when either gate is false.
+- Camera and screen capture require explicit user toggles (or explicit config
+  defaults). Never capture or publish a screen without the user turning screen
+  share on, and never start capture from a background refresh.
+- Frames, encoded VP8 payloads, screen contents, and decoder errors are not
+  logged, persisted, or sent anywhere except the session's SFU. The client does
+  not record or re-host video.
+- Camera and screen failures stop only that source and clear its REST flag.
+  They must not end audio, expose the other source, or spin on reconnects.
+- Device enumeration and capture run on a background thread; the foreground
+  only receives prepared `RenderImage` tiles.
 - Audio and device callbacks run off the GPUI foreground thread. Never block
   the UI on a device, codec, or ICE operation.
 - A member without `SPEAK` is listen-only; the client must not publish an audio

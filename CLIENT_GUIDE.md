@@ -713,11 +713,47 @@ a small PCM buffer after Opus decode and per-user mixing; it does not yet run a
 full AEC/NS/AGC chain, so those processing stages are a later polish item. A
 member without `SPEAK` joins listen-only and must not publish an audio track.
 
+**Video.** Video uses the same session, PeerConnection, ICE servers, and
+`VOICE_SIGNAL` frames. It is gated by the effective video flag: `features.video`
+when present, otherwise `features.media`. A false value disables camera and
+screen capture. The client must also find a common codec in
+`VoiceSession.media.video_codecs`; the reference client implements VP8 only. If
+no common video codec exists, keep the audio session and disable video rather
+than failing the join.
+
+Camera and screen share are separate m-lines and separate SFU sources. v1
+carries no per-track source metadata, so `self_video` and `self_stream` are the
+member's declared state, not a label for a decoded track. Add a track only when
+the user turns that source on, update `PATCH /voice` with `self_video` or
+`self_stream` first, and create a fresh local offer after adding or removing the
+track. A `403` means the member lacks `STREAM`: stop the video attempt, clear
+the local flag, and keep audio, the roster, and the other source. A camera or
+screen capture failure, permission denial, or device loss stops only that
+source; it is not a session failure. Leaving, moving, gateway loss, and fatal
+signaling still close the whole peer.
+
+Publish one RID-less layer per source. A track without a RID is a valid
+single-layer source and the SFU treats it as full quality. Simulcast RIDs `q`,
+`h`, and `f` are optional and are not required for a working client. Layer
+selection is server-side; there is no client subscription message. The client
+should honor REMB and transport-wide congestion feedback through its WebRTC
+stack.
+
+Capture, scaling, encode, and decode must run off the foreground thread. The
+reference client captures on a dedicated thread, letterboxes to 1280×720 by
+default, encodes VP8 in pure Rust, adds camera and screen tracks to the existing
+peer, depacketizes VP8 from `video-<user_id>-<mid>` tracks, requests a keyframe
+with a PLI after decode gaps, and downscales remote frames to 640×360 before
+rendering them as GPUI `RenderImage` tiles. Never block the UI on a camera,
+screen, codec, or ICE call.
+
 **Events and UI.** `voice.state` is the lasting roster record and is a full
 replacement per user; a null `channel_id` means the member left. `voice.speaking`
 is advisory and rate-limited. Render self mute/deafen, server mute/deafen,
-speaking indicators, participant counts, and per-user volume. UI state is not
-authorization; the nest and SFU enforce permissions.
+speaking indicators, participant counts, and per-user volume. Video renders a
+local preview plus one tile per remote track, with a camera toggle, screen-share
+toggle, and source picker. UI state is not authorization; the nest and SFU
+enforce permissions.
 
 **Failure handling.** Do not spin on a failed join. Retry `503` with backoff and
 never retry `403`/`404` without a user action. On a fatal signal, gateway close,
@@ -730,9 +766,13 @@ REST routes. `huginn-gateway` carries `VOICE_SIGNAL` and emits it without touchi
 the sequence gate. `huginn-ui::voice` owns the roster, self flags, speaking
 expiry, and per-user volume, and `views::shell` renders the voice panel.
 `huginn-audio` owns cpal device streams, Opus, capture framing, and the playback
-mixer. `huginn-rtc` owns the webrtc 0.21 PeerConnection, local Opus track, remote
-track decode, and polite-offer rollback. `crates/app/src/voice.rs` owns the REST
-lifecycle, media bridge, and gateway signal routing.
+mixer. `huginn-media` owns camera and screen enumeration/capture, RGBA/I420
+conversion, and VP8 encode/decode. `huginn-rtc` owns the webrtc 0.21
+PeerConnection, the local Opus and VP8 tracks, remote track decode, video
+depacketization and PLI requests, and polite-offer rollback.
+`crates/app/src/voice.rs` owns the REST lifecycle, capture lifecycle, media
+bridge, and gateway signal routing; `huginn-ui::video` owns the video-stage
+model and source picker.
 
 ## 13. Permissions and UI gating
 

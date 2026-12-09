@@ -1,6 +1,6 @@
 # C11 — Video and screen share
 
-Status: in progress
+Status: complete
 Goal: add camera and screen capture, VP8 encode/decode, video tracks over the existing voice PeerConnection, in-app video rendering, a screen-source picker, and self camera/screen controls, all gated by the effective video feature flag.
 Prerequisites: C10 complete and `make check` green.
 Read first: `AGENTS.md`, `docs/PLAN.md`, this file, `docs/PROGRESS.md`, `docs/architecture.md`, `docs/security.md`, `CLIENT_GUIDE.md` §12, `spec/docs/media.md` §1, §5, §6, §7.2, §8, §11, `spec/docs/errors.md`, the voice/ICE/media schemas, `spec/fixtures/golden/gateway/voice-*`, and `../nest/docs/video.md`.
@@ -31,7 +31,7 @@ Normative reminders:
 - [x] **Task 4 — App orchestration and configuration.**
   Add `[video]` configuration (camera device, width, height, frame rate, bitrate, screen source, and capture defaults) with `HUGINN_VIDEO_*` overrides. Wire camera/screen intents through the voice worker: start/stop the capture thread, encode and feed the RTC tracks, send REST `self_video`/`self_stream` updates, apply remote frames to the shell, stop video on leave/move/gateway loss, and keep audio alive when video permission or a device fails. Tests cover config precedence, worker state transitions, REST update mapping, failure isolation, and gateway cleanup.
 
-- [ ] **Task 5 — Docs and verification.**
+- [x] **Task 5 — Docs and verification.**
   Update `CLIENT_GUIDE.md` §12 (video negotiation, capture, rendering, permissions, error handling, single-layer publishing and the simulcast gap), `docs/PLAN.md`, `docs/architecture.md`, `docs/security.md`, and add ADR 0005 for the video pipeline and capture backends. Record the third-party notices required by the VP8 crates. Run `make check`, a process smoke test, and record any real-camera, real-screen, permission, or live-SFU gaps. Stop before C12.
 
 ## Acceptance criteria
@@ -46,7 +46,24 @@ Normative reminders:
 
 ## Verification
 
-- Filled at hand-off.
+- `make check` — green locally on macOS arm64; 453 tests, 1 ignored.
+- `cargo test -p huginn-media` — 20 passed: frame validation/letterboxing,
+  I420 round trips, VP8 keyframe/interframe round trips, keyframe requests,
+  config bounds, permission mapping, and enumeration failure paths.
+- `cargo test -p huginn-rtc` — 7 passed: audio-only and camera+screen offers,
+  per-m-line video SDP validation, negotiation IDs, and track ID parsing.
+- `cargo test -p huginn-ui` — 146 passed: video model transitions, tile
+  lifecycle, per-source failures, picker gating, RGBA→BGRA rendering, and the
+  shell video stage/intents.
+- `cargo test -p huginn-client` — 63 passed: config/env precedence, shell video
+  update application, and voice/conversation routing.
+- Process smoke test with `HUGINN_KEY_STORE=file` and a temporary data
+  directory. The process stayed alive for six seconds and logged no panic.
+- No live camera, screen, SFU, TURN server, or second peer was available.
+  Simulcast publishing, AEC/NS/AGC, effective permission gating, hot-plug, and
+  MJPEG camera fallback remain recorded gaps.
+- Linux CI now installs `libpipewire-0.3-dev`, `libspa-0.2-dev`, and
+  `libclang-dev` for `xcap`/`nokhwa`; the C11 CI run has not reported yet.
 
 ## Stop rule
 
