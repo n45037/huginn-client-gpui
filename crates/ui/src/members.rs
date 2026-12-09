@@ -451,7 +451,10 @@ impl MembersState {
 
     /// The one-line typing label for an already-filtered user list.
     pub fn typing_label_for(&self, users: &[String]) -> Option<String> {
-        match users {
+        let mut users: Vec<&String> = users.iter().collect();
+        users.sort_by_key(|user_id| self.typing_name(user_id).to_lowercase());
+        users.dedup();
+        match users.as_slice() {
             [] => None,
             [one] => Some(format!("{} is typing…", self.typing_name(one))),
             [one, two] => Some(format!(

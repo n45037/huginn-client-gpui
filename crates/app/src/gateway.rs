@@ -279,6 +279,21 @@ fn apply_chat_update(view: &mut ShellView, update: ChatUpdate, cx: &mut gpui::Co
                 view.set_status(ShellStatus::error(message), cx);
             }
         }
+        ChatUpdate::MembersLoaded { members, roles } => {
+            view.set_roles(roles, cx);
+            view.set_members(members, cx);
+        }
+        ChatUpdate::MemberUpserted { member } => view.upsert_member(member, cx),
+        ChatUpdate::MemberRemoved { user_id } => view.remove_member(&user_id, cx),
+        ChatUpdate::RoleUpserted { role } => view.upsert_role(role, cx),
+        ChatUpdate::RoleRemoved { role_id } => view.remove_role(&role_id, cx),
+        ChatUpdate::PresenceChanged { user_id, status } => view.set_presence(user_id, status, cx),
+        ChatUpdate::PresenceReset => view.clear_presence(cx),
+        ChatUpdate::Typing {
+            channel_id,
+            user_ids,
+        } => view.set_typing(channel_id, user_ids, cx),
+        ChatUpdate::Unread { channel_id, count } => view.set_channel_unread(&channel_id, count, cx),
     }
 }
 

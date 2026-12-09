@@ -667,6 +667,13 @@ impl ShellView {
         }
     }
 
+    /// Sets one channel's advisory unread count.
+    pub fn set_channel_unread(&mut self, channel_id: &str, unread: u32, cx: &mut Context<Self>) {
+        if self.state.set_channel_unread(channel_id, unread) {
+            cx.notify();
+        }
+    }
+
     /// Replaces the main-pane status.
     pub fn set_status(&mut self, status: ShellStatus, cx: &mut Context<Self>) {
         if self.state.set_status(status) {

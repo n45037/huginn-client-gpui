@@ -195,6 +195,25 @@ impl MemberRemoveEvent {
     }
 }
 
+/// `role.delete` payload.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleDeleteEvent {
+    /// Deleted role ID.
+    pub role_id: String,
+}
+
+impl RoleDeleteEvent {
+    /// Rejects a malformed role ID.
+    pub fn validate(&self) -> Result<(), ApiError> {
+        if !is_role_id(&self.role_id) {
+            return Err(ApiError::Decode(
+                "role.delete role_id is invalid".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// `presence.update` payload. The status value is intentionally open.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresenceUpdateEvent {
@@ -424,6 +443,21 @@ mod tests {
             "user_id": "not-a-user"
         }))
         .expect("remove");
+        assert!(event.validate().is_err());
+    }
+
+    #[test]
+    fn role_delete_validates_the_role_id() {
+        let event: RoleDeleteEvent = serde_json::from_value(json!({
+            "role_id": "role_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+        }))
+        .expect("delete");
+        event.validate().expect("valid delete");
+
+        let event: RoleDeleteEvent = serde_json::from_value(json!({
+            "role_id": "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+        }))
+        .expect("delete");
         assert!(event.validate().is_err());
     }
 }

@@ -32,8 +32,8 @@ pub use protocol::{
     GatewayMessage, GatewayToken, HeartbeatPayload, HelloPayload, IdentifyPayload, Member,
     MemberListResponse, MemberRemoveEvent, Message, MessageCreateRequest, MessageEmbed,
     MessageListResponse, MessageQuery, MessageUpdateRequest, PageInfo, PresenceUpdateEvent,
-    ReactionSummary, ReadyPayload, RegistrationProfile, Role, RoleListResponse, Room,
-    RoomListResponse, Timestamp, TypingStartEvent, UserSummary,
+    ReactionSummary, ReadyPayload, RegistrationProfile, Role, RoleDeleteEvent, RoleListResponse,
+    Room, RoomListResponse, Timestamp, TypingStartEvent, UserSummary,
 };
 pub use session::AuthSession;
 pub use version::{

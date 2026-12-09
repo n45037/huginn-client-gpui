@@ -21,17 +21,21 @@
 //! succeeds. The GPUI shell receives plain `ChatUpdate` values through a
 //! channel; no database or network call runs on the foreground thread.
 
-use std::{sync::Arc, time::Duration as StdDuration};
+use std::{collections::HashMap, sync::Arc, time::Duration as StdDuration};
 
 use huginn_api::{
-    Channel, GatewayToken, Message, MessageCreateRequest, MessageQuery, MessageUpdateRequest,
-    NestClient, Room, Timestamp,
+    Channel, GatewayToken, Member, MemberRemoveEvent, Message, MessageCreateRequest, MessageQuery,
+    MessageUpdateRequest, NestClient, PresenceUpdateEvent, Role, RoleDeleteEvent, Room, Timestamp,
+    TypingStartEvent,
 };
 use huginn_gateway::GatewayHandle;
 use huginn_store::{
-    CachedMessage, ChannelRecord, OutboxEntry, ReadStateRecord, RoomRecord, Store, StoreError,
+    CachedMessage, ChannelRecord, MemberRecord, OutboxEntry, ReadStateRecord, RoleRecord,
+    RoomRecord, Store, StoreError, UnreadCount,
 };
-use huginn_ui::{ChannelEntry, ChannelKind, ChatMessage, NestEntry, RoomEntry};
+use huginn_ui::{
+    ChannelEntry, ChannelKind, ChatMessage, MemberProfile, NestEntry, Presence, RoleInfo, RoomEntry,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use time::{format_description::well_known::Rfc3339, Duration, OffsetDateTime};
@@ -41,6 +45,7 @@ use tracing::warn;
 const CACHE_LIMIT: usize = 100;
 const PAGE_LIMIT: u8 = 50;
 const OUTBOX_TICK: StdDuration = StdDuration::from_secs(2);
+const TYPING_TICK: StdDuration = StdDuration::from_secs(1);
 
 /// The session facts the worker needs. Tokens stay redacted in Debug.
 #[derive(Clone)]
@@ -207,6 +212,56 @@ pub enum ChatUpdate {
         /// Safe explanation.
         message: String,
     },
+    /// The member and role cache was replaced.
+    MembersLoaded {
+        /// Members in join order.
+        members: Vec<MemberProfile>,
+        /// Roles in descending position order.
+        roles: Vec<RoleInfo>,
+    },
+    /// One member was added or replaced.
+    MemberUpserted {
+        /// Full member replacement.
+        member: MemberProfile,
+    },
+    /// One member was removed.
+    MemberRemoved {
+        /// Removed user ID.
+        user_id: String,
+    },
+    /// One role was added or replaced.
+    RoleUpserted {
+        /// Full role replacement.
+        role: RoleInfo,
+    },
+    /// One role was removed.
+    RoleRemoved {
+        /// Removed role ID.
+        role_id: String,
+    },
+    /// One member's presence changed.
+    PresenceChanged {
+        /// User whose presence changed.
+        user_id: String,
+        /// Parsed presence. Unknown statuses are preserved.
+        status: Presence,
+    },
+    /// A full resync invalidated presence; members default to offline.
+    PresenceReset,
+    /// The active typing users for a channel changed.
+    Typing {
+        /// Channel whose typing set changed.
+        channel_id: String,
+        /// Unexpired typing user IDs.
+        user_ids: Vec<String>,
+    },
+    /// A channel's advisory unread count changed.
+    Unread {
+        /// Channel ID.
+        channel_id: String,
+        /// New count.
+        count: u32,
+    },
 }
 
 /// Starts the worker and returns its command sender.
@@ -235,9 +290,14 @@ async fn run(
         updates,
         active_channel: None,
         online: false,
+        members_loaded: false,
+        typing: TypingState::default(),
+        last_typing: None,
     };
     let mut ticker = tokio::time::interval(OUTBOX_TICK);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut typing_ticker = tokio::time::interval(TYPING_TICK);
+    typing_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     loop {
         tokio::select! {
@@ -284,6 +344,9 @@ async fn run(
                     worker.retry_due().await;
                 }
             }
+            _ = typing_ticker.tick() => {
+                worker.expire_typing();
+            }
         }
     }
 }
@@ -295,10 +358,82 @@ struct Worker {
     updates: mpsc::UnboundedSender<ChatUpdate>,
     active_channel: Option<String>,
     online: bool,
+    members_loaded: bool,
+    typing: TypingState,
+    last_typing: Option<(String, Vec<String>)>,
+}
+
+/// Advisory typing entries keyed by channel and user.
+#[derive(Debug, Default)]
+struct TypingState {
+    entries: HashMap<String, HashMap<String, OffsetDateTime>>,
+}
+
+impl TypingState {
+    /// Records an entry. Returns false when it is expired or older than the
+    /// entry already stored for that user.
+    fn apply(
+        &mut self,
+        channel_id: &str,
+        user_id: &str,
+        expires_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> bool {
+        if expires_at <= now {
+            return false;
+        }
+        let entries = self.entries.entry(channel_id.to_owned()).or_default();
+        if entries
+            .get(user_id)
+            .is_some_and(|existing| *existing >= expires_at)
+        {
+            return false;
+        }
+        entries.insert(user_id.to_owned(), expires_at);
+        true
+    }
+
+    /// Unexpired user IDs for a channel in stable order.
+    fn users(&self, channel_id: &str, now: OffsetDateTime) -> Vec<String> {
+        let mut users: Vec<String> = self
+            .entries
+            .get(channel_id)
+            .into_iter()
+            .flatten()
+            .filter(|(_, expiry)| **expiry > now)
+            .map(|(user_id, _)| user_id.clone())
+            .collect();
+        users.sort();
+        users
+    }
+
+    /// Removes expired entries. Returns whether anything changed.
+    fn expire(&mut self, now: OffsetDateTime) -> bool {
+        let mut changed = false;
+        for entries in self.entries.values_mut() {
+            let before = entries.len();
+            entries.retain(|_, expiry| *expiry > now);
+            changed |= entries.len() != before;
+        }
+        self.entries.retain(|_, entries| !entries.is_empty());
+        changed
+    }
+
+    /// Clears every entry after a full resync.
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
 }
 
 impl Worker {
     async fn on_gateway_ready(&mut self, resumed: bool) -> Result<(), String> {
+        if !resumed {
+            self.reset_ephemeral().await;
+        }
+        if let Err(error) = self.hydrate_members(!resumed).await {
+            warn!(%error, "member list could not be refreshed");
+            self.error(None, error);
+        }
         let channels_loaded = self.channels_loaded().await?;
         let channel = if !resumed || !channels_loaded {
             self.hydrate_channels().await?
@@ -309,6 +444,95 @@ impl Worker {
         };
         if let Some(channel) = channel {
             self.open_channel(&channel, true).await?;
+        }
+        if let Some(channel) = self.active_channel.clone() {
+            self.emit_typing_if_changed(&channel);
+        }
+        Ok(())
+    }
+
+    async fn reset_ephemeral(&mut self) {
+        self.typing.clear();
+        self.last_typing = None;
+        self.emit_update(ChatUpdate::PresenceReset);
+        if let Some(channel) = self.active_channel.clone() {
+            self.emit_update(ChatUpdate::Typing {
+                channel_id: channel,
+                user_ids: Vec::new(),
+            });
+        }
+        let nest_id = self.bootstrap.nest_id.clone();
+        let store = self.store.clone();
+        if let Err(error) = store_call(store, move |store| store.reset_unread(&nest_id)).await {
+            warn!(%error, "advisory unread counts could not be reset");
+        }
+    }
+
+    async fn hydrate_members(&mut self, refresh: bool) -> Result<(), String> {
+        let nest_id = self.bootstrap.nest_id.clone();
+        let store = self.store.clone();
+        let member_nest = nest_id.clone();
+        let role_nest = nest_id.clone();
+        let cached_members =
+            store_call(store.clone(), move |store| store.members(&member_nest)).await?;
+        let cached_roles = store_call(store, move |store| store.roles(&role_nest)).await?;
+        let (mut members, mut roles) = match (
+            parse_cached_members(&cached_members),
+            parse_cached_roles(&cached_roles),
+        ) {
+            (Ok(members), Ok(roles)) => (members, roles),
+            _ => {
+                warn!("cached members or roles are invalid; refetching");
+                (Vec::new(), Vec::new())
+            }
+        };
+        if !members.is_empty() {
+            self.members_loaded = true;
+            self.emit_update(ChatUpdate::MembersLoaded {
+                members: members.clone(),
+                roles: roles.clone(),
+            });
+        }
+        if refresh || !self.members_loaded {
+            let fetched_members = self
+                .bootstrap
+                .client
+                .list_members(self.bootstrap.access_token.as_str())
+                .await
+                .map_err(|error| error.user_message())?;
+            let fetched_roles = self
+                .bootstrap
+                .client
+                .list_roles(self.bootstrap.access_token.as_str())
+                .await
+                .map_err(|error| error.user_message())?;
+            let member_records = fetched_members
+                .iter()
+                .map(member_record)
+                .collect::<Result<Vec<_>, _>>()?;
+            let role_records = fetched_roles
+                .iter()
+                .map(role_record)
+                .collect::<Result<Vec<_>, _>>()?;
+            let nest = nest_id.clone();
+            let member_store = self.store.clone();
+            store_call(member_store, move |store| {
+                store.replace_members(&nest, &member_records)
+            })
+            .await?;
+            let nest = nest_id.clone();
+            let role_store = self.store.clone();
+            store_call(role_store, move |store| {
+                store.replace_roles(&nest, &role_records)
+            })
+            .await?;
+            members = fetched_members.iter().map(member_profile).collect();
+            roles = fetched_roles.iter().map(role_info).collect();
+            self.members_loaded = true;
+            self.emit_update(ChatUpdate::MembersLoaded {
+                members: members.clone(),
+                roles: roles.clone(),
+            });
         }
         Ok(())
     }
@@ -352,12 +576,16 @@ impl Worker {
         let store = self.store.clone();
         let rooms_for_store = room_records.clone();
         let channels_for_store = channel_records.clone();
+        let replace_nest = nest_id.clone();
         store_call(store, move |store| {
-            store.replace_channels(&nest_id, &rooms_for_store, &channels_for_store)
+            store.replace_channels(&replace_nest, &rooms_for_store, &channels_for_store)
         })
         .await?;
 
-        let nest = build_nest(&self.bootstrap, &rooms, &channels);
+        let nest = nest_id.clone();
+        let unread_store = self.store.clone();
+        let unread = store_call(unread_store, move |store| store.unread_counts(&nest)).await?;
+        let nest = build_nest(&self.bootstrap, &rooms, &channels, &unread);
         let open = channels
             .iter()
             .filter(|channel| channel.kind == "text")
@@ -656,9 +884,16 @@ impl Worker {
 
     async fn dispatch(&mut self, seq: u64, event: &str, data: Value) {
         let result = match event {
-            "message.create" | "message.update" => self.apply_message_event(data).await,
+            "message.create" => self.apply_message_event(data, true).await,
+            "message.update" => self.apply_message_event(data, false).await,
             "message.delete" => self.apply_delete_event(data).await,
             "messages.pruned" => self.apply_prune_event(data).await,
+            "member.add" | "member.update" => self.apply_member_event(data).await,
+            "member.remove" => self.apply_member_remove_event(data).await,
+            "role.create" | "role.update" => self.apply_role_event(data).await,
+            "role.delete" => self.apply_role_delete_event(data).await,
+            "presence.update" => self.apply_presence_event(data),
+            "typing.start" => self.apply_typing_event(data),
             _ => Ok(()),
         };
         match result {
@@ -670,7 +905,7 @@ impl Worker {
         }
     }
 
-    async fn apply_message_event(&mut self, data: Value) -> Result<(), String> {
+    async fn apply_message_event(&mut self, data: Value, created: bool) -> Result<(), String> {
         let message: Message = serde_json::from_value(data)
             .map_err(|error| format!("Message event could not be decoded: {error}"))?;
         message
@@ -681,8 +916,153 @@ impl Worker {
             self.emit_update(ChatUpdate::Upserted {
                 message: chat_message(&message),
             });
+            if created {
+                self.persist_read(&message.channel_id, &message.id).await;
+            }
+        } else if created
+            && should_increment_unread(self.active_channel.as_deref(), &message.channel_id)
+        {
+            let nest_id = self.bootstrap.nest_id.clone();
+            let channel_id = message.channel_id.clone();
+            let store = self.store.clone();
+            match store_call(store, move |store| {
+                store.increment_unread(&nest_id, &channel_id)
+            })
+            .await
+            {
+                Ok(count) => self.emit_update(ChatUpdate::Unread {
+                    channel_id: message.channel_id.clone(),
+                    count,
+                }),
+                Err(error) => return Err(error),
+            }
         }
         Ok(())
+    }
+
+    async fn apply_member_event(&mut self, data: Value) -> Result<(), String> {
+        let member: Member = serde_json::from_value(data)
+            .map_err(|error| format!("Member event could not be decoded: {error}"))?;
+        member
+            .validate()
+            .map_err(|error| format!("Member event is invalid: {error}"))?;
+        let record = member_record(&member)?;
+        let nest_id = self.bootstrap.nest_id.clone();
+        let store = self.store.clone();
+        store_call(store, move |store| store.upsert_member(&nest_id, &record)).await?;
+        self.emit_update(ChatUpdate::MemberUpserted {
+            member: member_profile(&member),
+        });
+        Ok(())
+    }
+
+    async fn apply_member_remove_event(&mut self, data: Value) -> Result<(), String> {
+        let event: MemberRemoveEvent = serde_json::from_value(data)
+            .map_err(|error| format!("Member remove event could not be decoded: {error}"))?;
+        event
+            .validate()
+            .map_err(|error| format!("Member remove event is invalid: {error}"))?;
+        let nest_id = self.bootstrap.nest_id.clone();
+        let user_id = event.user_id.clone();
+        let store = self.store.clone();
+        store_call(store, move |store| store.delete_member(&nest_id, &user_id)).await?;
+        self.emit_update(ChatUpdate::MemberRemoved {
+            user_id: event.user_id,
+        });
+        Ok(())
+    }
+
+    async fn apply_role_event(&mut self, data: Value) -> Result<(), String> {
+        let role: Role = serde_json::from_value(data)
+            .map_err(|error| format!("Role event could not be decoded: {error}"))?;
+        role.validate()
+            .map_err(|error| format!("Role event is invalid: {error}"))?;
+        let record = role_record(&role)?;
+        let nest_id = self.bootstrap.nest_id.clone();
+        let store = self.store.clone();
+        store_call(store, move |store| store.upsert_role(&nest_id, &record)).await?;
+        self.emit_update(ChatUpdate::RoleUpserted {
+            role: role_info(&role),
+        });
+        Ok(())
+    }
+
+    async fn apply_role_delete_event(&mut self, data: Value) -> Result<(), String> {
+        let event: RoleDeleteEvent = serde_json::from_value(data)
+            .map_err(|error| format!("Role delete event could not be decoded: {error}"))?;
+        event
+            .validate()
+            .map_err(|error| format!("Role delete event is invalid: {error}"))?;
+        let nest_id = self.bootstrap.nest_id.clone();
+        let role_id = event.role_id.clone();
+        let store = self.store.clone();
+        store_call(store, move |store| store.delete_role(&nest_id, &role_id)).await?;
+        self.emit_update(ChatUpdate::RoleRemoved {
+            role_id: event.role_id,
+        });
+        Ok(())
+    }
+
+    fn apply_presence_event(&mut self, data: Value) -> Result<(), String> {
+        let event: PresenceUpdateEvent = serde_json::from_value(data)
+            .map_err(|error| format!("Presence event could not be decoded: {error}"))?;
+        event
+            .validate()
+            .map_err(|error| format!("Presence event is invalid: {error}"))?;
+        self.emit_update(ChatUpdate::PresenceChanged {
+            user_id: event.user_id,
+            status: Presence::parse(&event.status),
+        });
+        Ok(())
+    }
+
+    fn apply_typing_event(&mut self, data: Value) -> Result<(), String> {
+        let event: TypingStartEvent = serde_json::from_value(data)
+            .map_err(|error| format!("Typing event could not be decoded: {error}"))?;
+        event
+            .validate()
+            .map_err(|error| format!("Typing event is invalid: {error}"))?;
+        let now = OffsetDateTime::now_utc();
+        if event.is_expired(now) {
+            return Ok(());
+        }
+        let expiry = event
+            .expires_at
+            .parse()
+            .map_err(|_| "Typing event expiry is invalid".to_owned())?;
+        self.typing
+            .apply(&event.channel_id, &event.user_id, expiry, now);
+        if self.active_channel.as_deref() == Some(event.channel_id.as_str()) {
+            self.emit_typing_if_changed(&event.channel_id);
+        }
+        Ok(())
+    }
+
+    fn emit_typing_if_changed(&mut self, channel_id: &str) {
+        let users = self.typing.users(channel_id, OffsetDateTime::now_utc());
+        if self
+            .last_typing
+            .as_ref()
+            .is_some_and(|(last_channel, last_users)| {
+                last_channel == channel_id && last_users == &users
+            })
+        {
+            return;
+        }
+        self.last_typing = Some((channel_id.to_owned(), users.clone()));
+        self.emit_update(ChatUpdate::Typing {
+            channel_id: channel_id.to_owned(),
+            user_ids: users,
+        });
+    }
+
+    fn expire_typing(&mut self) {
+        let now = OffsetDateTime::now_utc();
+        if self.typing.expire(now) {
+            if let Some(channel) = self.active_channel.clone() {
+                self.emit_typing_if_changed(&channel);
+            }
+        }
     }
 
     async fn apply_delete_event(&mut self, data: Value) -> Result<(), String> {
@@ -784,7 +1164,7 @@ impl Worker {
         store_call(store, move |store| store.read_state(&nest_id, &channel)).await
     }
 
-    async fn persist_read(&self, channel_id: &str, message_id: &str) {
+    async fn persist_read(&mut self, channel_id: &str, message_id: &str) {
         let now = now_rfc3339();
         let state = ReadStateRecord {
             last_read_message_id: Some(message_id.to_owned()),
@@ -797,6 +1177,22 @@ impl Worker {
             store.set_read_state(&nest_id, &channel, &state)
         })
         .await;
+        self.clear_unread(channel_id).await;
+    }
+
+    async fn clear_unread(&mut self, channel_id: &str) {
+        let nest_id = self.bootstrap.nest_id.clone();
+        let store = self.store.clone();
+        let channel = channel_id.to_owned();
+        if store_call(store, move |store| store.set_unread(&nest_id, &channel, 0))
+            .await
+            .is_ok()
+        {
+            self.emit_update(ChatUpdate::Unread {
+                channel_id: channel_id.to_owned(),
+                count: 0,
+            });
+        }
     }
 
     async fn mark_read(&mut self, channel_id: &str, message_id: &str) {
@@ -838,6 +1234,10 @@ where
         .await
         .map_err(|error| format!("Cache task failed: {error}"))?
         .map_err(|error| error.to_string())
+}
+
+fn should_increment_unread(active_channel: Option<&str>, channel_id: &str) -> bool {
+    active_channel != Some(channel_id)
 }
 
 fn cached_message(message: &Message) -> Result<CachedMessage, String> {
@@ -897,7 +1297,90 @@ fn channel_record(channel: &Channel) -> ChannelRecord {
     }
 }
 
-fn build_nest(bootstrap: &ChatBootstrap, rooms: &[Room], channels: &[Channel]) -> NestEntry {
+fn member_profile(member: &Member) -> MemberProfile {
+    MemberProfile {
+        user_id: member.user.id.clone(),
+        display_name: member.user.display_name.clone(),
+        nickname: member.nickname.clone(),
+        avatar_url: member.user.avatar_url.clone(),
+        roles: member.roles.clone(),
+        joined_at: member.joined_at.as_str().to_owned(),
+        timeout_until: member
+            .timeout_until
+            .as_ref()
+            .map(|value| value.as_str().to_owned()),
+        is_owner: member.is_owner,
+    }
+}
+
+fn role_info(role: &Role) -> RoleInfo {
+    RoleInfo {
+        id: role.id.clone(),
+        name: role.name.clone(),
+        color: role.color.clone(),
+        position: role.position,
+        hoist: role.hoist,
+        is_default: role.is_default,
+    }
+}
+
+fn member_record(member: &Member) -> Result<MemberRecord, String> {
+    let payload_json = serde_json::to_string(member)
+        .map_err(|error| format!("Member could not be cached: {error}"))?;
+    Ok(MemberRecord {
+        user_id: member.user.id.clone(),
+        joined_at: member.joined_at.as_str().to_owned(),
+        payload_json,
+    })
+}
+
+fn role_record(role: &Role) -> Result<RoleRecord, String> {
+    let payload_json = serde_json::to_string(role)
+        .map_err(|error| format!("Role could not be cached: {error}"))?;
+    Ok(RoleRecord {
+        role_id: role.id.clone(),
+        position: i64::from(role.position),
+        payload_json,
+    })
+}
+
+fn parse_cached_members(records: &[MemberRecord]) -> Result<Vec<MemberProfile>, String> {
+    records
+        .iter()
+        .map(|record| {
+            let member: Member = serde_json::from_str(&record.payload_json)
+                .map_err(|error| format!("cached member is invalid: {error}"))?;
+            member
+                .validate()
+                .map_err(|error| format!("cached member is invalid: {error}"))?;
+            Ok(member_profile(&member))
+        })
+        .collect()
+}
+
+fn parse_cached_roles(records: &[RoleRecord]) -> Result<Vec<RoleInfo>, String> {
+    records
+        .iter()
+        .map(|record| {
+            let role: Role = serde_json::from_str(&record.payload_json)
+                .map_err(|error| format!("cached role is invalid: {error}"))?;
+            role.validate()
+                .map_err(|error| format!("cached role is invalid: {error}"))?;
+            Ok(role_info(&role))
+        })
+        .collect()
+}
+
+fn build_nest(
+    bootstrap: &ChatBootstrap,
+    rooms: &[Room],
+    channels: &[Channel],
+    unread: &[UnreadCount],
+) -> NestEntry {
+    let unread: HashMap<&str, u32> = unread
+        .iter()
+        .map(|entry| (entry.channel_id.as_str(), entry.count))
+        .collect();
     let mut rooms: Vec<Room> = rooms.to_vec();
     rooms.sort_by_key(|room| (room.position, room.id.clone()));
     let room_entries = rooms
@@ -912,14 +1395,13 @@ fn build_nest(bootstrap: &ChatBootstrap, rooms: &[Room], channels: &[Channel]) -
             let channel_entries = room_channels
                 .iter()
                 .map(|channel| {
-                    let entry =
+                    let mut entry =
                         ChannelEntry::new(channel.name.clone(), ChannelKind::parse(&channel.kind))
                             .with_ids(channel.id.clone(), channel.room_id.clone());
                     if let Some(topic) = &channel.topic {
-                        entry.with_topic(topic.clone())
-                    } else {
-                        entry
+                        entry = entry.with_topic(topic.clone());
                     }
+                    entry.with_unread(*unread.get(channel.id.as_str()).unwrap_or(&0))
                 })
                 .collect();
             RoomEntry::with_channels(room.name.clone(), channel_entries).with_id(room.id.clone())
@@ -945,9 +1427,49 @@ fn next_retry(attempts: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use huginn_api::Message;
+    use huginn_api::{Member, Message, Role};
+    use huginn_ui::MembersState;
     use serde_json::json;
     use time::format_description::well_known::Rfc3339;
+
+    const USER_ID: &str = "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const OTHER_USER_ID: &str = "usr_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+    const ROLE_ID: &str = "role_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const CHANNEL_ID: &str = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::parse("2026-12-09T12:00:00.000Z", &Rfc3339).expect("time")
+    }
+
+    fn member_json(nickname: Option<&str>) -> serde_json::Value {
+        json!({
+            "user": {
+                "id": USER_ID,
+                "display_name": "Ada",
+                "avatar_url": null,
+                "created_at": "2026-12-09T12:00:00.000Z"
+            },
+            "nickname": nickname,
+            "joined_at": "2026-12-09T12:00:00.000Z",
+            "roles": [ROLE_ID],
+            "timeout_until": null,
+            "is_owner": false
+        })
+    }
+
+    fn role_json(position: u32) -> serde_json::Value {
+        json!({
+            "id": ROLE_ID,
+            "name": "Moderator",
+            "color": "#3BA55D",
+            "permissions": "1106",
+            "position": position,
+            "hoist": true,
+            "mentionable": true,
+            "is_default": false,
+            "created_at": "2026-12-09T12:00:00.000Z"
+        })
+    }
 
     fn sample_message() -> Message {
         serde_json::from_value(json!({
@@ -985,6 +1507,105 @@ mod tests {
     }
 
     #[test]
+    fn member_and_role_cache_round_trip() {
+        let member: Member = serde_json::from_value(member_json(Some("Ada"))).expect("member");
+        let record = member_record(&member).expect("record");
+        let profiles = parse_cached_members(std::slice::from_ref(&record)).expect("restore");
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].label(), "Ada");
+        assert_eq!(profiles[0].user_id, USER_ID);
+        assert_eq!(profiles[0].roles, vec![ROLE_ID.to_owned()]);
+
+        let role: Role = serde_json::from_value(role_json(10)).expect("role");
+        let record = role_record(&role).expect("record");
+        assert_eq!(record.position, 10);
+        let roles = parse_cached_roles(std::slice::from_ref(&record)).expect("restore");
+        assert_eq!(roles[0].name, "Moderator");
+        assert_eq!(roles[0].color.as_deref(), Some("#3BA55D"));
+    }
+
+    #[test]
+    fn member_events_are_full_replacements_and_keep_order() {
+        let mut state = MembersState::new();
+        let added: Member = serde_json::from_value(member_json(None)).expect("member");
+        state.upsert_member(member_profile(&added));
+        let updated: Member = serde_json::from_value(member_json(Some("Ada L."))).expect("member");
+        state.upsert_member(member_profile(&updated));
+        assert_eq!(state.member_count(), 1);
+        assert_eq!(state.member(USER_ID).expect("member").label(), "Ada L.");
+
+        let remove: MemberRemoveEvent =
+            serde_json::from_value(json!({"user_id": USER_ID})).expect("remove");
+        remove.validate().expect("remove");
+        state.remove_member(&remove.user_id);
+        assert!(!state.has_members());
+    }
+
+    #[test]
+    fn presence_events_are_last_write_wins_and_preserve_unknown_values() {
+        let mut state = MembersState::new();
+        let event: PresenceUpdateEvent =
+            serde_json::from_value(json!({"user_id": USER_ID, "status": "online"}))
+                .expect("presence");
+        event.validate().expect("presence");
+        state.set_presence(event.user_id, Presence::parse(&event.status));
+        let event: PresenceUpdateEvent =
+            serde_json::from_value(json!({"user_id": USER_ID, "status": "offline"}))
+                .expect("presence");
+        state.set_presence(event.user_id, Presence::parse(&event.status));
+        assert_eq!(state.presence(USER_ID), Presence::Offline);
+
+        let event: PresenceUpdateEvent =
+            serde_json::from_value(json!({"user_id": USER_ID, "status": "in_voice"}))
+                .expect("presence");
+        event.validate().expect("unknown status is allowed");
+        state.set_presence(event.user_id, Presence::parse(&event.status));
+        assert_eq!(
+            state.presence(USER_ID),
+            Presence::Unknown("in_voice".to_owned())
+        );
+
+        state.clear_presence();
+        assert_eq!(state.presence(USER_ID), Presence::Offline);
+    }
+
+    #[test]
+    fn typing_state_ignores_stale_events_and_expires() {
+        let mut typing = TypingState::default();
+        assert!(typing.apply(CHANNEL_ID, USER_ID, now() + Duration::seconds(10), now()));
+        assert!(!typing.apply(CHANNEL_ID, USER_ID, now() + Duration::seconds(5), now()));
+        assert!(typing.apply(
+            CHANNEL_ID,
+            OTHER_USER_ID,
+            now() + Duration::seconds(8),
+            now()
+        ));
+        assert_eq!(
+            typing.users(CHANNEL_ID, now()),
+            vec![USER_ID.to_owned(), OTHER_USER_ID.to_owned()]
+        );
+        assert!(typing.expire(now() + Duration::seconds(9)));
+        assert_eq!(
+            typing.users(CHANNEL_ID, now() + Duration::seconds(9)),
+            vec![USER_ID.to_owned()]
+        );
+        assert!(typing.expire(now() + Duration::seconds(11)));
+        assert!(typing
+            .users(CHANNEL_ID, now() + Duration::seconds(11))
+            .is_empty());
+        typing.apply(CHANNEL_ID, USER_ID, now() + Duration::seconds(30), now());
+        typing.clear();
+        assert!(typing.users(CHANNEL_ID, now()).is_empty());
+    }
+
+    #[test]
+    fn unread_increments_only_for_inactive_channels() {
+        assert!(!should_increment_unread(Some(CHANNEL_ID), CHANNEL_ID));
+        assert!(should_increment_unread(Some(CHANNEL_ID), "chn_other"));
+        assert!(should_increment_unread(None, CHANNEL_ID));
+    }
+
+    #[test]
     fn build_nest_orders_rooms_and_channels() {
         let bootstrap = ChatBootstrap {
             client: Arc::new(NestClient::new("https://nest.example.test").expect("client")),
@@ -1018,11 +1639,17 @@ mod tests {
             channel("chn_01ARZ3NDEKTSV4RRFFQ69G5FAW", &rooms[0].id, 1),
             channel("chn_01ARZ3NDEKTSV4RRFFQ69G5FAV", &rooms[1].id, 0),
         ];
-        let nest = build_nest(&bootstrap, &rooms, &channels);
+        let unread = vec![UnreadCount {
+            channel_id: channels[1].id.clone(),
+            count: 3,
+        }];
+        let nest = build_nest(&bootstrap, &rooms, &channels, &unread);
         assert_eq!(nest.id, bootstrap.nest_id);
         assert_eq!(nest.rooms[0].id, rooms[1].id);
         assert_eq!(nest.rooms[0].channels[0].name, "channel-0");
+        assert_eq!(nest.rooms[0].channels[0].unread, 3);
         assert_eq!(nest.rooms[1].channels[0].id, channels[0].id);
+        assert_eq!(nest.rooms[1].channels[0].unread, 0);
     }
 
     #[test]

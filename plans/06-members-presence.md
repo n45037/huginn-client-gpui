@@ -29,7 +29,7 @@ Normative reminders:
 - [x] **Task 3 — Member column, profile card, typing, unread badges.**
   Render the member column from the model: online/offline groups, avatar, nickname-or-display-name, role color, presence dot, and owner badge; empty/loading states stay explicit. Clicking a member opens a presentational profile card (joined date, roles with colors, owner/timeout state, close action). Render a typing indicator above the composer (`X is typing…`, two names, or `Several people are typing…`) driven by unexpired entries. Render per-channel unread badges in the sidebar and clear them on selection. Tests cover rendering, grouping, role colors, profile card open/close, typing labels, and unread badge visibility.
 
-- [ ] **Task 4 — App member orchestration.**
+- [x] **Task 4 — App member orchestration.**
   Extend the chat worker to hydrate members and roles cache-first at `READY`, refetch on `resumed: false` or an empty cache, cache every member/role mutation, apply `member.add/update/remove`, `role.*`, `presence.update`, and `typing.start` before acknowledging the sequence, emit `MembersLoaded`, `PresenceChanged`, `Typing`, and `Unread` updates, expire typing on a short ticker, increment unread only for non-active channels, clear the selected channel on open/mark-read, and reset advisory presence/typing/unread on a full resync. Tests cover event ordering, stale presence, expired typing, unread increment/clear, and member cache reload without a live nest.
 
 - [ ] **Task 5 — Docs and verification.**

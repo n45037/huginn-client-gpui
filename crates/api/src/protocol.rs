@@ -40,8 +40,8 @@ pub use gateway::{
     HelloPayload, IdentifyPayload, ReadyPayload,
 };
 pub use member::{
-    Member, MemberListResponse, MemberRemoveEvent, PresenceUpdateEvent, Role, RoleListResponse,
-    TypingStartEvent,
+    Member, MemberListResponse, MemberRemoveEvent, PresenceUpdateEvent, Role, RoleDeleteEvent,
+    RoleListResponse, TypingStartEvent,
 };
 pub use user::UserSummary;
 pub use well_known::{
