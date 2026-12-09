@@ -33,9 +33,12 @@ jobs:
             clang \
             cmake \
             libasound2-dev \
+            libclang-dev \
             libdbus-1-dev \
             libfontconfig1-dev \
             libfreetype6-dev \
+            libpipewire-0.3-dev \
+            libspa-0.2-dev \
             libssl-dev \
             libvulkan-dev \
             libwayland-dev \

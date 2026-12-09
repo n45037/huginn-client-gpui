@@ -37,6 +37,8 @@ directories = "6"
 ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
 futures-util = "0.3"
 hex = "0.4"
+image = { version = "0.25", default-features = false }
+nokhwa = { version = "0.10", default-features = false, features = ["input-native"] }
 opus = "0.4"
 keyring = { version = "3", features = [
     "apple-native",
@@ -71,7 +73,10 @@ toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
+vp8-decoder = "0.1"
+vp8-encoder = "0.1"
 wiremock = "0.6"
+xcap = "0.9"
 zeroize = { version = "1", features = ["derive"] }
 
 huginn-api = { path = "crates/api" }
