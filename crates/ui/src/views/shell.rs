@@ -52,7 +52,7 @@ use crate::{
         ShellStatus,
     },
     theme::{active_theme, Theme},
-    video::{CameraChoice, ScreenChoice, VideoModel, VideoStatus},
+    video::{CameraChoice, ScreenChoice, VideoFocus, VideoModel, VideoStatus},
     voice::{VoiceModel, VoiceParticipant, VoiceStatus},
 };
 
@@ -687,6 +687,8 @@ impl ShellView {
             self.chat.close_lightbox();
         } else if self.chat.gif().is_open() {
             self.chat.close_gif_picker();
+        } else if self.video.focus().is_some() {
+            self.video.clear_focus();
         } else {
             self.chat.close_reaction_picker();
         }
@@ -1095,6 +1097,24 @@ impl ShellView {
     /// Removes a remote video tile when its track ends.
     pub fn apply_video_track_ended(&mut self, track_id: &str, cx: &mut Context<Self>) {
         self.video.remove_tile(track_id);
+        cx.notify();
+    }
+
+    /// Toggles the large local camera/screen preview.
+    pub fn toggle_local_video_focus(&mut self, cx: &mut Context<Self>) {
+        self.video.toggle_local_focus();
+        cx.notify();
+    }
+
+    /// Toggles the large preview for one remote track.
+    pub fn toggle_remote_video_focus(&mut self, track_id: &str, cx: &mut Context<Self>) {
+        self.video.toggle_tile_focus(track_id);
+        cx.notify();
+    }
+
+    /// Restores the video tile grid.
+    pub fn clear_video_focus(&mut self, cx: &mut Context<Self>) {
+        self.video.clear_focus();
         cx.notify();
     }
 
@@ -4965,6 +4985,32 @@ impl ShellView {
             stage = stage.child(picker);
         }
 
+        if let Some(focus) = self.video.focus() {
+            let this = cx.weak_entity();
+            match focus {
+                VideoFocus::Local => {
+                    if let Some(preview) = self.video.local_preview() {
+                        stage = stage.child(Self::render_video_focus(
+                            this,
+                            "Your preview",
+                            preview.clone(),
+                            theme,
+                        ));
+                    }
+                }
+                VideoFocus::Remote(track_id) => {
+                    if let Some(tile) = self.video.tile(track_id) {
+                        stage = stage.child(Self::render_video_focus(
+                            this,
+                            &tile.display_name,
+                            tile.frame.clone(),
+                            theme,
+                        ));
+                    }
+                }
+            }
+        }
+
         let mut tiles = div()
             .id("huginn-video-tiles")
             .debug_selector(|| "huginn-video-tiles".to_owned())
@@ -4972,23 +5018,115 @@ impl ShellView {
             .flex_wrap()
             .gap_2();
         if let Some(preview) = self.video.local_preview() {
-            tiles = tiles.child(Self::render_video_tile(
-                "huginn-video-preview",
-                "You",
-                preview.clone(),
-                theme,
-            ));
+            let this = cx.weak_entity();
+            let focused = matches!(self.video.focus(), Some(VideoFocus::Local));
+            tiles = tiles.child(
+                div()
+                    .id("huginn-video-preview-click")
+                    .debug_selector(|| "huginn-video-preview-click".to_owned())
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        this.update(cx, |view, cx| view.toggle_local_video_focus(cx))
+                            .ok();
+                    })
+                    .child(Self::render_video_tile(
+                        "huginn-video-preview",
+                        "You",
+                        preview.clone(),
+                        theme,
+                        focused,
+                    )),
+            );
         }
         for tile in self.video.tiles() {
-            tiles = tiles.child(Self::render_video_tile(
-                &format!("huginn-video-tile-{}", tile.track_id),
-                &tile.display_name,
-                tile.frame.clone(),
-                theme,
-            ));
+            let this = cx.weak_entity();
+            let track_id = tile.track_id.clone();
+            let focused = self.video.is_tile_focused(&tile.track_id);
+            tiles = tiles.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "huginn-video-tile-click-{}",
+                        tile.track_id
+                    )))
+                    .debug_selector(|| "huginn-video-tile-click".to_owned())
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        let track_id = track_id.clone();
+                        this.update(cx, |view, cx| view.toggle_remote_video_focus(&track_id, cx))
+                            .ok();
+                    })
+                    .child(Self::render_video_tile(
+                        &format!("huginn-video-tile-{}", tile.track_id),
+                        &tile.display_name,
+                        tile.frame.clone(),
+                        theme,
+                        focused,
+                    )),
+            );
         }
         stage = stage.child(tiles);
         stage
+    }
+
+    fn render_video_focus(
+        this: gpui::WeakEntity<Self>,
+        name: &str,
+        frame: Arc<RenderImage>,
+        theme: &Theme,
+    ) -> impl IntoElement {
+        let close_this = this;
+        div()
+            .id("huginn-video-focus")
+            .debug_selector(|| "huginn-video-focus".to_owned())
+            .flex()
+            .flex_col()
+            .w_full()
+            .rounded_lg()
+            .overflow_hidden()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.rail)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .bg(theme.surface)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(name.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .id("huginn-video-focus-close")
+                            .debug_selector(|| "huginn-video-focus-close".to_owned())
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .child("Restore grid")
+                            .on_click(move |_, _, cx| {
+                                close_this
+                                    .update(cx, |view, cx| view.clear_video_focus(cx))
+                                    .ok();
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(360.0))
+                    .overflow_hidden()
+                    .bg(theme.rail)
+                    .child(img(frame).size_full().object_fit(ObjectFit::Contain)),
+            )
     }
 
     fn render_video_tile(
@@ -4996,6 +5134,7 @@ impl ShellView {
         name: &str,
         frame: Arc<RenderImage>,
         theme: &Theme,
+        focused: bool,
     ) -> impl IntoElement {
         let image = img(frame).w_full().h_full().object_fit(ObjectFit::Cover);
         div()
@@ -5009,6 +5148,8 @@ impl ShellView {
             .w(px(320.0))
             .rounded_md()
             .overflow_hidden()
+            .border_1()
+            .border_color(if focused { theme.accent } else { theme.border })
             .bg(theme.surface)
             .child(
                 div()
@@ -5020,12 +5161,27 @@ impl ShellView {
             )
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
                     .px_2()
                     .py_1()
-                    .text_xs()
-                    .text_color(theme.text)
-                    .truncate()
-                    .child(name.to_owned()),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme.text)
+                            .child(name.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .child("⛶"),
+                    ),
             )
     }
 
@@ -8582,8 +8738,32 @@ mod tests {
         assert!(cx.debug_bounds("huginn-video-status").is_some());
         assert!(cx.debug_bounds("huginn-video-preview").is_some());
         assert!(cx.debug_bounds("huginn-video-tile-video-other-1").is_some());
+        assert!(cx.debug_bounds("huginn-video-focus").is_none());
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.toggle_local_video_focus(cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-video-focus").is_some());
+        assert!(cx.debug_bounds("huginn-video-focus-close").is_some());
+        assert_eq!(
+            view.read_with(cx, |view, _| view.video().focus().cloned()),
+            Some(VideoFocus::Local)
+        );
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.clear_video_focus(cx);
+            view.toggle_remote_video_focus("video-other-1", cx);
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("huginn-video-focus").is_some());
+        assert_eq!(
+            view.read_with(cx, |view, _| view.video().focus().cloned()),
+            Some(VideoFocus::Remote("video-other-1".to_owned()))
+        );
 
         cx.update_window_entity(&view, |view, window, cx| {
+            view.clear_video_focus(cx);
             view.toggle_camera(window, cx);
             view.toggle_screen_share(window, cx);
             view.open_video_picker(cx);

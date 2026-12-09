@@ -53,6 +53,8 @@ No release has been tagged from this tree yet. The release process is in
   toggle, raised selected channels, a right-aligned per-message hover toolbar
   (reaction/edit/delete), clickable message authors that open the profile, and a
   single-box composer.
+- Click a local or remote video tile to open a large stream preview; click it
+  again, use Restore grid, or press Escape to return to the tile grid.
 - Refreshed the interface: deeper layered surfaces, an indigo/violet highlight
   palette, accent-tinted selection states, softer cards and shadows, and larger
   default window bounds.

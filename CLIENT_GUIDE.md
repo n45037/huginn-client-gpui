@@ -943,8 +943,9 @@ replacement per user; a null `channel_id` means the member left. `voice.speaking
 is advisory and rate-limited. Render self mute/deafen, server mute/deafen,
 speaking indicators, participant counts, and per-user volume. Video renders a
 local preview plus one tile per remote track, with a camera toggle, screen-share
-toggle, and source picker. UI state is not authorization; the nest and SFU
-enforce permissions.
+toggle, and source picker. Clicking a local or remote tile can open a larger
+focused view; this is a client-side presentation choice, not a signaling
+change. UI state is not authorization; the nest and SFU enforce permissions.
 
 **Failure handling.** Do not spin on a failed join. Retry `503` with backoff and
 never retry `403`/`404` without a user action. On a fatal signal, gateway close,

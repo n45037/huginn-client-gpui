@@ -96,6 +96,15 @@ impl VideoStatus {
     }
 }
 
+/// The stream shown in the large preview.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VideoFocus {
+    /// The local camera or screen preview.
+    Local,
+    /// One remote track.
+    Remote(String),
+}
+
 /// One decoded remote video tile.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VideoTile {
@@ -128,6 +137,7 @@ pub struct VideoModel {
     screens: Vec<ScreenChoice>,
     local_preview: Option<Arc<RenderImage>>,
     tiles: BTreeMap<String, VideoTile>,
+    focus: Option<VideoFocus>,
     picker_open: bool,
     generation: u64,
 }
@@ -243,7 +253,7 @@ impl VideoModel {
                 VideoStatus::Starting
             };
         } else if !self.screen_enabled {
-            self.local_preview = None;
+            self.clear_local_preview();
             if matches!(self.status, VideoStatus::Starting | VideoStatus::Live) {
                 self.status = VideoStatus::Idle;
             }
@@ -269,7 +279,7 @@ impl VideoModel {
                 VideoStatus::Starting
             };
         } else if !self.camera_enabled {
-            self.local_preview = None;
+            self.clear_local_preview();
             if matches!(self.status, VideoStatus::Starting | VideoStatus::Live) {
                 self.status = VideoStatus::Idle;
             }
@@ -289,9 +299,12 @@ impl VideoModel {
         self.mark_live();
     }
 
-    /// Clears the local preview.
+    /// Clears the local preview and any local focus.
     pub fn clear_local_preview(&mut self) {
         self.local_preview = None;
+        if matches!(self.focus, Some(VideoFocus::Local)) {
+            self.focus = None;
+        }
     }
 
     /// The last local preview frame.
@@ -299,12 +312,45 @@ impl VideoModel {
         self.local_preview.as_ref()
     }
 
+    /// The stream currently shown in the large preview.
+    pub fn focus(&self) -> Option<&VideoFocus> {
+        self.focus.as_ref()
+    }
+
+    /// Whether one remote track is focused.
+    pub fn is_tile_focused(&self, track_id: &str) -> bool {
+        matches!(self.focus, Some(VideoFocus::Remote(ref id)) if id == track_id)
+    }
+
+    /// Focuses the local preview, or clears focus when it is already focused.
+    pub fn toggle_local_focus(&mut self) {
+        if matches!(self.focus, Some(VideoFocus::Local)) {
+            self.focus = None;
+        } else if self.local_preview.is_some() {
+            self.focus = Some(VideoFocus::Local);
+        }
+    }
+
+    /// Focuses one remote tile, or clears focus when it is already focused.
+    pub fn toggle_tile_focus(&mut self, track_id: &str) {
+        if self.is_tile_focused(track_id) {
+            self.focus = None;
+        } else if self.tiles.contains_key(track_id) {
+            self.focus = Some(VideoFocus::Remote(track_id.to_owned()));
+        }
+    }
+
+    /// Restores the tile grid.
+    pub fn clear_focus(&mut self) {
+        self.focus = None;
+    }
+
     /// Records a local failure, stopping both local sources but keeping remote
     /// tiles visible.
     pub fn fail(&mut self, message: impl Into<String>) {
         self.camera_enabled = false;
         self.screen_enabled = false;
-        self.local_preview = None;
+        self.clear_local_preview();
         self.status = VideoStatus::error(message);
     }
 
@@ -312,7 +358,7 @@ impl VideoModel {
     pub fn fail_camera(&mut self, message: impl Into<String>) {
         self.camera_enabled = false;
         if !self.screen_enabled {
-            self.local_preview = None;
+            self.clear_local_preview();
         }
         self.status = VideoStatus::error(message);
     }
@@ -321,7 +367,7 @@ impl VideoModel {
     pub fn fail_screen(&mut self, message: impl Into<String>) {
         self.screen_enabled = false;
         if !self.camera_enabled {
-            self.local_preview = None;
+            self.clear_local_preview();
         }
         self.status = VideoStatus::error(message);
     }
@@ -334,7 +380,7 @@ impl VideoModel {
         self.screen_enabled = self_stream && self.supported;
         if video_changed || stream_changed {
             if !self.is_active() {
-                self.local_preview = None;
+                self.clear_local_preview();
             }
             if self.is_active() {
                 self.status = VideoStatus::Starting;
@@ -370,9 +416,12 @@ impl VideoModel {
         );
     }
 
-    /// Removes one remote tile.
+    /// Removes one remote tile and drops focus when it was the large preview.
     pub fn remove_tile(&mut self, track_id: &str) {
         self.tiles.remove(track_id);
+        if self.is_tile_focused(track_id) {
+            self.focus = None;
+        }
     }
 
     /// Removes every tile for a publisher and returns the removed track IDs.
@@ -385,6 +434,9 @@ impl VideoModel {
             .collect();
         for track_id in &removed {
             self.tiles.remove(track_id);
+        }
+        if matches!(&self.focus, Some(VideoFocus::Remote(id)) if removed.contains(id)) {
+            self.focus = None;
         }
         removed
     }
@@ -436,6 +488,7 @@ impl VideoModel {
         self.screen_enabled = false;
         self.local_preview = None;
         self.tiles.clear();
+        self.focus = None;
         self.picker_open = false;
         self.status = VideoStatus::Idle;
     }
@@ -451,6 +504,7 @@ impl VideoModel {
         self.screens.clear();
         self.local_preview = None;
         self.tiles.clear();
+        self.focus = None;
         self.picker_open = false;
     }
 }
@@ -584,6 +638,30 @@ mod tests {
         assert_eq!(model.tile_count(), 1);
         model.remove_tile("video-a-1");
         assert_eq!(model.tile_count(), 0);
+    }
+
+    #[test]
+    fn large_preview_focus_tracks_local_and_remote_streams() {
+        let mut model = VideoModel::new();
+        model.set_supported(true);
+        devices(&mut model);
+        model.set_camera_enabled(true);
+        model.set_local_preview(image());
+        model.toggle_local_focus();
+        assert_eq!(model.focus(), Some(&VideoFocus::Local));
+        model.toggle_local_focus();
+        assert!(model.focus().is_none());
+
+        model.upsert_tile("video-a-1", "user-a", "User A", 320, 180, image());
+        model.toggle_tile_focus("video-a-1");
+        assert!(model.is_tile_focused("video-a-1"));
+        model.remove_tile("video-a-1");
+        assert!(model.focus().is_none());
+
+        model.set_local_preview(image());
+        model.toggle_local_focus();
+        model.clear_local_preview();
+        assert!(model.focus().is_none());
     }
 
     #[test]

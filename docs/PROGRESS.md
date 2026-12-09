@@ -12,7 +12,7 @@ Updated: 2026-12-09 by OpenCode (C15 interface and nest discovery)
   the rail plus → flock search → join/registration → switch path. After that,
   review the tree and cut `v0.1.0`.
 - **Build/test:** `make check` is green locally on macOS arm64; `cargo test
-  --workspace` reports 499 passed, 0 failed, 1 ignored. `make docs-check` is
+  --workspace` reports 500 passed, 0 failed, 1 ignored. `make docs-check` is
   green with 6 integration tests. CI has still not run C05–C15 on Linux/Windows.
 - **Smoke tests:** the debug binary stayed alive for six seconds with no panic.
   No live nest, flock, gateway, or UI interaction was performed; the join,
@@ -37,6 +37,10 @@ Updated: 2026-12-09 by OpenCode (C15 interface and nest discovery)
   `gpui::http_client::HttpClient`, so picker thumbnails, the selected-GIF chip,
   and animated message embeds load directly from provider CDNs. The client does
   not persist provider media.
+- **Large stream previews.** Clicking any video tile (local camera/screen or a
+  remote track) opens a large focused view with the stream name; clicking again,
+  Restore grid, or Escape returns to the tile grid. Focus clears automatically
+  when the source or track ends.
 - **Add-nest screen.** The previously disabled rail plus opens an in-shell
   screen with URL + invite join, a working flock search (sort, per-flock health,
   partial failures), inline flock add/remove, and result cards with Join
@@ -215,7 +219,7 @@ cargo test -p huginn-client --test docs
 | Reactions | pills, quick picker, REST toggles, gateway events |
 | Links | https-only external open |
 | GIFs | Klipy default, Giphy fallback, picker, direct CDN image loading, animated embeds, autoplay setting |
-| Voice / video | REST lifecycle, `VOICE_SIGNAL`, cpal+Opus, VP8 camera/screen |
+| Voice / video | REST lifecycle, `VOICE_SIGNAL`, cpal+Opus, VP8 camera/screen, click-to-focus large stream preview |
 | Settings | persisted pane; Account, Audio, Video, Server, Appearance, Notifications, GIF, Shortcuts, About |
 | Notifications | native desktop queue + policy, unread title, macOS dock badge |
 | Accessibility | keyboard actions and labels; no GPUI accessibility tree |
@@ -224,6 +228,14 @@ cargo test -p huginn-client --test docs
 | Next work | live review, then `v0.1.0` |
 
 ## Session log
+
+### 2026-12-09 — large stream previews
+- Added `VideoFocus` to the pure video model: local preview or one remote track.
+- Clicking any video tile opens a large focused view; clicking it again,
+  Restore grid, or Escape returns to the grid. Focus clears when a track or the
+  local preview ends.
+- Added model and widget coverage for local and remote focus.
+- `cargo test -p huginn-ui` is green with 167 tests.
 
 ### 2026-12-09 — GIF asset loading fix
 - Reproduced the live `gpui::asset_cache` failures: `Application::new()` installs
