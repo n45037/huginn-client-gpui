@@ -1736,6 +1736,17 @@ impl ShellView {
         true
     }
 
+    /// Opens the profile for a message author and reveals the member column.
+    pub fn open_author_profile(&mut self, user_id: &str, cx: &mut Context<Self>) -> bool {
+        if self.members.member(user_id).is_none() {
+            return false;
+        }
+        self.state.show_members();
+        self.selected_member = Some(user_id.to_owned());
+        cx.notify();
+        true
+    }
+
     /// Closes the member profile card.
     pub fn close_member_profile(&mut self, cx: &mut Context<Self>) {
         if self.selected_member.take().is_some() {
@@ -5357,7 +5368,6 @@ impl ShellView {
         let rows = self.chat.rows();
         let list_state = self.chat_list.clone();
         let this = cx.weak_entity();
-        let channel_id = self.chat.channel_id().unwrap_or_default().to_owned();
         let picker_target = self.chat.reaction_target().map(str::to_owned);
         let list_theme = *theme;
         let gif_autoplay = self.gif_autoplay;
@@ -5370,8 +5380,11 @@ impl ShellView {
             let message = row.message.clone();
             let hover_id = message.id.clone();
             let hover_this = this.clone();
+            let author_id = message.author_id.clone();
+            let author_name = message.author_name.clone();
             let mut row_element = div()
                 .id(SharedString::from(format!("huginn-message-{index}")))
+                .relative()
                 .flex()
                 .items_start()
                 .gap_3()
@@ -5409,14 +5422,34 @@ impl ShellView {
                 .child(div().flex_none().w(px(40.0)).flex().justify_center().when(
                     row.show_header,
                     |column| {
+                        let avatar_this = this.clone();
+                        let avatar_user = author_id.clone();
                         column.child(
-                            Avatar::new(message.author_name.clone()).size(AvatarSize::Medium),
+                            div()
+                                .id(SharedString::from(format!(
+                                    "huginn-author-avatar-{}",
+                                    message.id
+                                )))
+                                .debug_selector(|| "huginn-author-avatar".to_owned())
+                                .cursor_pointer()
+                                .rounded_full()
+                                .on_click(move |_, _, cx| {
+                                    let user_id = avatar_user.clone();
+                                    avatar_this
+                                        .update(cx, |view, cx| {
+                                            view.open_author_profile(&user_id, cx);
+                                        })
+                                        .ok();
+                                })
+                                .child(Avatar::new(author_name.clone()).size(AvatarSize::Medium)),
                         )
                     },
                 ));
 
             let mut body = div().flex_1().min_w_0().flex().flex_col().gap_1();
             if row.show_header {
+                let name_this = this.clone();
+                let name_user = author_id.clone();
                 body = body.child(
                     div()
                         .flex()
@@ -5424,10 +5457,25 @@ impl ShellView {
                         .gap_2()
                         .child(
                             div()
+                                .id(SharedString::from(format!(
+                                    "huginn-author-name-{}",
+                                    message.id
+                                )))
+                                .debug_selector(|| "huginn-author-name".to_owned())
+                                .cursor_pointer()
+                                .hover(|style| style.underline())
                                 .text_sm()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(list_theme.text)
-                                .child(message.author_name.clone()),
+                                .child(author_name.clone())
+                                .on_click(move |_, _, cx| {
+                                    let user_id = name_user.clone();
+                                    name_this
+                                        .update(cx, |view, cx| {
+                                            view.open_author_profile(&user_id, cx);
+                                        })
+                                        .ok();
+                                }),
                         )
                         .child(
                             div()
@@ -5459,17 +5507,11 @@ impl ShellView {
                 ));
             }
             let picker_open = picker_target.as_deref() == Some(message.id.as_str());
-            if !message.reactions.is_empty()
-                || picker_open
-                || message.state == crate::chat::ChatMessageState::Sent
-            {
-                let show_add =
-                    picker_open || hovered_message.as_deref() == Some(message.id.as_str());
+            if !message.reactions.is_empty() || picker_open {
                 body = body.child(Self::render_message_reactions(
                     this.clone(),
                     &message,
                     picker_open,
-                    show_add,
                     &list_theme,
                 ));
             }
@@ -5502,52 +5544,16 @@ impl ShellView {
             }
 
             let message_hovered = hovered_message.as_deref() == Some(message.id.as_str());
-            if row.is_own && message.state == crate::chat::ChatMessageState::Sent && message_hovered
+            if message.state == crate::chat::ChatMessageState::Sent
+                && (message_hovered || picker_open)
             {
-                let message_id = message.id.clone();
-                let edit_id = message_id.clone();
-                let channel_id = channel_id.clone();
-                let delete_channel = channel_id.clone();
-                let edit_this = this.clone();
-                let delete_this = this.clone();
-                body = body.child(
-                    div()
-                        .flex()
-                        .gap_3()
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("huginn-edit-{message_id}")))
-                                .cursor_pointer()
-                                .text_xs()
-                                .text_color(list_theme.text_muted)
-                                .child("Edit")
-                                .on_click(move |_, window, cx| {
-                                    let edit_id = edit_id.clone();
-                                    edit_this
-                                        .update(cx, |view, cx| {
-                                            view.begin_edit(&edit_id, window, cx)
-                                        })
-                                        .ok();
-                                }),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("huginn-delete-{message_id}")))
-                                .cursor_pointer()
-                                .text_xs()
-                                .text_color(list_theme.danger)
-                                .child("Delete")
-                                .on_click(move |_, window, cx| {
-                                    let id = message_id.clone();
-                                    let channel = delete_channel.clone();
-                                    delete_this
-                                        .update(cx, |view, cx| {
-                                            view.delete_from_ui(&id, &channel, window, cx)
-                                        })
-                                        .ok();
-                                }),
-                        ),
-                );
+                row_element = row_element.child(Self::render_message_toolbar(
+                    this.clone(),
+                    &message,
+                    row.is_own,
+                    picker_open,
+                    &list_theme,
+                ));
             }
             row_element = row_element.child(body);
             if row.show_unread {
@@ -5871,11 +5877,131 @@ impl ShellView {
             )
     }
 
+    fn render_message_toolbar(
+        this: gpui::WeakEntity<Self>,
+        message: &ChatMessage,
+        own: bool,
+        picker_open: bool,
+        theme: &Theme,
+    ) -> impl IntoElement {
+        let mut toolbar = div()
+            .id(SharedString::from(format!(
+                "huginn-message-toolbar-{}",
+                message.id
+            )))
+            .debug_selector(|| "huginn-message-toolbar".to_owned())
+            .absolute()
+            .top_0()
+            .right_2()
+            .flex()
+            .items_center()
+            .gap_0p5()
+            .p_0p5()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface)
+            .shadow_sm();
+
+        let reaction_this = this.clone();
+        let reaction_id = message.id.clone();
+        toolbar = toolbar.child(Tooltip::new(
+            "Add reaction",
+            div()
+                .id(SharedString::from(format!(
+                    "huginn-reaction-button-{}",
+                    message.id
+                )))
+                .debug_selector(|| "huginn-reaction-add".to_owned())
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(28.0))
+                .rounded_md()
+                .cursor_pointer()
+                .text_sm()
+                .text_color(if picker_open {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                })
+                .hover(move |style| style.bg(theme.surface_hover))
+                .child("🙂")
+                .on_click(move |_, _, cx| {
+                    reaction_this
+                        .update(cx, |view, cx| {
+                            if view.chat.reaction_target() == Some(reaction_id.as_str()) {
+                                view.chat.close_reaction_picker();
+                            } else {
+                                view.chat.open_reaction_picker(reaction_id.clone());
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+        ));
+
+        if !own {
+            return toolbar;
+        }
+
+        let edit_this = this.clone();
+        let edit_id = message.id.clone();
+        toolbar = toolbar.child(Tooltip::new(
+            "Edit message",
+            div()
+                .id(SharedString::from(format!("huginn-edit-{}", message.id)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(28.0))
+                .rounded_md()
+                .cursor_pointer()
+                .text_sm()
+                .text_color(theme.text_muted)
+                .hover(move |style| style.bg(theme.surface_hover))
+                .child("✎")
+                .on_click(move |_, window, cx| {
+                    let id = edit_id.clone();
+                    edit_this
+                        .update(cx, |view, cx| view.begin_edit(&id, window, cx))
+                        .ok();
+                }),
+        ));
+
+        let delete_this = this;
+        let delete_id = message.id.clone();
+        let delete_channel = message.channel_id.clone();
+        toolbar.child(Tooltip::new(
+            "Delete message",
+            div()
+                .id(SharedString::from(format!("huginn-delete-{}", message.id)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(28.0))
+                .rounded_md()
+                .cursor_pointer()
+                .text_sm()
+                .text_color(theme.danger)
+                .hover(move |style| style.bg(theme.surface_hover))
+                .child("🗑")
+                .on_click(move |_, window, cx| {
+                    let id = delete_id.clone();
+                    let channel = delete_channel.clone();
+                    delete_this
+                        .update(cx, |view, cx| {
+                            view.delete_from_ui(&id, &channel, window, cx)
+                        })
+                        .ok();
+                }),
+        ))
+    }
+
     fn render_message_reactions(
         this: gpui::WeakEntity<Self>,
         message: &ChatMessage,
         picker_open: bool,
-        show_add: bool,
         theme: &Theme,
     ) -> Div {
         let mut row = div().flex().items_center().gap_1().flex_wrap().pt_1();
@@ -5918,36 +6044,6 @@ impl ShellView {
                     }),
             );
         }
-
-        let picker_this = this.clone();
-        let message_id = message.id.clone();
-        row = row.child(
-            div()
-                .id(SharedString::from(format!(
-                    "huginn-reaction-picker-{}",
-                    message.id
-                )))
-                .debug_selector(|| "huginn-reaction-add".to_owned())
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(20.0))
-                .rounded_full()
-                .cursor_pointer()
-                .opacity(if show_add { 1.0 } else { 0.0 })
-                .text_xs()
-                .text_color(theme.text_muted)
-                .hover(move |style| style.opacity(1.0).bg(theme.surface_hover))
-                .child("+")
-                .on_click(move |_, _, cx| {
-                    picker_this
-                        .update(cx, |view, cx| {
-                            view.chat.open_reaction_picker(message_id.clone());
-                            cx.notify();
-                        })
-                        .ok();
-                }),
-        );
 
         if !picker_open {
             return div().flex().child(row);
@@ -7796,6 +7892,59 @@ mod tests {
         redraw(cx);
         // Debug bounds accumulate across frames in GPUI 0.2.2, so the closed
         // card is asserted through state rather than a missing selector.
+    }
+
+    #[gpui::test]
+    fn message_author_name_and_avatar_open_the_profile(cx: &mut gpui::TestAppContext) {
+        let channel = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let user = "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let message_id = "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let (view, cx) = cx.add_window_view(|_, cx| ShellView::new(chat_state(), cx));
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.set_members(vec![member_profile(user, "Ada", &[], false)], cx);
+            view.begin_chat_channel(channel, cx);
+            view.set_chat_history(
+                vec![chat_message(message_id, user, "hello")],
+                false,
+                None,
+                cx,
+            );
+            view.toggle_members(cx);
+        });
+        redraw(cx);
+        assert!(!view.read_with(cx, |view, _| view.state().members_open()));
+
+        let name = cx
+            .debug_bounds("huginn-author-name")
+            .expect("author name bounds");
+        cx.simulate_click(name.center(), gpui::Modifiers::default());
+        redraw(cx);
+        assert!(view.read_with(cx, |view, _| view.state().members_open()));
+        assert_eq!(
+            view.read_with(cx, |view, _| view
+                .selected_member()
+                .map(|member| member.user_id.clone())),
+            Some(user.to_owned())
+        );
+        assert!(cx.debug_bounds("huginn-member-profile").is_some());
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            view.close_member_profile(cx);
+        });
+        redraw(cx);
+        assert!(view.read_with(cx, |view, _| view.selected_member().is_none()));
+
+        let avatar = cx
+            .debug_bounds("huginn-author-avatar")
+            .expect("author avatar bounds");
+        cx.simulate_click(avatar.center(), gpui::Modifiers::default());
+        redraw(cx);
+        assert_eq!(
+            view.read_with(cx, |view, _| view
+                .selected_member()
+                .map(|member| member.user_id.clone())),
+            Some(user.to_owned())
+        );
     }
 
     #[gpui::test]

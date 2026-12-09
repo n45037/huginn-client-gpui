@@ -12,7 +12,7 @@ Updated: 2026-12-09 by OpenCode (C15 interface and nest discovery)
   the rail plus → flock search → join/registration → switch path. After that,
   review the tree and cut `v0.1.0`.
 - **Build/test:** `make check` is green locally on macOS arm64; `cargo test
-  --workspace` reports 496 passed, 0 failed, 1 ignored. `make docs-check` is
+  --workspace` reports 497 passed, 0 failed, 1 ignored. `make docs-check` is
   green with 6 integration tests. CI has still not run C05–C15 on Linux/Windows.
 - **Smoke tests:** the debug binary stayed alive for six seconds with no panic.
   No live nest, flock, gateway, or UI interaction was performed; the join,
@@ -27,8 +27,12 @@ Updated: 2026-12-09 by OpenCode (C15 interface and nest discovery)
   header has an inline create-channel action, category rows have carets, the
   user panel is a Discord-style bottom bar, the channel header has a member
   toggle, selected channels use the raised row treatment, message avatars are
-  32 px, own-message actions are hover-only, and the composer is one raised box
-  with a bare input, GIF action, and send button.
+  32 px, and the composer is one raised box with a bare input, GIF action, and
+  send button. A right-aligned hover toolbar carries the reaction, edit, and
+  delete actions.
+- **Author profiles.** Clicking a message author's avatar or name opens the
+  same profile card as the member list and reveals the member column if it was
+  hidden.
 - **Add-nest screen.** The previously disabled rail plus opens an in-shell
   screen with URL + invite join, a working flock search (sort, per-flock health,
   partial failures), inline flock add/remove, and result cards with Join
@@ -191,7 +195,7 @@ cargo test -p huginn-client --test docs
 | Remembered nests | origin + name persisted; switch re-authenticates and restarts the gateway |
 | Gateway lifecycle | handshake, heartbeat, dispatch order, resume, backoff |
 | SQLite cache | schema v2 plus local settings JSON |
-| Chat UI | virtualized timeline, composer, edit/delete, unread divider |
+| Chat UI | virtualized timeline, composer, right-aligned reaction/edit/delete toolbar, clickable author profiles, unread divider |
 | Room/channel management | Server settings tab: create, rename, delete rooms and channels |
 | Room/channel events | `room.*`/`channel.*` refresh the sidebar, preserving the active timeline |
 | Typing | incoming display plus throttled `POST /channels/{id}/typing` |
@@ -209,6 +213,17 @@ cargo test -p huginn-client --test docs
 | Next work | live review, then `v0.1.0` |
 
 ## Session log
+
+### 2026-12-09 — C15 message hover toolbar and author profiles
+- Moved the reaction add button, edit action, and delete action into a
+  right-aligned hover toolbar on each sent message. Reaction pills and the
+  quick emoji picker stay under the message.
+- Clicking a message author's avatar or name opens their member profile card
+  and reopens the member column when it was hidden.
+- Added widget coverage for the author profile path and model coverage for
+  `ShellState::show_members`.
+- `cargo test -p huginn-ui` is green with 166 tests; the workspace reports 497
+  passed. `make check` and `make docs-check` were rerun at hand-off.
 
 ### 2026-12-09 — C15 interface and nest discovery
 - Moved both themes to a charcoal/blurple Discord-like palette.

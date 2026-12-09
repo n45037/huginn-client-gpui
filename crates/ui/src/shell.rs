@@ -603,6 +603,18 @@ impl ShellState {
         self.members_open
     }
 
+    /// Opens the member column if it was hidden.
+    ///
+    /// Returns whether the preference changed. The column still requires a wide
+    /// window.
+    pub fn show_members(&mut self) -> bool {
+        if self.members_open {
+            return false;
+        }
+        self.members_open = true;
+        true
+    }
+
     /// Replaces the nest list, clamping the selection to valid indexes.
     pub fn set_nests(&mut self, nests: Vec<NestEntry>) -> bool {
         if self.nests == nests {
@@ -819,8 +831,11 @@ mod tests {
 
         assert!(!state.toggle_members());
         assert!(!state.members_visible(wide));
-        assert!(state.toggle_members());
+        assert!(state.show_members());
         assert!(state.members_visible(wide));
+        assert!(!state.show_members());
+        assert!(!state.toggle_members());
+        assert!(!state.members_visible(wide));
     }
 
     #[test]

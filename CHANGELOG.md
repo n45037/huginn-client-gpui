@@ -50,7 +50,8 @@ No release has been tagged from this tree yet. The release process is in
 
 - Refreshed the interface again for C15: charcoal/blurple Discord-like surfaces,
   round server avatars, a cleaner sidebar and user panel, a member toolbar
-  toggle, raised selected channels, hover-only message actions, and a
+  toggle, raised selected channels, a right-aligned per-message hover toolbar
+  (reaction/edit/delete), clickable message authors that open the profile, and a
   single-box composer.
 - Refreshed the interface: deeper layered surfaces, an indigo/violet highlight
   palette, accent-tinted selection states, softer cards and shadows, and larger

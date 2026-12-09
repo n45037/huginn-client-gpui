@@ -430,8 +430,10 @@ Create ADRs in `docs/adr/` for:
   controls, and 1180×760 default window bounds. No wire behavior changed.
 - C15 is complete: the shell uses a Discord-like charcoal/blurple palette with a
   reshaped server rail, cleaner sidebar header/user panel, member toolbar
-  toggle, and single-box composer. The rail plus opens an add-nest screen with
-  URL/invite joins, merged flock search, per-flock health, and inline flock
+  toggle, a right-aligned per-message hover toolbar, clickable message authors
+  that open the profile, and a single-box composer. The rail plus opens an
+  add-nest screen with URL/invite joins, merged flock search, per-flock health,
+  and inline flock
   management. Remembered nests are stored as origin + display name, rendered in
   the rail, and selected by re-authenticating the portable identity; switching
   stops the old gateway before opening a fresh shell. No wire behavior changed.
