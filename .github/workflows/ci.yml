@@ -73,6 +73,9 @@ jobs:
           test -f spec/manifest.json
           test "$(tr -d '\r\n' < SPEC_VERSION)" = "$(tr -d '\r\n' < spec/SPEC_VERSION)"
 
+      - name: Check documentation links, anchors, and versions
+        run: cargo test -p huginn-client --test docs
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 

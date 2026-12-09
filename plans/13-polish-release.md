@@ -22,7 +22,7 @@ Normative reminders:
 - [x] **Task 1 — Complete the client guide.**
   Fill every pending section of `CLIENT_GUIDE.md`: quickstart, system overview and trust boundaries, final REST conventions, permissions/UI-gating status, version negotiation and feature flags, consolidated security requirements, minimum viable client checklist and common mistakes, local nest/flock testing, validated implementation map, glossary, and AI usage guide. Update the status header, remove stale "pending" and chunk-status wording, and keep protocol requirements separate from reference implementation choices. No section may point to a chunk that will never arrive.
 
-- [ ] **Task 2 — Enforce guide integrity in CI.**
+- [x] **Task 2 — Enforce guide integrity in CI.**
   Add a repository-level documentation check, preferably a Rust integration test in `crates/app/tests/docs.rs`, that scans root `*.md`, `docs/**/*.md`, and `plans/*.md` for relative links and anchors, verifies `SPEC_VERSION` against `spec/SPEC_VERSION` and `spec/manifest.json`, requires all 21 `CLIENT_GUIDE.md` sections, and rejects unfinished pending markers. Add a `make docs-check` target and an explicit CI step. Tests cover valid and broken links, anchor slugs, and version mismatch.
 
 - [ ] **Task 3 — Packaging and release workflow.**

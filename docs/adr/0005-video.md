@@ -74,6 +74,6 @@ webview.
 
 - [Media](../../spec/docs/media.md)
 - [Video schema](../../spec/schemas/nest/voice-media-policy.yaml)
-- [Nest video behavior](../../../nest/docs/video.md)
+- [Nest video behavior](https://github.com/n45037/huginn-nest/blob/main/docs/video.md)
 - [Architecture](../architecture.md)
 - [Security](../security.md)

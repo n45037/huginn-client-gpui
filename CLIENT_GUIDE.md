@@ -34,7 +34,7 @@ accept the same wire behavior.
 7. [Gateway lifecycle](#7-gateway-lifecycle-hello-identify-ready-heartbeat-resume-dispatch)
 8. [Local state and cache model](#8-local-state-and-cache-model)
 9. [Text messages, pagination, optimistic sends, edits, deletes](#9-text-messages-pagination-optimistic-sends-edits-deletes)
-10. [Attachments and message embeds](#10-attachments-and-message-embeds)
+10. [Attachments, reactions, and message embeds](#10-attachments-reactions-and-message-embeds)
 11. [GIF provider integration and attribution](#11-gif-provider-integration-and-attribution)
 12. [Voice/video signaling and media pipeline](#12-voicevideo-signaling-and-media-pipeline)
 13. [Permissions and UI gating](#13-permissions-and-ui-gating)
