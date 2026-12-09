@@ -45,6 +45,7 @@ use crate::{
             ChannelListResponse, Message, MessageCreateRequest, MessageListResponse, MessageQuery,
             MessageUpdateRequest, RoomListResponse,
         },
+        member::{MemberListResponse, RoleListResponse},
         well_known::WellKnown,
     },
     validation::{
@@ -317,6 +318,66 @@ impl NestClient {
             }
         }
         Ok(channels)
+    }
+
+    /// Lists every nest member, following cursors.
+    pub async fn list_members(
+        &self,
+        access_token: &str,
+    ) -> Result<Vec<crate::protocol::Member>, ApiError> {
+        let authorization = bearer(access_token)?;
+        let mut members = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..100 {
+            let mut url = self.endpoint("nest/members")?;
+            {
+                let mut query = url.query_pairs_mut();
+                query.append_pair("limit", "100");
+                if let Some(cursor) = &cursor {
+                    query.append_pair("cursor", cursor);
+                }
+            }
+            let page: MemberListResponse = self.get_json_authed(url, &authorization).await?;
+            page.validate()?;
+            members.extend(page.items);
+            match page.page.next {
+                Some(next) if page.page.has_more && Some(&next) != cursor.as_ref() => {
+                    cursor = Some(next);
+                }
+                _ => break,
+            }
+        }
+        Ok(members)
+    }
+
+    /// Lists every nest role, following cursors.
+    pub async fn list_roles(
+        &self,
+        access_token: &str,
+    ) -> Result<Vec<crate::protocol::Role>, ApiError> {
+        let authorization = bearer(access_token)?;
+        let mut roles = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..100 {
+            let mut url = self.endpoint("nest/roles")?;
+            {
+                let mut query = url.query_pairs_mut();
+                query.append_pair("limit", "100");
+                if let Some(cursor) = &cursor {
+                    query.append_pair("cursor", cursor);
+                }
+            }
+            let page: RoleListResponse = self.get_json_authed(url, &authorization).await?;
+            page.validate()?;
+            roles.extend(page.items);
+            match page.page.next {
+                Some(next) if page.page.has_more && Some(&next) != cursor.as_ref() => {
+                    cursor = Some(next);
+                }
+                _ => break,
+            }
+        }
+        Ok(roles)
     }
 
     /// Lists one page of channel messages.
@@ -1107,12 +1168,7 @@ mod tests {
         json!({
             "id": id,
             "channel_id": "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-            "author": {
-                "id": USER_ID,
-                "display_name": "Ada",
-                "avatar_url": null,
-                "created_at": "2026-12-09T12:00:00.000Z"
-            },
+            "author": user_json(),
             "content": content,
             "embeds": [],
             "attachments": [],
@@ -1122,6 +1178,40 @@ mod tests {
             "mention_everyone": false,
             "created_at": "2026-12-09T12:00:00.000Z",
             "edited_at": null
+        })
+    }
+
+    fn user_json() -> Value {
+        json!({
+            "id": USER_ID,
+            "display_name": "Ada",
+            "avatar_url": null,
+            "created_at": "2026-12-09T12:00:00.000Z"
+        })
+    }
+
+    fn member_json(nickname: Option<&str>) -> Value {
+        json!({
+            "user": user_json(),
+            "nickname": nickname,
+            "joined_at": "2026-12-09T12:00:00.000Z",
+            "roles": ["role_01ARZ3NDEKTSV4RRFFQ69G5FAV"],
+            "timeout_until": null,
+            "is_owner": false
+        })
+    }
+
+    fn role_json(id: &str, position: u32) -> Value {
+        json!({
+            "id": id,
+            "name": format!("Role {position}"),
+            "color": "#3BA55D",
+            "permissions": "1106",
+            "position": position,
+            "hoist": true,
+            "mentionable": true,
+            "is_default": false,
+            "created_at": "2026-12-09T12:00:00.000Z"
         })
     }
 
@@ -1183,6 +1273,94 @@ mod tests {
             channels_request.headers["authorization"],
             format!("Bearer {token}")
         );
+    }
+
+    #[tokio::test]
+    async fn member_and_role_lists_follow_cursor_pages() {
+        let server = MockServer::start().await;
+        mock_well_known(&server, &["v1"]).await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/nest/members"))
+            .and(query_param_is_missing("cursor"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "items": [member_json(Some("Ada"))],
+                "page": page_json(Some("member-cursor"), true)
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/nest/members"))
+            .and(query_param("cursor", "member-cursor"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "items": [member_json(None)],
+                "page": page_json(None, false)
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/nest/roles"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "items": [
+                    role_json("role_01ARZ3NDEKTSV4RRFFQ69G5FAV", 10),
+                    role_json("role_01ARZ3NDEKTSV4RRFFQ69G5FAW", 0)
+                ],
+                "page": page_json(None, false)
+            })))
+            .mount(&server)
+            .await;
+
+        let client = NestClient::new(&server.uri()).expect("client");
+        client.discover().await.expect("discover");
+        let token = chat_token();
+        let members = client.list_members(&token).await.expect("members");
+        assert_eq!(members.len(), 2);
+        assert_eq!(members[0].display_label(), "Ada");
+        assert_eq!(members[1].display_label(), "Ada");
+        let roles = client.list_roles(&token).await.expect("roles");
+        assert_eq!(roles.len(), 2);
+        assert_eq!(roles[0].position, 10);
+
+        let requests = server.received_requests().await.expect("requests");
+        let member_request = requests
+            .iter()
+            .find(|request| request.url.path() == "/api/v1/nest/members")
+            .expect("member request");
+        assert_eq!(
+            member_request.headers["authorization"],
+            format!("Bearer {token}")
+        );
+    }
+
+    #[tokio::test]
+    async fn malformed_roles_are_rejected_before_caching() {
+        let server = MockServer::start().await;
+        mock_well_known(&server, &["v1"]).await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/nest/roles"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "items": [{
+                    "id": "role_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                    "name": "Broken",
+                    "color": "green",
+                    "permissions": "0",
+                    "position": 0,
+                    "hoist": false,
+                    "mentionable": false,
+                    "is_default": false,
+                    "created_at": "2026-12-09T12:00:00.000Z"
+                }],
+                "page": page_json(None, false)
+            })))
+            .mount(&server)
+            .await;
+
+        let client = NestClient::new(&server.uri()).expect("client");
+        client.discover().await.expect("discover");
+        let error = client
+            .list_roles(&chat_token())
+            .await
+            .expect_err("invalid role");
+        assert!(matches!(error, ApiError::Decode(_)));
     }
 
     #[tokio::test]

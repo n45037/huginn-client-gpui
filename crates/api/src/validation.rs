@@ -64,6 +64,43 @@ pub fn is_attachment_id(value: &str) -> bool {
     is_entity_id(value, "att_")
 }
 
+/// Whether `value` is a role ID (`role_` plus a Crockford ULID).
+pub fn is_role_id(value: &str) -> bool {
+    is_entity_id(value, "role_")
+}
+
+/// Whether `value` is a role color: `#` followed by six hex digits.
+pub fn is_role_color(value: &str) -> bool {
+    let Some(hex) = value.strip_prefix('#') else {
+        return false;
+    };
+    hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Whether `value` is an unsigned 64-bit permission bitfield in decimal.
+pub fn is_permission_text(value: &str) -> bool {
+    if value.is_empty() || value.len() > 20 {
+        return false;
+    }
+    if value == "0" {
+        return true;
+    }
+    if value.starts_with('0') {
+        return false;
+    }
+    value.bytes().all(|byte| byte.is_ascii_digit()) && value.parse::<u64>().is_ok()
+}
+
+/// Whether `value` matches the open presence-status grammar.
+pub fn is_presence_status(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    (1..=32).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_')
+}
+
 /// Whether `value` is unpadded base64url with exactly `length` characters.
 pub fn is_base64url_len(value: &str, length: usize) -> bool {
     value.len() == length && value.bytes().all(is_base64url_byte)
@@ -272,6 +309,29 @@ mod tests {
         assert!(is_display_name("Ада"));
         assert!(!is_display_name(""));
         assert!(!is_display_name(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn role_colors_permissions_and_presence_are_validated() {
+        assert!(is_role_id("role_01ARZ3NDEKTSV4RRFFQ69G5FAV"));
+        assert!(!is_role_id("usr_01ARZ3NDEKTSV4RRFFQ69G5FAV"));
+        assert!(is_role_color("#3BA55D"));
+        assert!(is_role_color("#aabbcc"));
+        assert!(!is_role_color("3BA55D"));
+        assert!(!is_role_color("#3BA55"));
+        assert!(!is_role_color("#3BA55G"));
+        assert!(is_permission_text("0"));
+        assert!(is_permission_text("1106"));
+        assert!(is_permission_text("18446744073709551615"));
+        assert!(!is_permission_text("01"));
+        assert!(!is_permission_text("18446744073709551616"));
+        assert!(!is_permission_text("-1"));
+        assert!(is_presence_status("online"));
+        assert!(is_presence_status("dnd"));
+        assert!(is_presence_status("in_voice"));
+        assert!(!is_presence_status("Online"));
+        assert!(!is_presence_status(""));
+        assert!(!is_presence_status(&"a".repeat(33)));
     }
 
     #[test]

@@ -24,6 +24,7 @@ pub mod auth;
 pub mod chat;
 pub mod common;
 pub mod gateway;
+pub mod member;
 pub mod user;
 pub mod well_known;
 
@@ -37,6 +38,10 @@ pub use common::Timestamp;
 pub use gateway::{
     DispatchPayload, GatewayClientMessage, GatewayMessage, GatewayToken, HeartbeatPayload,
     HelloPayload, IdentifyPayload, ReadyPayload,
+};
+pub use member::{
+    Member, MemberListResponse, MemberRemoveEvent, PresenceUpdateEvent, Role, RoleListResponse,
+    TypingStartEvent,
 };
 pub use user::UserSummary;
 pub use well_known::{

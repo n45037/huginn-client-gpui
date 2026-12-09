@@ -29,10 +29,11 @@ pub use client::{
 pub use error::ApiError;
 pub use protocol::{
     spec_version, Attachment, Channel, ChannelListResponse, DispatchPayload, GatewayClientMessage,
-    GatewayMessage, GatewayToken, HeartbeatPayload, HelloPayload, IdentifyPayload, Message,
-    MessageCreateRequest, MessageEmbed, MessageListResponse, MessageQuery, MessageUpdateRequest,
-    PageInfo, ReactionSummary, ReadyPayload, RegistrationProfile, Room, RoomListResponse,
-    Timestamp, UserSummary,
+    GatewayMessage, GatewayToken, HeartbeatPayload, HelloPayload, IdentifyPayload, Member,
+    MemberListResponse, MemberRemoveEvent, Message, MessageCreateRequest, MessageEmbed,
+    MessageListResponse, MessageQuery, MessageUpdateRequest, PageInfo, PresenceUpdateEvent,
+    ReactionSummary, ReadyPayload, RegistrationProfile, Role, RoleListResponse, Room,
+    RoomListResponse, Timestamp, TypingStartEvent, UserSummary,
 };
 pub use session::AuthSession;
 pub use version::{
