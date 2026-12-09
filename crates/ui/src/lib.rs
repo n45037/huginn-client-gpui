@@ -22,6 +22,7 @@
 
 pub mod chat;
 pub mod components;
+pub mod members;
 pub mod root;
 pub mod shell;
 pub mod theme;
@@ -41,6 +42,7 @@ pub use components::{
     text_input::{TextBuffer, TextInput},
     tooltip::Tooltip,
 };
+pub use members::{MemberGroup, MemberProfile, MemberRow, MembersState, Presence, RoleInfo};
 pub use root::RootView;
 pub use shell::{
     ChannelEntry, ChannelKind, ConnectionState, NestEntry, RoomEntry, SessionProfile, ShellLayout,

@@ -211,6 +211,8 @@ pub struct ChannelEntry {
     pub kind: ChannelKind,
     /// Optional topic shown in the main-pane header.
     pub topic: Option<String>,
+    /// Advisory unread message count shown beside the channel.
+    pub unread: u32,
 }
 
 impl ChannelEntry {
@@ -222,6 +224,7 @@ impl ChannelEntry {
             name: name.into(),
             kind,
             topic: None,
+            unread: 0,
         }
     }
 
@@ -240,6 +243,12 @@ impl ChannelEntry {
     /// Sets the optional topic.
     pub fn with_topic(mut self, topic: impl Into<String>) -> Self {
         self.topic = Some(topic.into());
+        self
+    }
+
+    /// Sets the advisory unread count.
+    pub fn with_unread(mut self, unread: u32) -> Self {
+        self.unread = unread;
         self
     }
 }
@@ -581,6 +590,22 @@ impl ShellState {
         true
     }
 
+    /// Sets one channel's advisory unread count.
+    pub fn set_channel_unread(&mut self, channel_id: &str, unread: u32) -> bool {
+        let mut changed = false;
+        for nest in &mut self.nests {
+            for room in &mut nest.rooms {
+                for channel in &mut room.channels {
+                    if channel.id == channel_id && channel.unread != unread {
+                        channel.unread = unread;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
     /// Replaces the main-pane status.
     pub fn set_status(&mut self, status: ShellStatus) -> bool {
         if self.status == status {
@@ -800,6 +825,48 @@ mod tests {
         assert!(state.status().is_error());
         assert!(!state.set_status(ShellStatus::error("Nope")));
         assert!(state.set_status(ShellStatus::Ready));
+    }
+
+    #[test]
+    fn channel_unread_counts_update_by_protocol_id() {
+        let mut state = ShellState::with_nests(
+            profile(),
+            vec![NestEntry::with_rooms(
+                "Nest One",
+                vec![RoomEntry::with_channels(
+                    "General",
+                    vec![
+                        ChannelEntry::text("general").with_ids("chn_1", "rm_1"),
+                        ChannelEntry::text("random").with_ids("chn_2", "rm_1"),
+                    ],
+                )],
+            )],
+            ConnectionState::Online,
+        );
+        assert!(state.set_channel_unread("chn_2", 3));
+        assert_eq!(
+            state
+                .selected_nest()
+                .expect("nest")
+                .channels()
+                .nth(1)
+                .expect("channel")
+                .unread,
+            3
+        );
+        assert!(!state.set_channel_unread("chn_2", 3));
+        assert!(!state.set_channel_unread("chn_missing", 9));
+        assert!(state.set_channel_unread("chn_2", 0));
+        assert_eq!(
+            state
+                .selected_nest()
+                .expect("nest")
+                .channels()
+                .nth(1)
+                .expect("channel")
+                .unread,
+            0
+        );
     }
 
     #[test]

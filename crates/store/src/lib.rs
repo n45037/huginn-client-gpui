@@ -55,7 +55,7 @@ pub enum StoreError {
 }
 
 /// Current local schema version.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// A cached nest summary.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,6 +134,37 @@ pub struct ReadStateRecord {
     pub last_read_message_id: Option<String>,
     /// Read fallback timestamp.
     pub last_read_at: Option<String>,
+}
+
+/// A cached nest member: canonical API JSON plus the join order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberRecord {
+    /// User ID with the `usr_` prefix.
+    pub user_id: String,
+    /// Join timestamp, RFC 3339.
+    pub joined_at: String,
+    /// Canonical serialized `Member`.
+    pub payload_json: String,
+}
+
+/// A cached nest role: canonical API JSON plus display order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoleRecord {
+    /// Role ID with the `role_` prefix.
+    pub role_id: String,
+    /// Display position; higher roles first.
+    pub position: i64,
+    /// Canonical serialized `Role`.
+    pub payload_json: String,
+}
+
+/// One channel's advisory unread count.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadCount {
+    /// Channel ID with the `chn_` prefix.
+    pub channel_id: String,
+    /// Unread messages seen since the last read.
+    pub count: u32,
 }
 
 /// A queued outgoing message.
@@ -350,6 +381,208 @@ impl Store {
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(StoreError::Sqlite)
+    }
+
+    /// Replaces all cached members for a nest in one transaction.
+    pub fn replace_members(
+        &self,
+        nest_id: &str,
+        members: &[MemberRecord],
+    ) -> Result<(), StoreError> {
+        let mut connection = self.conn()?;
+        let transaction = connection.transaction()?;
+        transaction.execute("DELETE FROM members WHERE nest_id = ?1", [nest_id])?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO members (nest_id, user_id, joined_at, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for member in members {
+                insert.execute(params![
+                    nest_id,
+                    member.user_id,
+                    member.joined_at,
+                    member.payload_json
+                ])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Inserts or replaces one cached member.
+    pub fn upsert_member(&self, nest_id: &str, member: &MemberRecord) -> Result<(), StoreError> {
+        let connection = self.conn()?;
+        connection.execute(
+            "INSERT INTO members (nest_id, user_id, joined_at, payload_json)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(nest_id, user_id) DO UPDATE SET
+                 joined_at = excluded.joined_at,
+                 payload_json = excluded.payload_json",
+            params![
+                nest_id,
+                member.user_id,
+                member.joined_at,
+                member.payload_json
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Removes one cached member.
+    pub fn delete_member(&self, nest_id: &str, user_id: &str) -> Result<(), StoreError> {
+        let connection = self.conn()?;
+        connection.execute(
+            "DELETE FROM members WHERE nest_id = ?1 AND user_id = ?2",
+            params![nest_id, user_id],
+        )?;
+        Ok(())
+    }
+
+    /// Lists cached members ordered by join time.
+    pub fn members(&self, nest_id: &str) -> Result<Vec<MemberRecord>, StoreError> {
+        let connection = self.conn()?;
+        let mut statement = connection.prepare(
+            "SELECT user_id, joined_at, payload_json FROM members
+             WHERE nest_id = ?1 ORDER BY joined_at, user_id",
+        )?;
+        let rows = statement.query_map([nest_id], |row| {
+            Ok(MemberRecord {
+                user_id: row.get(0)?,
+                joined_at: row.get(1)?,
+                payload_json: row.get(2)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(StoreError::Sqlite)
+    }
+
+    /// Replaces all cached roles for a nest in one transaction.
+    pub fn replace_roles(&self, nest_id: &str, roles: &[RoleRecord]) -> Result<(), StoreError> {
+        let mut connection = self.conn()?;
+        let transaction = connection.transaction()?;
+        transaction.execute("DELETE FROM roles WHERE nest_id = ?1", [nest_id])?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO roles (nest_id, role_id, position, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for role in roles {
+                insert.execute(params![
+                    nest_id,
+                    role.role_id,
+                    role.position,
+                    role.payload_json
+                ])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Inserts or replaces one cached role.
+    pub fn upsert_role(&self, nest_id: &str, role: &RoleRecord) -> Result<(), StoreError> {
+        let connection = self.conn()?;
+        connection.execute(
+            "INSERT INTO roles (nest_id, role_id, position, payload_json)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(nest_id, role_id) DO UPDATE SET
+                 position = excluded.position,
+                 payload_json = excluded.payload_json",
+            params![nest_id, role.role_id, role.position, role.payload_json],
+        )?;
+        Ok(())
+    }
+
+    /// Removes one cached role.
+    pub fn delete_role(&self, nest_id: &str, role_id: &str) -> Result<(), StoreError> {
+        let connection = self.conn()?;
+        connection.execute(
+            "DELETE FROM roles WHERE nest_id = ?1 AND role_id = ?2",
+            params![nest_id, role_id],
+        )?;
+        Ok(())
+    }
+
+    /// Lists cached roles ordered by descending position.
+    pub fn roles(&self, nest_id: &str) -> Result<Vec<RoleRecord>, StoreError> {
+        let connection = self.conn()?;
+        let mut statement = connection.prepare(
+            "SELECT role_id, position, payload_json FROM roles
+             WHERE nest_id = ?1 ORDER BY position DESC, role_id",
+        )?;
+        let rows = statement.query_map([nest_id], |row| {
+            Ok(RoleRecord {
+                role_id: row.get(0)?,
+                position: row.get(1)?,
+                payload_json: row.get(2)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(StoreError::Sqlite)
+    }
+
+    /// Increases a channel's advisory unread count by one.
+    pub fn increment_unread(&self, nest_id: &str, channel_id: &str) -> Result<u32, StoreError> {
+        let connection = self.conn()?;
+        connection.execute(
+            "INSERT INTO unread_counts (nest_id, channel_id, count) VALUES (?1, ?2, 1)
+             ON CONFLICT(nest_id, channel_id) DO UPDATE SET count = count + 1",
+            params![nest_id, channel_id],
+        )?;
+        let count: i64 = connection.query_row(
+            "SELECT count FROM unread_counts WHERE nest_id = ?1 AND channel_id = ?2",
+            params![nest_id, channel_id],
+            |row| row.get(0),
+        )?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
+    /// Sets or clears a channel's advisory unread count.
+    pub fn set_unread(
+        &self,
+        nest_id: &str,
+        channel_id: &str,
+        count: u32,
+    ) -> Result<(), StoreError> {
+        let connection = self.conn()?;
+        if count == 0 {
+            connection.execute(
+                "DELETE FROM unread_counts WHERE nest_id = ?1 AND channel_id = ?2",
+                params![nest_id, channel_id],
+            )?;
+        } else {
+            connection.execute(
+                "INSERT INTO unread_counts (nest_id, channel_id, count) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(nest_id, channel_id) DO UPDATE SET count = excluded.count",
+                params![nest_id, channel_id, count],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Lists advisory unread counts for a nest.
+    pub fn unread_counts(&self, nest_id: &str) -> Result<Vec<UnreadCount>, StoreError> {
+        let connection = self.conn()?;
+        let mut statement = connection.prepare(
+            "SELECT channel_id, count FROM unread_counts
+             WHERE nest_id = ?1 ORDER BY channel_id",
+        )?;
+        let rows = statement.query_map([nest_id], |row| {
+            Ok(UnreadCount {
+                channel_id: row.get(0)?,
+                count: u32::try_from(row.get::<_, i64>(1)?).unwrap_or(u32::MAX),
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(StoreError::Sqlite)
+    }
+
+    /// Clears every advisory unread count after a full resync.
+    pub fn reset_unread(&self, nest_id: &str) -> Result<(), StoreError> {
+        let connection = self.conn()?;
+        connection.execute("DELETE FROM unread_counts WHERE nest_id = ?1", [nest_id])?;
+        Ok(())
     }
 
     /// Inserts or replaces one cached message.
@@ -755,8 +988,9 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         return Err(StoreError::Migration { version });
     }
     let transaction = connection.transaction()?;
-    transaction.execute_batch(
-        "CREATE TABLE IF NOT EXISTS nests (
+    if version < 1 {
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS nests (
              nest_id TEXT PRIMARY KEY,
              url TEXT NOT NULL,
              name TEXT NOT NULL,
@@ -823,7 +1057,36 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
              key TEXT PRIMARY KEY,
              value TEXT NOT NULL
          );",
-    )?;
+        )?;
+    }
+    if version < 2 {
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS members (
+             nest_id TEXT NOT NULL,
+             user_id TEXT NOT NULL,
+             joined_at TEXT NOT NULL,
+             payload_json TEXT NOT NULL,
+             PRIMARY KEY (nest_id, user_id)
+         );
+         CREATE INDEX IF NOT EXISTS members_join_order
+             ON members (nest_id, joined_at, user_id);
+         CREATE TABLE IF NOT EXISTS roles (
+             nest_id TEXT NOT NULL,
+             role_id TEXT NOT NULL,
+             position INTEGER NOT NULL,
+             payload_json TEXT NOT NULL,
+             PRIMARY KEY (nest_id, role_id)
+         );
+         CREATE INDEX IF NOT EXISTS roles_position_order
+             ON roles (nest_id, position DESC, role_id);
+         CREATE TABLE IF NOT EXISTS unread_counts (
+             nest_id TEXT NOT NULL,
+             channel_id TEXT NOT NULL,
+             count INTEGER NOT NULL DEFAULT 0,
+             PRIMARY KEY (nest_id, channel_id)
+         );",
+        )?;
+    }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
     Ok(())
@@ -913,6 +1176,128 @@ mod tests {
             .replace_channels(NEST, &[], &[])
             .expect("clear channels");
         assert!(store.rooms(NEST).expect("rooms").is_empty());
+    }
+
+    #[test]
+    fn v1_cache_migrates_to_v2_and_keeps_messages() {
+        let directory = tempfile::tempdir().expect("temp");
+        let path = directory.path().join("cache.sqlite");
+        {
+            let store = Store::open(&path).expect("v2");
+            store
+                .upsert_message(
+                    NEST,
+                    &message(
+                        "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                        "kept",
+                        "2026-12-09T12:00:00.000Z",
+                    ),
+                )
+                .expect("message");
+        }
+        {
+            let connection = Connection::open(&path).expect("open");
+            connection
+                .execute_batch(
+                    "DROP TABLE members;
+                     DROP TABLE roles;
+                     DROP TABLE unread_counts;
+                     PRAGMA user_version = 1;",
+                )
+                .expect("downgrade");
+        }
+        let store = Store::open(&path).expect("migrate");
+        assert_eq!(store.schema_version().expect("version"), SCHEMA_VERSION);
+        assert_eq!(
+            store
+                .message_count(NEST, "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+                .expect("count"),
+            1
+        );
+        assert!(store.members(NEST).expect("members").is_empty());
+        assert!(store.roles(NEST).expect("roles").is_empty());
+        assert_eq!(
+            store
+                .increment_unread(NEST, "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+                .expect("unread"),
+            1
+        );
+    }
+
+    #[test]
+    fn members_and_roles_round_trip_in_display_order() {
+        let store = store();
+        let member = |user_id: &str, joined_at: &str| MemberRecord {
+            user_id: user_id.to_owned(),
+            joined_at: joined_at.to_owned(),
+            payload_json: format!("{{\"user\":{{\"id\":\"{user_id}\"}}}}"),
+        };
+        let first = member("usr_01ARZ3NDEKTSV4RRFFQ69G5FAV", "2026-12-09T12:01:00.000Z");
+        let second = member("usr_01ARZ3NDEKTSV4RRFFQ69G5FAW", "2026-12-09T12:00:00.000Z");
+        store
+            .replace_members(NEST, &[first.clone(), second.clone()])
+            .expect("members");
+        let members = store.members(NEST).expect("load");
+        assert_eq!(members[0].user_id, second.user_id);
+        assert_eq!(members[1].user_id, first.user_id);
+
+        let mut updated = first.clone();
+        updated.payload_json = "{\"nickname\":\"Ada\"}".to_owned();
+        store.upsert_member(NEST, &updated).expect("update");
+        assert_eq!(
+            store
+                .members(NEST)
+                .expect("load")
+                .into_iter()
+                .find(|member| member.user_id == first.user_id)
+                .expect("member")
+                .payload_json,
+            "{\"nickname\":\"Ada\"}"
+        );
+        store.delete_member(NEST, &second.user_id).expect("delete");
+        assert_eq!(store.members(NEST).expect("load").len(), 1);
+
+        let role = |role_id: &str, position: i64| RoleRecord {
+            role_id: role_id.to_owned(),
+            position,
+            payload_json: format!("{{\"id\":\"{role_id}\",\"position\":{position}}}"),
+        };
+        store
+            .replace_roles(
+                NEST,
+                &[
+                    role("role_01ARZ3NDEKTSV4RRFFQ69G5FAV", 0),
+                    role("role_01ARZ3NDEKTSV4RRFFQ69G5FAW", 10),
+                ],
+            )
+            .expect("roles");
+        let roles = store.roles(NEST).expect("load");
+        assert_eq!(roles[0].role_id, "role_01ARZ3NDEKTSV4RRFFQ69G5FAW");
+        assert_eq!(roles[0].position, 10);
+
+        store
+            .delete_role(NEST, "role_01ARZ3NDEKTSV4RRFFQ69G5FAW")
+            .expect("delete role");
+        assert_eq!(store.roles(NEST).expect("load").len(), 1);
+    }
+
+    #[test]
+    fn unread_counts_increment_and_reset() {
+        let store = store();
+        let channel = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        assert_eq!(store.increment_unread(NEST, channel).expect("one"), 1);
+        assert_eq!(store.increment_unread(NEST, channel).expect("two"), 2);
+        store.set_unread(NEST, channel, 9).expect("set");
+        assert_eq!(
+            store.unread_counts(NEST).expect("load"),
+            vec![UnreadCount {
+                channel_id: channel.to_owned(),
+                count: 9,
+            }]
+        );
+        store.set_unread(NEST, channel, 0).expect("clear");
+        assert!(store.unread_counts(NEST).expect("load").is_empty());
+        store.reset_unread(NEST).expect("reset");
     }
 
     #[test]

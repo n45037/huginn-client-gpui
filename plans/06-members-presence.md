@@ -23,7 +23,7 @@ Normative reminders:
 - [x] **Task 1 — Member and role API.**
   Add `huginn-api` `Member`, `UserSummary` reuse, `Role`, `MemberListResponse`, `RoleListResponse`, and the gateway payload shapes for `member.add`/`member.update`/`member.remove`, `presence.update`, and `typing.start`. Validate IDs, nickname/display-name lengths, timestamps, role colors, positions, and booleans. Add authenticated `list_members` and `list_roles` cursor loops. Tests with `wiremock` cover pagination, bearer auth, malformed members/roles, unknown presence statuses, and expired typing payloads (validation only; expiry is applied by the worker).
 
-- [ ] **Task 2 — Cache schema and shell model.**
+- [x] **Task 2 — Cache schema and shell model.**
   Bump `huginn-store` to schema v2 with versioned migrations and add cached `members`, `roles`, and `unread_counts` tables plus replace/upsert/remove/list and unread increment/clear/read methods. Add a pure `huginn-ui::members` model: roles by ID, members by user ID, presence replacement with unknown-status preservation, five-minute typing expiry helpers, nickname/display-name resolution, highest-role color, and online/offline grouping. Add an unread count to `ChannelEntry` and `ShellState::set_channel_unread`. Tests cover migrations from v1, member/role cache round-trips, event ordering, stale presence, unknown presence, typing expiry, role-color precedence, and unread clamping.
 
 - [ ] **Task 3 — Member column, profile card, typing, unread badges.**
