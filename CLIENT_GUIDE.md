@@ -832,7 +832,10 @@ never a panic or a blank message row.
 requests, response validation, and redacted errors. `huginn-app` reads `[gif]`
 config, starts provider requests on Tokio, and applies them to the shell.
 `huginn-ui` owns the picker state and renders thumbnails and embeds; it performs
-no network I/O.
+no network I/O. The app also installs a reqwest-backed GPUI HTTP client at
+startup so the asset loader can fetch provider previews and animated embeds
+directly. Decoded frames stay in GPUI's in-memory image cache; the client never
+writes provider media to disk or re-hosts it.
 
 ## 12. Voice/video signaling and media pipeline
 

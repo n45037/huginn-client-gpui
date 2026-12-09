@@ -3410,6 +3410,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "directories",
+ "futures-util",
  "gpui",
  "huginn-api",
  "huginn-audio",
@@ -3421,6 +3422,7 @@ dependencies = [
  "huginn-store",
  "huginn-ui",
  "notify-rust",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",

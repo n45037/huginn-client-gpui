@@ -57,6 +57,10 @@ requires clients to support a "don't autoplay external media" setting.
 - Switching providers is configuration-only; the message format is unchanged.
 - No provider media crosses the nest, so nest storage and bandwidth stay
   unaffected by GIF usage.
+- GPUI's asset loader fetches provider previews and animated embeds directly
+  through a reqwest-backed HTTP client installed at app startup. Decoded frames
+  live only in GPUI's in-memory image cache; nothing is written to disk or
+  re-hosted.
 - Provider outages, `401`/`403`, `429`, malformed responses, and removed media
   degrade to a picker error or an image fallback; none can block text chat.
 - A future self-hosted Tenor-compatible provider can be added as another

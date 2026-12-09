@@ -62,6 +62,12 @@ No release has been tagged from this tree yet. The release process is in
   channel header tiles, raised composer, member cards, settings tabs, and
   hover-revealed message actions. Chat text is now 16 px and wraps correctly.
 
+### Fixed
+
+- GPUI now receives a reqwest-backed HTTP client at startup. Remote GIF
+  previews, the selected-GIF chip, and animated message embeds load directly
+  from provider CDNs instead of failing in the asset cache.
+
 ### Security
 
 - Private keys, recovery phrases, and tokens never enter the SQLite cache or

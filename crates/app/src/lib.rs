@@ -31,6 +31,7 @@ pub mod cli;
 pub mod config;
 pub mod crash;
 pub mod gateway;
+pub mod http_client;
 pub mod logging;
 pub mod notifications;
 pub mod onboarding;
@@ -97,15 +98,18 @@ fn run_app() -> anyhow::Result<()> {
     );
 
     let startup = onboarding::prepare(&services, key_store);
+    let http_client = http_client::ReqwestHttpClient::new()?;
 
-    Application::new().run(move |cx: &mut App| {
-        cx.set_global(theme);
-        huginn_ui::bind_shell_keys(cx);
-        if let Err(error) = open_main_window(cx, services, startup) {
-            error!(%error, "failed to open the main window");
-            cx.quit();
-        }
-    });
+    Application::new()
+        .with_http_client(Arc::new(http_client))
+        .run(move |cx: &mut App| {
+            cx.set_global(theme);
+            huginn_ui::bind_shell_keys(cx);
+            if let Err(error) = open_main_window(cx, services, startup) {
+                error!(%error, "failed to open the main window");
+                cx.quit();
+            }
+        });
 
     info!("event loop exited");
     Ok(())

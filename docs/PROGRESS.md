@@ -12,7 +12,7 @@ Updated: 2026-12-09 by OpenCode (C15 interface and nest discovery)
   the rail plus → flock search → join/registration → switch path. After that,
   review the tree and cut `v0.1.0`.
 - **Build/test:** `make check` is green locally on macOS arm64; `cargo test
-  --workspace` reports 497 passed, 0 failed, 1 ignored. `make docs-check` is
+  --workspace` reports 499 passed, 0 failed, 1 ignored. `make docs-check` is
   green with 6 integration tests. CI has still not run C05–C15 on Linux/Windows.
 - **Smoke tests:** the debug binary stayed alive for six seconds with no panic.
   No live nest, flock, gateway, or UI interaction was performed; the join,
@@ -33,6 +33,10 @@ Updated: 2026-12-09 by OpenCode (C15 interface and nest discovery)
 - **Author profiles.** Clicking a message author's avatar or name opens the
   same profile card as the member list and reveals the member column if it was
   hidden.
+- **Remote GIF media.** `run_app` installs a reqwest-backed
+  `gpui::http_client::HttpClient`, so picker thumbnails, the selected-GIF chip,
+  and animated message embeds load directly from provider CDNs. The client does
+  not persist provider media.
 - **Add-nest screen.** The previously disabled rail plus opens an in-shell
   screen with URL + invite join, a working flock search (sort, per-flock health,
   partial failures), inline flock add/remove, and result cards with Join
@@ -100,6 +104,13 @@ Updated: 2026-12-09 by OpenCode (C15 interface and nest discovery)
 
 ### Traps and environment quirks
 
+- **`Application::new()` installs a null HTTP client.** Remote `img()` sources
+  fail in the asset cache unless `run_app` calls `.with_http_client(...)`. Keep
+  the reqwest adapter wired when changing startup; local file images are
+  unaffected.
+- **GIF media is fetched by GPUI, not `huginn-ui`.** The UI only passes validated
+  HTTPS URLs to `img()`. The app installs the HTTP client at startup; do not add
+  a second download path or persist provider bytes.
 - **`nests.known` stores public metadata only.** It is a JSON array of origin +
   display name. Never add tokens or session records to it; sessions stay in the
   secret vault.
@@ -203,7 +214,7 @@ cargo test -p huginn-client --test docs
 | Attachments | uploads with progress/cancel, previews, lightbox, file cards |
 | Reactions | pills, quick picker, REST toggles, gateway events |
 | Links | https-only external open |
-| GIFs | Klipy default, Giphy fallback, picker, embeds, autoplay setting |
+| GIFs | Klipy default, Giphy fallback, picker, direct CDN image loading, animated embeds, autoplay setting |
 | Voice / video | REST lifecycle, `VOICE_SIGNAL`, cpal+Opus, VP8 camera/screen |
 | Settings | persisted pane; Account, Audio, Video, Server, Appearance, Notifications, GIF, Shortcuts, About |
 | Notifications | native desktop queue + policy, unread title, macOS dock badge |
@@ -213,6 +224,18 @@ cargo test -p huginn-client --test docs
 | Next work | live review, then `v0.1.0` |
 
 ## Session log
+
+### 2026-12-09 — GIF asset loading fix
+- Reproduced the live `gpui::asset_cache` failures: `Application::new()` installs
+  a null HTTP client, so every remote `img()` source failed even though the URL
+  was publicly reachable.
+- Added `http_client::ReqwestHttpClient` implementing GPUI's `HttpClient` over
+  the existing reqwest/rustls stack, with 30 s/10 s timeouts, a 32 MiB image cap,
+  HTTPS-only remote media (loopback HTTP in debug), and wiremock tests.
+- Wired the client through `Application::with_http_client` at startup, fixing
+  picker thumbnails, the selected-GIF chip, and animated message embeds. No
+  provider media is persisted or re-hosted.
+- Updated the client guide, ADR 0003, and changelog.
 
 ### 2026-12-09 — C15 message hover toolbar and author profiles
 - Moved the reaction add button, edit action, and delete action into a
