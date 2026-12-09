@@ -86,6 +86,241 @@ pub struct ChatReaction {
     pub me: bool,
 }
 
+/// One message embed.
+///
+/// v1 renders only `gif`; unknown kinds are carried so a full message update
+/// does not lose them accidentally, but the view ignores them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatEmbed {
+    /// Embed type, for example `gif`.
+    pub kind: String,
+    /// Media provider name.
+    pub provider: Option<String>,
+    /// Provider-specific media identifier.
+    pub provider_id: Option<String>,
+    /// HTTPS URL of the full media asset.
+    pub url: String,
+    /// HTTPS URL of a static preview image.
+    pub preview_url: Option<String>,
+    /// Pixel width.
+    pub width: Option<u32>,
+    /// Pixel height.
+    pub height: Option<u32>,
+    /// Accessible title or caption.
+    pub title: Option<String>,
+    /// Provider content rating.
+    pub rating: Option<String>,
+}
+
+impl ChatEmbed {
+    /// Builds a protocol-shaped GIF embed from a validated provider result.
+    pub fn gif(item: &GifItem) -> Self {
+        Self {
+            kind: "gif".to_owned(),
+            provider: Some(item.provider.clone()),
+            provider_id: Some(item.provider_id.clone()),
+            url: item.url.clone(),
+            preview_url: Some(item.preview_url.clone()),
+            width: Some(item.width),
+            height: Some(item.height),
+            title: item.title.clone(),
+            rating: item.rating.clone(),
+        }
+    }
+
+    /// Whether this is a GIF embed.
+    pub fn is_gif(&self) -> bool {
+        self.kind == "gif"
+    }
+
+    /// Whether the full media URL is safe for remote rendering.
+    pub fn has_safe_media(&self) -> bool {
+        is_https_url(&self.url) && self.preview_url.as_deref().is_some_and(is_https_url)
+    }
+
+    /// The provider attribution label, when known.
+    pub fn provider_label(&self) -> Option<&str> {
+        self.provider.as_deref().map(|provider| match provider {
+            "klipy" => "Powered by KLIPY",
+            "giphy" => "Powered by GIPHY",
+            _ => "GIF",
+        })
+    }
+}
+
+/// One validated provider result shown in the picker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GifItem {
+    /// Provider name stored in the embed.
+    pub provider: String,
+    /// Provider-specific media identifier.
+    pub provider_id: String,
+    /// Accessible title or caption.
+    pub title: Option<String>,
+    /// HTTPS URL of the full media asset.
+    pub url: String,
+    /// HTTPS URL of a static preview image.
+    pub preview_url: String,
+    /// Pixel width.
+    pub width: u32,
+    /// Pixel height.
+    pub height: u32,
+    /// Provider content rating.
+    pub rating: Option<String>,
+}
+
+impl GifItem {
+    /// Converts the result to a message embed.
+    pub fn embed(&self) -> ChatEmbed {
+        ChatEmbed::gif(self)
+    }
+}
+
+/// The GIF picker's active feed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GifTab {
+    /// The provider's trending feed.
+    #[default]
+    Trending,
+    /// A keyword search.
+    Search,
+}
+
+/// The GIF picker load state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum GifStatus {
+    /// Nothing has been requested yet.
+    #[default]
+    Idle,
+    /// A provider request is in flight.
+    Loading,
+    /// Results were applied, possibly empty.
+    Ready,
+    /// The provider request failed.
+    Error {
+        /// Safe, user-presentable error text.
+        message: String,
+    },
+}
+
+/// Pure GIF picker state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GifPickerState {
+    open: bool,
+    tab: GifTab,
+    query: String,
+    status: GifStatus,
+    items: Vec<GifItem>,
+    next: Option<String>,
+    attribution: Option<String>,
+    selected: Option<GifItem>,
+}
+
+impl GifPickerState {
+    /// Whether the picker is open.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// The active feed.
+    pub fn tab(&self) -> GifTab {
+        self.tab
+    }
+
+    /// The last submitted query.
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// The current load state.
+    pub fn status(&self) -> &GifStatus {
+        &self.status
+    }
+
+    /// The current result page.
+    pub fn items(&self) -> &[GifItem] {
+        &self.items
+    }
+
+    /// The cursor for the next page.
+    pub fn next(&self) -> Option<&str> {
+        self.next.as_deref()
+    }
+
+    /// The provider attribution shown in the picker.
+    pub fn attribution(&self) -> Option<&str> {
+        self.attribution.as_deref()
+    }
+
+    /// The selected GIF chip.
+    pub fn selected(&self) -> Option<&GifItem> {
+        self.selected.as_ref()
+    }
+
+    /// Opens the picker without clearing a previous selection.
+    pub fn open(&mut self) {
+        self.open = true;
+    }
+
+    /// Closes the picker but keeps the selected GIF.
+    pub fn close(&mut self) {
+        self.open = false;
+    }
+
+    /// Starts a fresh trending or search load.
+    pub fn begin_load(&mut self, tab: GifTab, query: impl Into<String>) {
+        self.open = true;
+        self.tab = tab;
+        self.query = query.into();
+        self.status = GifStatus::Loading;
+        self.items.clear();
+        self.next = None;
+        self.attribution = None;
+    }
+
+    /// Applies one provider page.
+    pub fn apply_results(
+        &mut self,
+        items: Vec<GifItem>,
+        next: Option<String>,
+        attribution: impl Into<String>,
+        append: bool,
+    ) {
+        if append {
+            self.items.extend(items);
+        } else {
+            self.items = items;
+        }
+        self.next = next;
+        self.attribution = Some(attribution.into());
+        self.status = GifStatus::Ready;
+    }
+
+    /// Applies a safe provider error.
+    pub fn fail(&mut self, message: impl Into<String>) {
+        self.status = GifStatus::Error {
+            message: message.into(),
+        };
+        self.next = None;
+    }
+
+    /// Selects a GIF and closes the picker.
+    pub fn select(&mut self, item: GifItem) {
+        self.selected = Some(item);
+        self.open = false;
+    }
+
+    /// Clears the composer GIF chip.
+    pub fn clear_selected(&mut self) {
+        self.selected = None;
+    }
+
+    /// Clears both the selection and the result list.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// Upload state of a composer attachment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UploadState {
@@ -174,6 +409,8 @@ pub struct ChatMessage {
     pub edited_at: Option<String>,
     /// Delivery state.
     pub state: ChatMessageState,
+    /// Embeds rendered under the content.
+    pub embeds: Vec<ChatEmbed>,
     /// Attachments rendered under the content.
     pub attachments: Vec<ChatAttachment>,
     /// Aggregated reactions.
@@ -200,6 +437,7 @@ impl ChatMessage {
             created_at: now_rfc3339(),
             edited_at: None,
             state: ChatMessageState::Pending,
+            embeds: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
         }
@@ -277,6 +515,8 @@ pub struct ChatState {
     uploads: Vec<PendingAttachment>,
     reaction_target: Option<String>,
     lightbox: Option<String>,
+    gif: GifPickerState,
+    revealed_gifs: Vec<String>,
 }
 
 impl ChatState {
@@ -337,6 +577,8 @@ impl ChatState {
         self.uploads.clear();
         self.reaction_target = None;
         self.lightbox = None;
+        self.gif.reset();
+        self.revealed_gifs.clear();
     }
 
     /// Replaces the timeline with the newest page, preserving optimistic rows.
@@ -635,6 +877,83 @@ impl ChatState {
         self.uploads.clear();
     }
 
+    /// The GIF picker state.
+    pub fn gif(&self) -> &GifPickerState {
+        &self.gif
+    }
+
+    /// Opens the GIF picker.
+    pub fn open_gif_picker(&mut self) {
+        self.gif.open();
+    }
+
+    /// Closes the GIF picker without clearing the selection.
+    pub fn close_gif_picker(&mut self) {
+        self.gif.close();
+    }
+
+    /// Starts a trending or search load.
+    pub fn begin_gif_load(&mut self, tab: GifTab, query: impl Into<String>) {
+        self.gif.begin_load(tab, query);
+    }
+
+    /// Applies a provider page.
+    pub fn apply_gif_results(
+        &mut self,
+        items: Vec<GifItem>,
+        next: Option<String>,
+        attribution: impl Into<String>,
+        append: bool,
+    ) {
+        self.gif.apply_results(items, next, attribution, append);
+    }
+
+    /// Applies a provider error.
+    pub fn fail_gif_load(&mut self, message: impl Into<String>) {
+        self.gif.fail(message);
+    }
+
+    /// Selects a GIF for the next message.
+    pub fn select_gif(&mut self, item: GifItem) {
+        self.gif.select(item);
+    }
+
+    /// Clears the composer GIF chip.
+    pub fn clear_selected_gif(&mut self) {
+        self.gif.clear_selected();
+    }
+
+    /// The selected GIF, when one is queued.
+    pub fn selected_gif(&self) -> Option<&GifItem> {
+        self.gif.selected()
+    }
+
+    /// The protocol embed for the selected GIF.
+    pub fn selected_gif_embed(&self) -> Option<ChatEmbed> {
+        self.gif.selected().map(GifItem::embed)
+    }
+
+    /// Whether a message has enough content to send.
+    pub fn can_send(&self, content: &str) -> bool {
+        !content.trim().is_empty()
+            || !self.attachment_ids().is_empty()
+            || self.gif.selected().is_some()
+    }
+
+    /// Whether a GIF embed has been explicitly revealed in a message.
+    pub fn is_gif_revealed(&self, message_id: &str, index: usize) -> bool {
+        let key = gif_reveal_key(message_id, index);
+        self.revealed_gifs.contains(&key)
+    }
+
+    /// Reveals one GIF embed without loading anything by itself.
+    pub fn reveal_gif(&mut self, message_id: &str, index: usize) {
+        let key = gif_reveal_key(message_id, index);
+        if !self.revealed_gifs.contains(&key) {
+            self.revealed_gifs.push(key);
+        }
+    }
+
     /// Adds one to an existing reaction or creates it for the current user.
     pub fn add_reaction(&mut self, message_id: &str, emoji: &str) {
         if let Some(message) = self
@@ -803,6 +1122,26 @@ pub fn new_nonce() -> String {
     format!("{nanos:032x}{counter:016x}")
 }
 
+fn gif_reveal_key(message_id: &str, index: usize) -> String {
+    format!("{message_id}:{index}")
+}
+
+/// Whether a string is an absolute HTTPS URL without credentials or spaces.
+pub fn is_https_url(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("https://") else {
+        return false;
+    };
+    if value.len() > 2048
+        || rest
+            .chars()
+            .any(|value| value.is_control() || value.is_whitespace())
+    {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    !authority.is_empty() && !authority.contains('@')
+}
+
 /// Splits message content into plain text and absolute HTTPS links.
 pub fn split_links(content: &str) -> Vec<MessageSegment> {
     let mut segments = Vec::new();
@@ -864,6 +1203,7 @@ mod tests {
             created_at: created_at.to_owned(),
             edited_at: None,
             state: ChatMessageState::Sent,
+            embeds: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
         }
@@ -1167,5 +1507,99 @@ mod tests {
         assert!((16..=128).contains(&first.len()));
         assert!(first.bytes().all(|byte| (0x20..=0x7e).contains(&byte)));
         assert_ne!(first, second);
+    }
+
+    fn gif_item() -> GifItem {
+        GifItem {
+            provider: "klipy".to_owned(),
+            provider_id: "gif-1".to_owned(),
+            title: Some("Excited".to_owned()),
+            url: "https://static.klipy.test/full.gif".to_owned(),
+            preview_url: "https://static.klipy.test/preview.jpg".to_owned(),
+            width: 320,
+            height: 180,
+            rating: None,
+        }
+    }
+
+    #[test]
+    fn gif_picker_loads_selects_and_clears() {
+        let mut chat = ChatState::new();
+        assert!(!chat.gif().is_open());
+        chat.open_gif_picker();
+        assert!(chat.gif().is_open());
+
+        chat.begin_gif_load(GifTab::Search, "cats");
+        assert_eq!(chat.gif().status(), &GifStatus::Loading);
+        assert_eq!(chat.gif().tab(), GifTab::Search);
+        assert_eq!(chat.gif().query(), "cats");
+
+        chat.apply_gif_results(
+            vec![gif_item()],
+            Some("2".to_owned()),
+            "Powered by KLIPY",
+            false,
+        );
+        assert_eq!(chat.gif().status(), &GifStatus::Ready);
+        assert_eq!(chat.gif().items().len(), 1);
+        assert_eq!(chat.gif().next(), Some("2"));
+        assert_eq!(chat.gif().attribution(), Some("Powered by KLIPY"));
+
+        chat.select_gif(gif_item());
+        assert!(!chat.gif().is_open());
+        assert_eq!(
+            chat.selected_gif().map(|item| item.provider_id.as_str()),
+            Some("gif-1")
+        );
+        assert!(chat.can_send(""));
+        let embed = chat.selected_gif_embed().expect("embed");
+        assert_eq!(embed.kind, "gif");
+        assert_eq!(embed.provider.as_deref(), Some("klipy"));
+        assert!(embed.has_safe_media());
+
+        chat.clear_selected_gif();
+        assert!(chat.selected_gif().is_none());
+        assert!(!chat.can_send(""));
+
+        chat.begin_gif_load(GifTab::Trending, "");
+        chat.fail_gif_load("The GIF provider is unavailable right now.");
+        assert!(matches!(chat.gif().status(), GifStatus::Error { .. }));
+    }
+
+    #[test]
+    fn changing_channels_clears_gif_state() {
+        let mut chat = ChatState::new();
+        chat.select_gif(gif_item());
+        chat.reveal_gif("msg_1", 0);
+        chat.begin_channel("chn_2");
+        assert!(chat.selected_gif().is_none());
+        assert!(!chat.is_gif_revealed("msg_1", 0));
+        assert!(!chat.gif().is_open());
+    }
+
+    #[test]
+    fn gif_reveal_state_is_scoped_to_message_and_index() {
+        let mut chat = ChatState::new();
+        assert!(!chat.is_gif_revealed("msg_1", 0));
+        chat.reveal_gif("msg_1", 0);
+        chat.reveal_gif("msg_1", 0);
+        assert!(chat.is_gif_revealed("msg_1", 0));
+        assert!(!chat.is_gif_revealed("msg_1", 1));
+        assert!(!chat.is_gif_revealed("msg_2", 0));
+    }
+
+    #[test]
+    fn https_media_validation_rejects_unsafe_urls() {
+        assert!(is_https_url("https://static.klipy.test/full.gif"));
+        assert!(!is_https_url("http://static.klipy.test/full.gif"));
+        assert!(!is_https_url(
+            "https://user:pass@static.klipy.test/full.gif"
+        ));
+        assert!(!is_https_url("https://"));
+        assert!(!is_https_url("https://static.klipy.test/a b.gif"));
+        let mut embed = ChatEmbed::gif(&gif_item());
+        assert!(embed.has_safe_media());
+        embed.url = "http://static.klipy.test/full.gif".to_owned();
+        assert!(!embed.has_safe_media());
     }
 }

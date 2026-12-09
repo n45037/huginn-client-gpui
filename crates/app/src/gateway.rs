@@ -331,12 +331,15 @@ fn chat_command(intent: ShellIntent) -> Option<ChatCommand> {
             content,
             nonce,
             attachment_ids,
+            embeds,
         } => Some(ChatCommand::Send {
             channel_id,
             content,
             nonce,
             attachment_ids,
+            embeds: embeds.iter().map(chat::protocol_embed).collect(),
         }),
+        ShellIntent::GifSearch { .. } => None,
         ShellIntent::EditMessage {
             channel_id,
             message_id,
@@ -540,6 +543,7 @@ mod tests {
             created_at: "2026-12-09T12:00:00.000Z".to_owned(),
             edited_at: None,
             state: ChatMessageState::Sent,
+            embeds: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
         }
@@ -614,7 +618,8 @@ mod tests {
                 channel_id: "chn_1".to_owned(),
                 content: "hi".to_owned(),
                 nonce: "nonce-0123456789".to_owned(),
-                attachment_ids: vec!["att_1".to_owned()]
+                attachment_ids: vec!["att_1".to_owned()],
+                embeds: Vec::new(),
             }),
             Some(ChatCommand::Send { .. })
         ));

@@ -30,9 +30,9 @@ pub mod theme;
 pub mod views;
 
 pub use chat::{
-    format_bytes, format_clock, new_nonce, split_links, ChatAttachment, ChatMessage,
-    ChatMessageState, ChatReaction, ChatRow, ChatState, ChatStatus, MessageSegment,
-    PendingAttachment, UploadState,
+    format_bytes, format_clock, is_https_url, new_nonce, split_links, ChatAttachment, ChatEmbed,
+    ChatMessage, ChatMessageState, ChatReaction, ChatRow, ChatState, ChatStatus, GifItem,
+    GifPickerState, GifStatus, GifTab, MessageSegment, PendingAttachment, UploadState,
 };
 pub use components::{
     avatar::{Avatar, AvatarSize},

@@ -31,8 +31,8 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{
     chat::{
-        new_nonce, split_links, ChatAttachment, ChatMessage, ChatState, ChatStatus, MessageSegment,
-        PendingAttachment, UploadState,
+        new_nonce, split_links, ChatAttachment, ChatEmbed, ChatMessage, ChatState, ChatStatus,
+        GifTab, MessageSegment, PendingAttachment, UploadState,
     },
     components::{
         avatar::{Avatar, AvatarSize},
@@ -66,6 +66,17 @@ pub enum ShellIntent {
         nonce: String,
         /// Completed attachment IDs.
         attachment_ids: Vec<String>,
+        /// Message embeds, currently GIFs.
+        embeds: Vec<ChatEmbed>,
+    },
+    /// Search or load trending GIFs from the selected provider.
+    GifSearch {
+        /// Trending or search feed.
+        tab: GifTab,
+        /// Search query; empty for trending.
+        query: String,
+        /// Opaque provider cursor for the next page.
+        cursor: Option<String>,
     },
     /// Edit an existing message.
     EditMessage {
@@ -526,7 +537,8 @@ impl ShellView {
     fn submit_composer(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let content = text.trim().to_owned();
         let attachment_ids = self.chat.attachment_ids();
-        if content.is_empty() && attachment_ids.is_empty() {
+        let selected_gif = self.chat.selected_gif().cloned();
+        if content.is_empty() && attachment_ids.is_empty() && selected_gif.is_none() {
             return false;
         }
         if !self.chat.uploads().is_empty() && !self.chat.uploads_ready() {
@@ -568,6 +580,10 @@ impl ShellView {
             author_name,
             content.clone(),
         );
+        pending.embeds = selected_gif
+            .as_ref()
+            .map(|item| vec![item.embed()])
+            .unwrap_or_default();
         pending.attachments = self
             .chat
             .uploads()
@@ -587,6 +603,7 @@ impl ShellView {
             .collect();
         self.chat.add_pending(pending);
         self.chat.clear_uploads();
+        self.chat.clear_selected_gif();
         self.attachment_note = None;
         self.sync_chat_list(true);
         self.emit(
@@ -595,6 +612,10 @@ impl ShellView {
                 content,
                 nonce,
                 attachment_ids,
+                embeds: selected_gif
+                    .as_ref()
+                    .map(|item| vec![item.embed()])
+                    .unwrap_or_default(),
             },
             window,
             cx,
@@ -857,6 +878,8 @@ impl ShellView {
             return;
         }
         self.chat.begin_edit(message_id);
+        self.chat.close_gif_picker();
+        self.chat.clear_selected_gif();
         self.composer
             .update(cx, |input, cx| input.set_value(message.content, cx));
         self.composer.update(cx, |input, _cx| input.focus(window));
@@ -2696,6 +2719,7 @@ mod tests {
             created_at: "2026-12-09T12:00:00.000Z".to_owned(),
             edited_at: None,
             state: ChatMessageState::Sent,
+            embeds: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
         }

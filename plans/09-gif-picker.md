@@ -22,7 +22,7 @@ Normative reminders:
 - [x] **Task 1 — GIF provider crate.**
   Implement `huginn-gif` with a provider-neutral `GifClient`, `GifRequest` (search/trending, query, limit, cursor), `GifPage`, `GifItem`, typed `GifError`, and HTTPS/field validation. Add a Klipy adapter for the native `GET https://api.klipy.com/api/v1/{app_key}/gifs/{search|trending}` API using `page`/`per_page`/`q`/`content_filter`, parsing `data.data[]`, `file.{hd,md,sm}.{gif,jpg}` and `has_next`, and a Giphy adapter for `GET https://api.giphy.com/v1/gifs/{search|trending}` using `api_key`/`q`/`limit`/`offset`/`rating`, parsing `data[].images` and pagination. Return no provider bytes, only metadata. Tests with `wiremock` cover query construction, response parsing, pagination, missing keys, 401/429/outage mapping, non-HTTPS rejection, and malformed pages.
 
-- [ ] **Task 2 — Embeds and picker model.**
+- [x] **Task 2 — Embeds and picker model.**
   Carry `Vec<ChatEmbed>` on `ChatMessage` and add a pure `GifPickerState` to `ChatState`: open/close, tab (trending/search), query, loading/ready/error/empty status, items, next cursor, provider attribution, selected GIF chip, and per-message "revealed" state for non-autoplay. Add a pure `ChatEmbed::gif` constructor and a `GifItem` view type. Extend `ShellIntent::SendMessage` with embeds and gate sends on content, attachments, or a selected GIF. Tests cover picker transitions, selection/clearing, embed construction, send gating, and reveal state.
 
 - [ ] **Task 3 — GIF picker and embed UI.**

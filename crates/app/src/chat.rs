@@ -30,8 +30,8 @@ use std::{
 
 use huginn_api::{
     Attachment, Channel, GatewayToken, Member, MemberRemoveEvent, Message, MessageCreateRequest,
-    MessageQuery, MessageUpdateRequest, NestClient, PresenceUpdateEvent, ReactionEvent, Role,
-    RoleDeleteEvent, Room, Timestamp, TypingStartEvent,
+    MessageEmbed, MessageQuery, MessageUpdateRequest, NestClient, PresenceUpdateEvent,
+    ReactionEvent, Role, RoleDeleteEvent, Room, Timestamp, TypingStartEvent,
 };
 use huginn_gateway::GatewayHandle;
 use huginn_store::{
@@ -106,6 +106,8 @@ pub enum ChatCommand {
         nonce: String,
         /// Completed attachment IDs.
         attachment_ids: Vec<String>,
+        /// Message embeds, currently GIFs.
+        embeds: Vec<MessageEmbed>,
     },
     /// Edit a message.
     Edit {
@@ -442,8 +444,11 @@ async fn run(
                         content,
                         nonce,
                         attachment_ids,
+                        embeds,
                     }) => {
-                        worker.send(channel_id, content, nonce, attachment_ids).await;
+                        worker
+                            .send(channel_id, content, nonce, attachment_ids, embeds)
+                            .await;
                     }
                     Some(ChatCommand::Edit { channel_id, message_id, content }) => {
                         worker.edit(channel_id, message_id, content).await;
@@ -861,9 +866,11 @@ impl Worker {
         content: String,
         nonce: String,
         attachment_ids: Vec<String>,
+        embeds: Vec<MessageEmbed>,
     ) {
         let mut request = MessageCreateRequest::text(nonce.clone(), content.clone());
         request.attachment_ids = attachment_ids;
+        request.embeds = embeds;
         if let Err(error) = request.validate() {
             self.emit_update(ChatUpdate::Failed {
                 nonce,
@@ -1904,6 +1911,7 @@ fn chat_message(message: &Message) -> ChatMessage {
             .as_ref()
             .map(|value| value.as_str().to_owned()),
         state: huginn_ui::ChatMessageState::Sent,
+        embeds: message.embeds.iter().map(chat_embed).collect(),
         attachments: message.attachments.iter().map(chat_attachment).collect(),
         reactions: message
             .reactions
@@ -1914,6 +1922,35 @@ fn chat_message(message: &Message) -> ChatMessage {
                 me: reaction.me,
             })
             .collect(),
+    }
+}
+
+fn chat_embed(embed: &MessageEmbed) -> huginn_ui::ChatEmbed {
+    huginn_ui::ChatEmbed {
+        kind: embed.kind.clone(),
+        provider: embed.provider.clone(),
+        provider_id: embed.provider_id.clone(),
+        url: embed.url.clone(),
+        preview_url: embed.preview_url.clone(),
+        width: embed.width,
+        height: embed.height,
+        title: embed.title.clone(),
+        rating: embed.rating.clone(),
+    }
+}
+
+/// Converts a validated view embed into the protocol shape.
+pub(crate) fn protocol_embed(embed: &huginn_ui::ChatEmbed) -> MessageEmbed {
+    MessageEmbed {
+        kind: embed.kind.clone(),
+        provider: embed.provider.clone(),
+        provider_id: embed.provider_id.clone(),
+        url: embed.url.clone(),
+        preview_url: embed.preview_url.clone(),
+        width: embed.width,
+        height: embed.height,
+        title: embed.title.clone(),
+        rating: embed.rating.clone(),
     }
 }
 
