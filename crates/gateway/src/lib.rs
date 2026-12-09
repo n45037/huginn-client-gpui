@@ -21,6 +21,7 @@
 //! the app. Protocol frame types live in `huginn-api`.
 
 pub mod backoff;
+pub mod client;
 pub mod close;
 pub mod error;
 pub mod heartbeat;
@@ -28,6 +29,10 @@ pub mod sequence;
 pub mod session;
 
 pub use backoff::{Backoff, ReconnectPolicy};
+pub use client::{
+    start, start_with_session, GatewayConfig, GatewayDispatch, GatewayEvent, GatewayEvents,
+    GatewayHandle, GatewayStatus,
+};
 pub use close::{classify_close, CloseDisposition};
 pub use error::GatewayError;
 pub use heartbeat::HeartbeatWatchdog;

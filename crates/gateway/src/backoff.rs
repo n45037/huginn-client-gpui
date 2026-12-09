@@ -154,7 +154,8 @@ mod tests {
         assert_eq!(backoff.attempt(), 2);
         backoff.reset();
         assert_eq!(backoff.attempt(), 0);
-        assert_eq!(backoff.next_delay(), Duration::from_secs(1));
+        let delay = backoff.next_delay();
+        assert!(delay >= Duration::from_secs(1) && delay <= Duration::from_millis(1200));
     }
 
     #[test]

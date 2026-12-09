@@ -6494,6 +6494,7 @@ dependencies = [
  "rustls-pki-types",
  "sha1 0.11.0",
  "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]

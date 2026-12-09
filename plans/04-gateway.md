@@ -25,7 +25,7 @@ Normative reminders:
 - [x] **Task 2 — Gateway core state.**
   Add `huginn-gateway` errors, a jittered exponential `Backoff`, a sequence gate, a heartbeat watchdog, close-code policy, and an in-memory gateway session store for resume state and last acknowledged sequence. Tests cover backoff growth/cap/jitter bounds, in-order/duplicate/gap sequences, fresh vs resumed READY, watchdog deadlines, every documented close code, and monotonic acknowledgements.
 
-- [ ] **Task 3 — WebSocket connection loop.**
+- [x] **Task 3 — WebSocket connection loop.**
   Add a Tokio connection loop using `tokio-tungstenite` with rustls: connect, wait for `HELLO`, validate the selected version, send `IDENTIFY`, await `READY`, answer heartbeats, forward dispatches, detect liveness timeout, and reconnect with resume. Expose an event channel and a handle for acknowledgements and shutdown. Tests use a loopback fake gateway for handshake, heartbeat acknowledgement, resume after a drop, and terminal authentication failure.
 
 - [ ] **Task 4 — App wiring and shell updates.**
