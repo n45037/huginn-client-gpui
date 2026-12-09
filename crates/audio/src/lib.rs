@@ -16,7 +16,57 @@
 
 //! Audio capture, playback, Opus, and the voice audio pipeline.
 //!
-//! Placeholder crate created by C01. Device handling and encoding land in C10.
+//! Device streams live on a dedicated audio thread. Network and UI work never
+//! block on a device, and no audio buffer is persisted.
 
-/// Marker kept so the crate exposes at least one symbol while it is a skeleton.
-pub const CRATE_READY: bool = true;
+mod codec;
+mod engine;
+
+pub use codec::{
+    downmix, AudioFrame, OpusDecoder, OpusEncoder, PlaybackFrame, CAPTURE_FRAME_SAMPLES,
+    OPUS_SAMPLE_RATE,
+};
+pub use engine::{
+    list_devices, start, AudioCommand, AudioConfig, AudioDeviceInfo, AudioDeviceKind, AudioEvent,
+    AudioHandle,
+};
+
+use thiserror::Error;
+
+/// An audio engine or codec failure.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum AudioError {
+    /// The default audio host could not be queried.
+    #[error("audio host error: {0}")]
+    Host(String),
+    /// No input device is available.
+    #[error("no audio input device is available")]
+    NoInputDevice,
+    /// No output device is available.
+    #[error("no audio output device is available")]
+    NoOutputDevice,
+    /// A configured device ID does not exist.
+    #[error("audio device {0:?} was not found")]
+    DeviceNotFound(String),
+    /// A device configuration could not be queried or built.
+    #[error("audio configuration error: {0}")]
+    Config(String),
+    /// The device does not accept 48 kHz f32 or i16.
+    #[error("audio device does not support 48 kHz f32 or i16 streams")]
+    UnsupportedSampleRate,
+    /// The device uses a sample format this client cannot convert.
+    #[error("audio device uses an unsupported sample format")]
+    UnsupportedSampleFormat,
+    /// A stream could not be built or started.
+    #[error("audio stream error: {0}")]
+    Stream(String),
+    /// The audio thread could not start.
+    #[error("audio thread error: {0}")]
+    Thread(String),
+    /// Opus rejected a frame or parameter.
+    #[error("Opus error: {0}")]
+    Opus(String),
+    /// A PCM frame is empty or has an invalid size.
+    #[error("audio frame is invalid")]
+    InvalidFrame,
+}

@@ -7,7 +7,14 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+huginn-audio.workspace = true
+rand.workspace = true
+rtc.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+webrtc.workspace = true
 
 [lints]
 workspace = true

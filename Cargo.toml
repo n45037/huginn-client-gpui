@@ -28,13 +28,16 @@ gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 
 anyhow = "1"
 argon2 = "0.5"
+async-trait = "0.1"
 base64 = "0.22"
 bip39 = "2"
 chacha20poly1305 = { version = "0.10", features = ["std"] }
+cpal = "0.18"
 directories = "6"
 ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
 futures-util = "0.3"
 hex = "0.4"
+opus = "0.4"
 keyring = { version = "3", features = [
     "apple-native",
     "windows-native",
@@ -43,6 +46,8 @@ keyring = { version = "3", features = [
 ] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 rand = "0.9"
+rtc = "0.21"
+webrtc = "0.21"
 reqwest = { version = "0.12", default-features = false, features = [
     "json",
     "rustls-tls",
@@ -70,6 +75,7 @@ wiremock = "0.6"
 zeroize = { version = "1", features = ["derive"] }
 
 huginn-api = { path = "crates/api" }
+huginn-audio = { path = "crates/audio" }
 huginn-gateway = { path = "crates/gateway" }
 huginn-gif = { path = "crates/gif" }
 huginn-identity = { path = "crates/identity" }

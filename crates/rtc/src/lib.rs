@@ -16,7 +16,30 @@
 
 //! WebRTC peer connection and voice/video signaling.
 //!
-//! Placeholder crate created by C01. Media transport lands in C10 and C11.
+//! One `RtcHandle` owns one PeerConnection per voice session. The app bridges
+//! `VOICE_SIGNAL` frames to it and forwards captured audio from `huginn-audio`.
 
-/// Marker kept so the crate exposes at least one symbol while it is a skeleton.
-pub const CRATE_READY: bool = true;
+mod session;
+
+pub use session::{
+    start, validate_sdp_profile, RtcCandidate, RtcConfig, RtcEvent, RtcHandle, RtcIceServer,
+};
+
+use thiserror::Error;
+
+/// A peer connection failure.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum RtcError {
+    /// The WebRTC runtime is unavailable.
+    #[error("the WebRTC runtime is unavailable")]
+    Runtime,
+    /// The peer connection could not be built.
+    #[error("the peer connection could not be built: {0}")]
+    Build(String),
+    /// SDP was invalid or could not be applied.
+    #[error("the SDP is invalid: {0}")]
+    Sdp(String),
+    /// The configuration was invalid.
+    #[error("the voice peer configuration is invalid: {0}")]
+    InvalidConfig(&'static str),
+}

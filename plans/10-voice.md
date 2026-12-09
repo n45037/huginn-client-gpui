@@ -30,7 +30,7 @@ Normative reminders:
 - [x] **Task 3 — Voice roster model and UI.**
   Add a pure `huginn-ui::voice` state: roster upsert/remove by user, self flags, server mute/deafen, speaking expiry, active channel, join/leave/update intents, and connection/error status. Render voice channel rows with participant counts and speaking rings, a voice panel with self mute/deafen controls, participant rows with mute/deafen icons, and explicit connecting/error/unsupported states. Voice UI is hidden when the effective feature flag is false. Tests cover roster replacement, moves, speaking expiry, self-state changes, feature gating, and rendering.
 
-- [ ] **Task 4 — WebRTC peer and audio pipeline.**
+- [x] **Task 4 — WebRTC peer and audio pipeline.**
   Add `huginn-rtc` with a Tokio-backed `webrtc` 0.21 peer wrapper: ICE server mapping, Opus local track, offer/answer/ICE, server-offer rollback/answer, remote track polling, DTLS/SDP validation hooks, connection state events, and clean shutdown. Add `huginn-audio` with cpal device enumeration/selection, 48 kHz capture and playback conversion, Opus encode/decode, a small PCM jitter buffer, mute/deafen/volume gates, and device-loss handling. Tests cover Opus round trips, SDP/profile validation, state transitions, buffer bounds, and device rescanning where the host permits it; real-device tests may be ignored and recorded.
 
 - [ ] **Task 5 — App orchestration, docs, and verification.**
