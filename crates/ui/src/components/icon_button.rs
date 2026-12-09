@@ -90,11 +90,12 @@ impl RenderOnce for IconButton {
             .flex()
             .items_center()
             .justify_center()
-            .size(px(32.0))
-            .rounded_md()
+            .size(px(34.0))
+            .rounded_lg()
             .border_1()
             .bg(style.background)
-            .text_sm()
+            .text_base()
+            .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(style.text)
             .child(icon);
 

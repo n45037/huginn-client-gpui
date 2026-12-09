@@ -42,6 +42,17 @@ No release has been tagged from this tree yet. The release process is in
 - Documentation integrity checks for links, anchors, the 21 guide sections, and
   the pinned protocol version.
 
+### Changed
+
+- Refreshed the interface: deeper layered surfaces, an indigo/violet highlight
+  palette, accent-tinted selection states, softer cards and shadows, and larger
+  default window bounds.
+- Reworked onboarding around a branded card with a gradient mark, clearer
+  primary/secondary actions, and a version/AGPL footer.
+- Polished the community shell: nest selection rails, sidebar identity header,
+  channel header tiles, raised composer, member cards, settings tabs, and
+  hover-revealed message actions. Chat text is now 16 px and wraps correctly.
+
 ### Security
 
 - Private keys, recovery phrases, and tokens never enter the SQLite cache or

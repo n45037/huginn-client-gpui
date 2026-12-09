@@ -150,14 +150,19 @@ impl RenderOnce for Button {
             .flex()
             .items_center()
             .justify_center()
-            .h(px(32.0))
+            .h(px(34.0))
             .px_3()
-            .rounded_md()
+            .rounded_lg()
             .border_1()
             .bg(style.background)
             .text_sm()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(style.text)
             .child(label);
+
+        if matches!(self.variant, ButtonVariant::Primary | ButtonVariant::Danger) {
+            element = element.shadow_sm();
+        }
 
         element = match style.border {
             Some(border) => element.border_color(border),

@@ -25,13 +25,12 @@
 //! background work and apply the result later through a weak entity.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FontWeight, IntoElement, Render,
-    SharedString, Window,
+    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity,
+    FontWeight, IntoElement, Render, SharedString, Window,
 };
 
 use crate::{
     components::{
-        avatar::{Avatar, AvatarSize},
         badge::{Badge, BadgeTone},
         button::Button,
         text_input::TextInput,
@@ -515,6 +514,16 @@ impl OnboardingView {
         })
     }
 
+    /// A secondary action that should not compete with the primary button.
+    fn quiet_button(
+        label: impl Into<SharedString>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        Self::local_button(label, action, cx)
+            .variant(crate::components::button::ButtonVariant::Secondary)
+    }
+
     fn local_window_button(
         label: impl Into<SharedString>,
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
@@ -716,12 +725,34 @@ impl OnboardingView {
             .flex()
             .items_center()
             .gap_3()
-            .child(Avatar::new("Huginn").size(AvatarSize::Large))
+            .pb_4()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(46.0))
+                    .rounded_lg()
+                    .bg(linear_gradient(
+                        135.0,
+                        linear_color_stop(theme.accent, 0.0),
+                        linear_color_stop(theme.accent_alt, 1.0),
+                    ))
+                    .shadow_sm()
+                    .text_xl()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.accent_text)
+                    .child("H"),
+            )
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap_0p5()
+                    .ml_2()
                     .child(
                         div()
                             .text_2xl()
@@ -734,6 +765,19 @@ impl OnboardingView {
                             .text_color(theme.text_muted)
                             .child("One identity across self-hosted nests."),
                     ),
+            )
+            .child(
+                div()
+                    .ml_auto()
+                    .flex_none()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_full()
+                    .bg(theme.accent_soft)
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.accent)
+                    .child("SELF-HOSTED"),
             )
             .into_any_element()
     }
@@ -776,6 +820,7 @@ impl OnboardingView {
             .child(
                 div()
                     .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text_muted)
                     .child(label.into()),
             )
@@ -786,13 +831,31 @@ impl OnboardingView {
     fn error_banner(&self, theme: &Theme) -> Option<AnyElement> {
         self.error.clone().map(|error| {
             div()
+                .flex()
+                .items_start()
+                .gap_2()
                 .p_3()
-                .rounded_md()
+                .rounded_lg()
                 .border_1()
                 .border_color(theme.danger)
+                .bg(theme.elevated)
                 .text_sm()
                 .text_color(theme.danger)
-                .child(error)
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(18.0))
+                        .rounded_full()
+                        .bg(theme.danger)
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.accent_text)
+                        .child("!"),
+                )
+                .child(div().min_w_0().child(error))
                 .into_any_element()
         })
     }
@@ -816,11 +879,13 @@ impl OnboardingView {
                             .px_2()
                             .py_1()
                             .rounded_md()
-                            .bg(theme.surface_hover)
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.elevated)
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(theme.text_muted)
+                                    .text_color(theme.accent)
                                     .child(format!("{number:02}")),
                             )
                             .child(div().text_sm().child(word.clone()))
@@ -860,7 +925,7 @@ impl OnboardingView {
                             "Generating your identity…",
                             cx,
                         ))
-                        .child(Self::local_button(
+                        .child(Self::quiet_button(
                             "I have a recovery phrase",
                             |view, cx| view.show_recover(cx),
                             cx,
@@ -891,7 +956,7 @@ impl OnboardingView {
                     div()
                         .flex()
                         .gap_2()
-                        .child(Self::local_button(
+                        .child(Self::quiet_button(
                             "Back",
                             |view, cx| view.show_welcome(cx),
                             cx,
@@ -928,7 +993,7 @@ impl OnboardingView {
                         div()
                             .flex()
                             .gap_2()
-                            .child(Self::local_button(
+                            .child(Self::quiet_button(
                                 "Back to phrase",
                                 |view, cx| view.set_phase(OnboardingPhase::ShowPhrase, cx),
                                 cx,
@@ -960,7 +1025,7 @@ impl OnboardingView {
                     div()
                         .flex()
                         .gap_2()
-                        .child(Self::local_button(
+                        .child(Self::quiet_button(
                             "Back",
                             |view, cx| view.show_welcome(cx),
                             cx,
@@ -1055,7 +1120,7 @@ impl OnboardingView {
                             |view, window, cx| view.submit_nest(window, cx),
                             cx,
                         ))
-                        .child(Self::local_button(
+                        .child(Self::quiet_button(
                             "Search public flocks",
                             |view, cx| view.show_discovery(cx),
                             cx,
@@ -1322,7 +1387,7 @@ impl OnboardingView {
                     div()
                         .flex()
                         .gap_2()
-                        .child(Self::local_button(
+                        .child(Self::quiet_button(
                             "Back to direct URL",
                             |view, cx| view.show_add_nest(cx),
                             cx,
@@ -1362,7 +1427,7 @@ impl OnboardingView {
                         div()
                             .flex()
                             .gap_2()
-                            .child(Self::local_button(
+                            .child(Self::quiet_button(
                                 "Use a different nest",
                                 |view, cx| view.show_add_nest(cx),
                                 cx,
@@ -1467,27 +1532,40 @@ impl Render for OnboardingView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme.background)
+            .bg(linear_gradient(
+                160.0,
+                linear_color_stop(theme.background, 0.0),
+                linear_color_stop(theme.rail, 1.0),
+            ))
             .text_color(theme.text)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .w(px(580.0))
+                    .w(px(600.0))
                     .p_8()
-                    .rounded_lg()
+                    .rounded_xl()
                     .border_1()
                     .border_color(theme.border)
                     .bg(theme.surface)
+                    .shadow_lg()
                     .child(self.header(&theme))
                     .child(body)
                     .when_some(error, |card, error| card.child(error))
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .pt_3()
+                            .border_t_1()
+                            .border_color(theme.border)
                             .text_xs()
                             .text_color(theme.text_muted)
-                            .child(format!("Huginn client · protocol {}", self.spec_version)),
+                            .child(format!("Huginn client · protocol {}", self.spec_version))
+                            .child("AGPL-3.0-or-later"),
                     ),
             )
     }

@@ -311,6 +311,7 @@ pub struct ShellView {
     settings: SettingsModel,
     settings_api_key: gpui::Entity<TextInput>,
     selected_member: Option<String>,
+    hovered_message: Option<String>,
     typing: HashMap<String, Vec<String>>,
     attachment_note: Option<SharedString>,
     composer: gpui::Entity<TextInput>,
@@ -363,6 +364,7 @@ impl ShellView {
             ),
             settings_api_key,
             selected_member: None,
+            hovered_message: None,
             typing: HashMap::new(),
             attachment_note: None,
             composer,
@@ -1276,6 +1278,7 @@ impl ShellView {
         self.chat.begin_channel(channel_id);
         self.composer.update(cx, |input, cx| input.clear(cx));
         self.chat_list.reset(0);
+        self.hovered_message = None;
         cx.notify();
     }
 
@@ -2048,27 +2051,27 @@ impl ShellView {
                     .id(SharedString::from(format!("huginn-nest-item-{index}")))
                     .flex()
                     .items_center()
-                    .justify_center()
                     .w_full()
+                    .h(px(52.0))
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .on_click(move |_, window, cx| {
                         this.update(cx, |view, cx| view.select_nest_from_ui(index, window, cx))
                             .ok();
                     })
+                    .child(div().flex_none().w(px(3.0)).h(px(24.0)).rounded_full().bg(
+                        if selected {
+                            theme.accent
+                        } else {
+                            gpui::rgba(0x0000_0000)
+                        },
+                    ))
                     .child(
                         div()
+                            .flex_1()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .p(px(2.0))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(if selected {
-                                theme.accent
-                            } else {
-                                gpui::rgba(0x0000_0000)
-                            })
                             .child(Avatar::new(name).size(AvatarSize::Large)),
                     ),
             );
@@ -2096,27 +2099,36 @@ impl ShellView {
 
         let header = div()
             .flex()
-            .flex_col()
-            .gap_0p5()
+            .items_center()
+            .gap_2()
             .flex_shrink_0()
             .px_3()
             .py_2()
             .border_b_1()
             .border_color(theme.border)
+            .child(Avatar::new(nest_name.clone()).size(AvatarSize::Small))
             .child(
                 div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text)
-                    .truncate()
-                    .child(nest_name),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.text_muted)
-                    .truncate()
-                    .child(profile.versions.clone()),
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .truncate()
+                            .child(nest_name),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .truncate()
+                            .child(profile.versions.clone()),
+                    ),
             );
 
         let mut list = div()
@@ -2208,44 +2220,73 @@ impl ShellView {
         }
 
         let settings_this = cx.weak_entity();
+        let connection = self.state.connection();
+        let connection_color = match connection {
+            ConnectionState::Online => theme.success,
+            ConnectionState::Connecting | ConnectionState::Reconnecting => theme.warning,
+            ConnectionState::Offline => theme.text_muted,
+            ConnectionState::Incompatible => theme.danger,
+        };
         let user_panel = div()
             .id("huginn-user-panel")
             .debug_selector(|| "huginn-user-panel".to_owned())
-            .flex()
-            .items_center()
-            .gap_2()
             .flex_shrink_0()
             .p_2()
             .border_t_1()
             .border_color(theme.border)
-            .child(Avatar::new(profile.user.clone()).size(AvatarSize::Small))
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .p_2()
+                    .rounded_lg()
+                    .bg(theme.elevated)
+                    .child(Avatar::new(profile.user.clone()).size(AvatarSize::Small))
                     .child(
                         div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text)
-                            .truncate()
-                            .child(profile.user.clone()),
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text)
+                                    .truncate()
+                                    .child(profile.user.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .size(px(6.0))
+                                            .rounded_full()
+                                            .bg(connection_color),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.text_muted)
+                                            .truncate()
+                                            .child(connection.label()),
+                                    ),
+                            ),
                     )
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.text_muted)
-                            .child(self.state.connection().label()),
+                        IconButton::new("⚙", "Settings")
+                            .variant(crate::components::button::ButtonVariant::Ghost)
+                            .on_click(move |_, window, cx| {
+                                settings_this
+                                    .update(cx, |view, cx| view.open_settings(window, cx))
+                                    .ok();
+                            }),
                     ),
-            )
-            .child(
-                IconButton::new("⚙", "Settings").on_click(move |_, window, cx| {
-                    settings_this
-                        .update(cx, |view, cx| view.open_settings(window, cx))
-                        .ok();
-                }),
             );
 
         div()
@@ -2471,8 +2512,8 @@ impl ShellView {
             .cursor_pointer()
             .px_2()
             .py_1()
-            .rounded_sm()
-            .when(selected, |row| row.bg(theme.surface_hover))
+            .rounded_md()
+            .when(selected, |row| row.bg(theme.accent_soft))
             .child(
                 div()
                     .w(px(14.0))
@@ -2628,6 +2669,7 @@ impl ShellView {
             .w(px(180.0))
             .flex_shrink_0()
             .p_3()
+            .bg(theme.surface)
             .border_r_1()
             .border_color(theme.border);
         for tab in SettingsTab::ALL {
@@ -2643,11 +2685,13 @@ impl ShellView {
                     .cursor_pointer()
                     .px_3()
                     .py_2()
-                    .rounded_md()
-                    .when(selected, |row| row.bg(theme.surface_hover))
+                    .rounded_lg()
+                    .when(selected, |row| {
+                        row.bg(theme.accent_soft).font_weight(FontWeight::SEMIBOLD)
+                    })
                     .text_sm()
                     .text_color(if selected {
-                        theme.text
+                        theme.accent
                     } else {
                         theme.text_muted
                     })
@@ -3854,18 +3898,50 @@ impl ShellView {
         let list_theme = *theme;
         let gif_autoplay = self.gif_autoplay;
         let revealed_gifs = self.chat.revealed_gifs().to_vec();
+        let hovered_message = self.hovered_message.clone();
         let list_element = list(list_state, move |index, _window, _cx| {
             let Some(row) = rows.get(index).cloned() else {
                 return div().into_any_element();
             };
             let message = row.message.clone();
+            let hover_id = message.id.clone();
+            let hover_this = this.clone();
             let mut row_element = div()
                 .id(SharedString::from(format!("huginn-message-{index}")))
                 .flex()
                 .items_start()
                 .gap_3()
-                .px_4()
+                .w_full()
+                .min_w_0()
+                .mx_2()
+                .px_3()
                 .py_1()
+                .rounded_lg()
+                .hover(move |style| style.bg(list_theme.surface_hover))
+                .on_hover(move |hovered, _, cx| {
+                    let hovered = *hovered;
+                    let hover_id = hover_id.clone();
+                    hover_this
+                        .update(cx, |view, cx| {
+                            let changed = if hovered {
+                                if view.hovered_message.as_deref() != Some(hover_id.as_str()) {
+                                    view.hovered_message = Some(hover_id.clone());
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else if view.hovered_message.as_deref() == Some(hover_id.as_str()) {
+                                view.hovered_message = None;
+                                true
+                            } else {
+                                false
+                            };
+                            if changed {
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                })
                 .child(div().flex_none().w(px(32.0)).flex().justify_center().when(
                     row.show_header,
                     |column| {
@@ -3922,10 +3998,13 @@ impl ShellView {
                 || picker_open
                 || message.state == crate::chat::ChatMessageState::Sent
             {
+                let show_add =
+                    picker_open || hovered_message.as_deref() == Some(message.id.as_str());
                 body = body.child(Self::render_message_reactions(
                     this.clone(),
                     &message,
                     picker_open,
+                    show_add,
                     &list_theme,
                 ));
             }
@@ -4065,11 +4144,18 @@ impl ShellView {
         message: &ChatMessage,
         theme: &Theme,
     ) -> Div {
-        let mut content = div().flex().flex_wrap().text_sm().text_color(theme.text);
+        let mut content = div()
+            .flex()
+            .flex_wrap()
+            .min_w_0()
+            .w_full()
+            .text_base()
+            .line_height(px(22.0))
+            .text_color(theme.text);
         for (index, segment) in split_links(&message.content).into_iter().enumerate() {
             match segment {
                 MessageSegment::Text(text) => {
-                    content = content.child(div().child(text));
+                    content = content.child(div().w_full().min_w_0().child(text));
                 }
                 MessageSegment::Link(url) => {
                     let this = this.clone();
@@ -4081,6 +4167,8 @@ impl ShellView {
                                 message.id
                             )))
                             .debug_selector(|| "huginn-message-link".to_owned())
+                            .w_full()
+                            .min_w_0()
                             .cursor_pointer()
                             .underline()
                             .text_color(theme.accent)
@@ -4320,6 +4408,7 @@ impl ShellView {
         this: gpui::WeakEntity<Self>,
         message: &ChatMessage,
         picker_open: bool,
+        show_add: bool,
         theme: &Theme,
     ) -> Div {
         let mut row = div().flex().items_center().gap_1().flex_wrap().pt_1();
@@ -4372,14 +4461,16 @@ impl ShellView {
                     message.id
                 )))
                 .debug_selector(|| "huginn-reaction-add".to_owned())
-                .cursor_pointer()
-                .px_2()
-                .py_0p5()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(20.0))
                 .rounded_full()
-                .border_1()
-                .border_color(theme.border)
+                .cursor_pointer()
+                .opacity(if show_add { 1.0 } else { 0.0 })
                 .text_xs()
                 .text_color(theme.text_muted)
+                .hover(move |style| style.opacity(1.0).bg(theme.surface_hover))
                 .child("+")
                 .on_click(move |_, _, cx| {
                     picker_this
@@ -4579,8 +4670,11 @@ impl ShellView {
                     .items_center()
                     .gap_2()
                     .p_4()
-                    .rounded_lg()
-                    .bg(theme.surface)
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.elevated)
+                    .shadow_lg()
                     .child(
                         img(path)
                             .max_w(px(720.0))
@@ -4942,11 +5036,12 @@ impl ShellView {
             .debug_selector(|| "huginn-composer".to_owned())
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_2()
             .flex_shrink_0()
             .border_t_1()
             .border_color(theme.border)
-            .p_2();
+            .bg(theme.surface)
+            .p_3();
 
         if editing.is_some() {
             let this = cx.weak_entity();
@@ -5053,16 +5148,22 @@ impl ShellView {
         let mut header = div()
             .flex()
             .items_center()
-            .gap_2()
+            .gap_3()
             .flex_shrink_0()
-            .h(px(48.0))
+            .h(px(56.0))
             .px_4()
             .border_b_1()
             .border_color(theme.border)
             .child(
                 div()
                     .flex_none()
-                    .text_color(theme.text_muted)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.0))
+                    .rounded_md()
+                    .bg(theme.accent_soft)
+                    .text_color(theme.accent)
                     .child(channel.kind.glyph()),
             )
             .child(
@@ -5075,20 +5176,26 @@ impl ShellView {
             );
 
         if let Some(topic) = &channel.topic {
-            header = header.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child(topic.clone()),
-            );
+            header = header
+                .child(div().flex_none().w(px(1.0)).h(px(16.0)).bg(theme.border))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .text_color(theme.text_muted)
+                        .child(topic.clone()),
+                );
         }
 
         header.child(
             div()
                 .ml_auto()
                 .flex_none()
+                .px_2()
+                .py_0p5()
+                .rounded_full()
+                .bg(theme.surface_hover)
                 .text_xs()
                 .text_color(theme.text_muted)
                 .child(room_name),
@@ -5137,8 +5244,20 @@ impl ShellView {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap_2()
+            .gap_3()
             .p_6()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(48.0))
+                    .rounded_full()
+                    .bg(theme.accent_soft)
+                    .text_xl()
+                    .text_color(if danger { theme.danger } else { theme.accent })
+                    .child(if danger { "!" } else { "✦" }),
+            )
             .child(
                 div()
                     .text_lg()
@@ -5177,7 +5296,7 @@ impl ShellView {
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .gap_2()
                     .flex_shrink_0()
                     .px_3()
                     .py_2()
@@ -5192,6 +5311,9 @@ impl ShellView {
                     )
                     .child(
                         div()
+                            .px_1p5()
+                            .rounded_full()
+                            .bg(theme.surface_hover)
                             .text_xs()
                             .text_color(theme.text_muted)
                             .child(self.members.member_count().to_string()),
@@ -5206,12 +5328,15 @@ impl ShellView {
                 .debug_selector(|| "huginn-member-profile".to_owned())
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap_2()
                 .flex_shrink_0()
+                .m_2()
                 .p_3()
-                .border_b_1()
+                .rounded_lg()
+                .border_1()
                 .border_color(theme.border)
-                .bg(theme.surface_hover)
+                .bg(theme.elevated)
+                .shadow_sm()
                 .child(
                     div()
                         .flex()
@@ -5250,9 +5375,10 @@ impl ShellView {
                                 .id("huginn-member-profile-close")
                                 .debug_selector(|| "huginn-member-profile-close".to_owned())
                                 .cursor_pointer()
-                                .text_xs()
+                                .px_1()
+                                .text_base()
                                 .text_color(theme.text_muted)
-                                .child("Close")
+                                .child("×")
                                 .on_click(move |_, _, cx| {
                                     this.update(cx, |view, cx| view.close_member_profile(cx))
                                         .ok();
@@ -5267,10 +5393,18 @@ impl ShellView {
                 );
 
             if member.is_owner {
-                card = card.child(div().child(Badge::new("Owner").tone(BadgeTone::Accent)));
+                card = card.child(
+                    div()
+                        .flex()
+                        .child(Badge::new("Owner").tone(BadgeTone::Accent)),
+                );
             }
             if member.timeout_until.is_some() {
-                card = card.child(div().child(Badge::new("Timed out").tone(BadgeTone::Danger)));
+                card = card.child(
+                    div()
+                        .flex()
+                        .child(Badge::new("Timed out").tone(BadgeTone::Danger)),
+                );
             }
             for role in roles {
                 let color = resolved_role_color(role.color.as_deref(), &theme);

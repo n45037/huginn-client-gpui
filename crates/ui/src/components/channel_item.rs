@@ -104,18 +104,33 @@ impl RenderOnce for ChannelItem {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = active_theme(cx);
         let selected = self.selected;
+        let unread = self.unread > 0;
         let background = if selected {
-            theme.surface_hover
+            theme.accent_soft
         } else {
             gpui::rgba(0x0000_0000)
         };
-        let text = if selected {
+        let text = if selected || unread {
             theme.text
         } else {
             theme.text_muted
         };
+        let glyph_color = if selected {
+            theme.accent
+        } else {
+            theme.text_muted
+        };
+        let bar_color = if selected {
+            theme.accent
+        } else {
+            gpui::rgba(0x0000_0000)
+        };
         let glyph = self.kind.glyph();
-        let hover_background = theme.surface_hover;
+        let hover_background = if selected {
+            theme.accent_soft
+        } else {
+            theme.surface_hover
+        };
         let id = SharedString::from(format!("huginn-channel-item-{}", self.key));
 
         let mut row = div()
@@ -123,21 +138,33 @@ impl RenderOnce for ChannelItem {
             .flex()
             .items_center()
             .gap_2()
-            .h(px(32.0))
-            .px_2()
+            .h(px(34.0))
+            .pl(px(6.0))
+            .pr_2()
             .rounded_md()
             .bg(background)
             .cursor_pointer()
             .text_sm()
             .text_color(text)
+            .when(selected || unread, |row| {
+                row.font_weight(gpui::FontWeight::MEDIUM)
+            })
             .hover(move |style| style.bg(hover_background))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(3.0))
+                    .h(px(16.0))
+                    .rounded_full()
+                    .bg(bar_color),
+            )
             .child(
                 div()
                     .flex_none()
                     .w(px(16.0))
                     .flex()
                     .justify_center()
-                    .text_color(theme.text_muted)
+                    .text_color(glyph_color)
                     .child(glyph),
             )
             .child(div().flex_1().min_w_0().truncate().child(self.name));
@@ -154,6 +181,7 @@ impl RenderOnce for ChannelItem {
                     .bg(theme.accent)
                     .text_color(theme.accent_text)
                     .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_center()
                     .child(self.unread.min(99).to_string()),
             );

@@ -120,10 +120,10 @@ fn open_main_window(
     let view = cx.new(|cx| OnboardingView::new(huginn_api::spec_version(), phase, cx));
     onboarding::start(services, startup, view.clone(), cx);
 
-    let bounds = Bounds::centered(None, size(px(960.0), px(640.0)), cx);
+    let bounds = Bounds::centered(None, size(px(1180.0), px(760.0)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(640.0), px(480.0))),
+        window_min_size: Some(size(px(720.0), px(520.0))),
         titlebar: Some(gpui::TitlebarOptions {
             title: Some("Huginn".into()),
             ..Default::default()

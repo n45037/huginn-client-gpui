@@ -1,38 +1,42 @@
 # PROGRESS.md — Huginn Client
 
-Updated: 2026-12-09 by OpenCode (C13 Polish and release)
+Updated: 2026-12-09 by OpenCode (interface refresh after C13)
 
 ## Hand-off
 
-- **Last session:** 2026-12-09 — completed C13 (guide completion, docs
-  validation, packaging, tag-driven release workflow, CLI version/help, release
-  hardening, ADR 0007, final verification).
-- **Current chunk:** C13 — Polish and release. Status: **complete**.
+- **Last session:** 2026-12-09 — post-C13 interface polish: new palette and
+  layered surfaces, branded onboarding, shell chrome, composer, member cards,
+  settings tabs, wrapping chat text, and hover-revealed reaction actions.
+- **Current chunk:** C13 — Polish and release. Status: **complete**. The
+  interface refresh is a bounded follow-up, not a new chunk.
 - **Next chunk:** none planned. Do not create a C14 file from this hand-off.
-- **Exact next task:** review the final tree and cut `v0.1.0` following
+- **Exact next task:** review the refreshed interface and cut `v0.1.0` following
   [`release.md`](release.md), or plan follow-up work explicitly. No release tag
   or GitHub release was published in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
-  488 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip); doc tests are
+  489 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip); doc tests are
   0. `make docs-check` passes with 6 integration tests. CI has not yet run
   C05–C13 on Linux/Windows; the main cross-platform risks remain `notify-rust`,
-  `objc2`, `xcap`, `nokhwa`, and the new release PowerShell path.
-- **Smoke tests:** `target/debug/huginn-client` stayed alive for six seconds
-  with `HUGINN_KEY_STORE=file` and a temporary data directory; no panic in the
-  log. The packaged `dist/Huginn.app/Contents/MacOS/huginn-client --version`
-  printed `huginn-client 0.1.0` / `huginn-protocol 1.0.0-rc.1`, and
-  `shasum -a 256 -c SHA256SUMS` verified the macOS zip. No live notification,
-  dock badge, screen reader, signing, notarization, or Windows/Linux package was
-  exercised.
-- **Git:** main has the C01–C12 history plus these C13 commits:
-  - `docs: complete the third-party client guide`
-  - `test(docs): validate guide links, anchors, and spec version`
-  - `build: add release profile and platform packaging`
-  - `feat(release): add hardening docs, update policy, and version cli`
-  - `docs: complete C13 polish and release hand-off`
+  `objc2`, `xcap`, `nokhwa`, and the release PowerShell path.
+- **Smoke tests:** the debug client stayed alive on the onboarding screen and
+  was captured with `screencapture`; a temporary local preview window (since
+  deleted) was used to inspect the shell in dark and light modes with messages,
+  members, roles, unread badges, and settings open. No panic was seen. The
+  refreshed UI was not exercised against a live gateway in this session.
+- **Git:** main has the C01–C13 history plus the interface-refresh commit(s)
+  from this session. No release tag was cut.
 
 ### What works
 
+- **Interface refresh (post-C13).** The theme now has layered depth and an
+  indigo/violet accent with `elevated`, `accent_alt`, and `accent_soft` tokens.
+  Onboarding is a branded 600 px card with a gradient mark, primary/secondary
+  action hierarchy, and version/AGPL footer. The shell refresh covers the nest
+  rail accent bar, sidebar identity header and user card, channel-header glyph
+  tile, raised composer, member/profile cards, settings tabs, empty-state
+  ornaments, and a 1180×760 default window. Chat text is 16 px, wraps correctly,
+  and reaction-add controls appear only on message hover. Both palettes pass the
+  existing WCAG contrast tests.
 - **C13 guide and checks.** `CLIENT_GUIDE.md` is complete for the pinned
   `1.0.0-rc.1` snapshot: all 21 sections are filled, including quickstart,
   system/trust boundaries, REST, permissions, version negotiation, security,
@@ -85,6 +89,13 @@ Updated: 2026-12-09 by OpenCode (C13 Polish and release)
 - **GPUI 0.2.2 has no platform accessibility tree.** Controls have labels,
   tooltips, focus, and keyboard actions, but screen-reader semantics remain
   limited.
+- **The interface refresh has no visual regression tests.** It was verified with
+  local screenshots of onboarding, the dark/light shell, and settings. Animations
+  and CSS-style group-hover transitions are unavailable in GPUI 0.2.2, so hover
+  states are immediate. The macOS titlebar keeps the system appearance in light
+  mode; the window content switches to the light palette. Settings content is
+  still mostly plain field rows, and channel/voice empty states use the new
+  ornament but no illustrations.
 - **Notifications do not track window focus.** They fire for messages in
   inactive channels even when the app is focused on another channel. There is
   no "only when unfocused" toggle.
@@ -116,6 +127,27 @@ Updated: 2026-12-09 by OpenCode (C13 Polish and release)
 
 ### Traps and environment quirks
 
+- **Theme tokens are part of the contract of every component.** If you add a
+  color/token, update both `Theme::dark()` and `Theme::light()`, and keep the
+  contrast tests green. `accent_soft` is translucent by design; do not replace
+  it with a solid color or selected rows lose the layered look.
+- **GPUI gradients need `linear_color_stop`.** `linear_gradient(angle, a, b)`
+  accepts `LinearColorStop`, not raw `Rgba`; wrap both colors with
+  `linear_color_stop(color, 0.0/1.0)`. The brand mark and onboarding background
+  use this.
+- **Chat message segments are full-width flex items.** Text and link segments
+  use `w_full().min_w_0()` so long messages wrap inside the virtual list; a
+  link therefore starts on its own line. Do not remove the `w_full()` from the
+  row element or the list will measure max-content and clip messages.
+- **Reaction-add visibility is view state.** `ShellView::hovered_message` is set
+  by `on_hover` on each message row and cleared on channel switch; the add
+  control reserves space and fades in with `opacity`. GPUI 0.2.2 has no
+  `group_hover`, so do not try to express this with CSS-style selectors.
+- **The default window is 1180×760 with a 720×520 minimum.** The onboarding card
+  is 600 px wide. Shell layout breakpoints are unchanged; tests still assert the
+  56/64/72 px rail and 190/220/240 px sidebar widths.
+- **`make check` is the gate.** Visual-only edits still need fmt, clippy, tests,
+  and the build; `cargo fmt --all` first.
 - **A release tag must match `[workspace.package].version`.** The workflow
   refuses `v0.1.0` when `Cargo.toml` says another version. Do not rewrite the
   tag or force-push a published tag.
@@ -253,7 +285,8 @@ git push origin v0.1.0
 |---|---|
 | Git repository | `main`, C01–C13 commits, origin configured; no release tag |
 | Cargo workspace | complete, 10 crates plus the vendored `xattr` shim |
-| App window | onboarding → discovery → shell → chat + members + voice + video + settings |
+| App window | 1180×760 default, 720×520 minimum; onboarding → shell |
+| Interface polish | layered palette, branded onboarding, shell/composer/member/settings refresh; light + dark |
 | Identity / recovery phrase | implemented and tested |
 | Keychain / encrypted fallback | implemented; real-keychain test ignored |
 | Nest discovery / version negotiation | implemented and tested |
@@ -499,3 +532,25 @@ git push origin v0.1.0
   `--version` printed `huginn-client 0.1.0` / `huginn-protocol 1.0.0-rc.1`.
   No release tag, signing, notarization, Windows/Linux package run, or C13 CI
   run was performed; CI result pending.
+
+### 2026-12-09 — interface refresh (post-C13)
+
+- Refreshed both themes: layered `background`/`rail`/`surface`/`elevated`/
+  `content` colors, indigo-violet accent with `accent_alt` and translucent
+  `accent_soft`, and softer danger/success/warning tones. Added a theme test for
+  `elevated` and `accent_soft`.
+- Rebuilt onboarding around a 600 px branded card: gradient "H" mark, SELF-HOSTED
+  chip, descriptive eyebrow, primary/secondary button hierarchy, richer error
+  banner, bordered recovery-word tiles, and a version/AGPL footer.
+- Polished the shell: nest rail accent bar, sidebar avatar header, rounded user
+  card with connection dot, channel-header glyph tile and room badge, raised
+  composer, member/profile cards, member count pill, settings tab background and
+  accent selection, empty-state ornament, and lightbox shadow.
+- Increased chat text to 16 px, fixed long-message wrapping by constraining list
+  rows and full-width segments, and made the reaction-add control hover-only
+  through `ShellView::hovered_message`.
+- Raised the default window to 1180×760 (minimum 720×520).
+- `make check` green; 489 tests, 1 ignored. Verified onboarding, dark/light shell,
+  and settings screenshots locally with a temporary preview example (removed
+  before the commit). No live gateway/voice session was exercised.
+

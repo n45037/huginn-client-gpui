@@ -422,6 +422,10 @@ Create ADRs in `docs/adr/` for:
   publishes combined SHA-256 checksums; `--version`/`--help` exit before GPUI;
   and `SECURITY.md`, `CHANGELOG.md`, `docs/release.md`, and ADR 0007 record the
   unsigned/manual-update policy.
+- A post-C13 interface refresh (not a planned chunk) added layered theme tokens,
+  a branded onboarding card, shell chrome polish, a raised composer, member and
+  settings card styling, wrapping 16 px chat text, hover-revealed reaction
+  controls, and 1180×760 default window bounds. No wire behavior changed.
 - `make check` is green locally on macOS arm64. CI is green on macOS, Linux,
   and Windows for C04; C05–C13 CI results are pending at hand-off. The local
   macOS package and its checksum were verified.
