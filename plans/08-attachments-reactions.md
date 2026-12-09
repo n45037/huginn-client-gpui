@@ -26,10 +26,10 @@ Normative reminders:
 - [x] **Task 2 — Chat model for attachments, reactions, links, and picker state.**
   Extend `ChatMessage` with attachment and reaction rows. Add pending-upload state (uploading/uploaded/failed, progress, cancel/remove), image/file classification, authenticated preview paths, emoji picker target, lightbox state, and a pure `split_links` helper. Tests cover upload transitions, sendable attachment IDs, reaction toggling, link splitting, and preview/lightbox state.
 
-- [ ] **Task 3 — Attachment and reaction UI.**
+- [x] **Task 3 — Attachment and reaction UI.**
   Render image previews and file cards, a lightbox overlay, reaction pills, a quick emoji picker, and composer attachment chips with progress/cancel/remove. Add drag-and-drop and paste-image actions, link buttons for safe `https` URLs, and upload/error states. Tests cover chips, progress, cancel, preview/lightbox, reaction toggle intents, picker, file cards, and link rendering.
 
-- [ ] **Task 4 — App upload, download, reaction, and link orchestration.**
+- [x] **Task 4 — App upload, download, reaction, and link orchestration.**
   Read files off the foreground thread with the advertised size limit, upload with progress/cancel, send `attachment_ids` through the outbox, download authenticated previews and user-requested files, apply `reaction.add`/`reaction.remove` to the cache/UI, send optimistic reaction add/remove, and open only validated `https` links in the OS browser. Tests cover large files, failed/cancelled uploads, preview/download writes, reaction event ordering, reaction REST failure, and link command validation.
 
 - [ ] **Task 5 — Docs and verification.**

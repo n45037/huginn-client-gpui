@@ -111,6 +111,7 @@ pub struct AppServices {
     store: Arc<SecretStoreSlot>,
     identities: IdentityVault,
     sessions: SessionVault,
+    data_dir: PathBuf,
     vault_path: PathBuf,
     cache: Arc<Store>,
     current_nest: Mutex<Option<ConnectedNest>>,
@@ -137,6 +138,7 @@ impl AppServices {
             store,
             identities,
             sessions,
+            data_dir: data_dir.as_ref().to_path_buf(),
             vault_path: data_dir.as_ref().join(VAULT_FILE_NAME),
             cache,
             current_nest: Mutex::new(None),
@@ -162,6 +164,11 @@ impl AppServices {
     /// Whether a concrete secret store is available.
     pub fn store_ready(&self) -> bool {
         self.store.is_ready()
+    }
+
+    /// The runtime data directory.
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
     }
 
     /// The encrypted fallback vault path.

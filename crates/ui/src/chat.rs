@@ -545,6 +545,25 @@ impl ChatState {
         }
     }
 
+    /// Fills in metadata read by the app after the view queued an upload.
+    pub fn set_upload_metadata(
+        &mut self,
+        upload_id: &str,
+        filename: impl Into<String>,
+        content_type: impl Into<String>,
+        size_bytes: u64,
+    ) {
+        if let Some(upload) = self
+            .uploads
+            .iter_mut()
+            .find(|upload| upload.upload_id == upload_id)
+        {
+            upload.filename = filename.into();
+            upload.content_type = content_type.into();
+            upload.size_bytes = size_bytes;
+        }
+    }
+
     /// Sets an upload's progress, clamped to 0-100.
     pub fn set_upload_progress(&mut self, upload_id: &str, progress: u8) {
         if let Some(upload) = self
@@ -1082,7 +1101,7 @@ mod tests {
         assert_eq!(chat.lightbox(), Some("/tmp/preview.png"));
         chat.close_lightbox();
         assert!(chat.lightbox().is_none());
-        assert!(!chat.messages()[0].attachments[0].is_image() == false);
+        assert!(chat.messages()[0].attachments[0].is_image());
         assert_eq!(chat.messages()[0].attachments[0].size_label(), "2.0 KiB");
     }
 

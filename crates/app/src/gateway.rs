@@ -294,6 +294,30 @@ fn apply_chat_update(view: &mut ShellView, update: ChatUpdate, cx: &mut gpui::Co
             user_ids,
         } => view.set_typing(channel_id, user_ids, cx),
         ChatUpdate::Unread { channel_id, count } => view.set_channel_unread(&channel_id, count, cx),
+        ChatUpdate::UploadStarted {
+            upload_id,
+            filename,
+            content_type,
+            size_bytes,
+        } => view.set_upload_metadata(&upload_id, filename, content_type, size_bytes, cx),
+        ChatUpdate::UploadProgress {
+            upload_id,
+            progress,
+        } => view.set_upload_progress(&upload_id, progress, cx),
+        ChatUpdate::UploadComplete {
+            upload_id,
+            attachment_id,
+        } => view.complete_upload(&upload_id, attachment_id, cx),
+        ChatUpdate::UploadFailed { upload_id, message } => {
+            view.fail_upload(&upload_id, message, cx)
+        }
+        ChatUpdate::AttachmentPreview {
+            attachment_id,
+            path,
+        } => view.set_attachment_preview(&attachment_id, path, cx),
+        ChatUpdate::DownloadReady { path, .. } => {
+            view.set_attachment_note(Some(format!("Saved to {path}")), cx)
+        }
     }
 }
 
@@ -306,10 +330,12 @@ fn chat_command(intent: ShellIntent) -> Option<ChatCommand> {
             channel_id,
             content,
             nonce,
+            attachment_ids,
         } => Some(ChatCommand::Send {
             channel_id,
             content,
             nonce,
+            attachment_ids,
         }),
         ShellIntent::EditMessage {
             channel_id,
@@ -337,6 +363,55 @@ fn chat_command(intent: ShellIntent) -> Option<ChatCommand> {
             channel_id,
             message_id,
         }),
+        ShellIntent::UploadAttachment {
+            upload_id,
+            channel_id,
+            path,
+        } => Some(ChatCommand::UploadAttachment {
+            upload_id,
+            channel_id,
+            path,
+        }),
+        ShellIntent::UploadPastedImage {
+            upload_id,
+            channel_id,
+            bytes,
+            extension,
+        } => Some(ChatCommand::UploadPastedImage {
+            upload_id,
+            channel_id,
+            bytes,
+            extension,
+        }),
+        ShellIntent::CancelUpload { upload_id } => Some(ChatCommand::CancelUpload { upload_id }),
+        ShellIntent::DownloadAttachment {
+            attachment_id,
+            url,
+            filename,
+        } => Some(ChatCommand::DownloadAttachment {
+            attachment_id,
+            url,
+            filename,
+        }),
+        ShellIntent::AddReaction {
+            channel_id,
+            message_id,
+            emoji,
+        } => Some(ChatCommand::AddReaction {
+            channel_id,
+            message_id,
+            emoji,
+        }),
+        ShellIntent::RemoveReaction {
+            channel_id,
+            message_id,
+            emoji,
+        } => Some(ChatCommand::RemoveReaction {
+            channel_id,
+            message_id,
+            emoji,
+        }),
+        ShellIntent::OpenLink { url } => Some(ChatCommand::OpenLink { url }),
     }
 }
 
@@ -393,12 +468,20 @@ async fn bootstrap_gateway(services: Arc<AppServices>) -> Result<GatewayBootstra
     } else {
         session.nest_name.clone()
     };
+    let attachment_limit_bytes = discovery
+        .well_known
+        .limits
+        .as_ref()
+        .map(|limits| u64::from(limits.attachment_mb) * 1024 * 1024)
+        .unwrap_or(25 * 1024 * 1024);
     let chat = ChatBootstrap {
         client: Arc::new(client),
         access_token: config.access_token.clone(),
         nest_id: session.nest_id.clone(),
         user_id: session.user_id.clone(),
         nest_name,
+        data_dir: services.data_dir().to_path_buf(),
+        attachment_limit_bytes,
     };
 
     Ok(GatewayBootstrap { config, chat })
@@ -530,9 +613,24 @@ mod tests {
             chat_command(ShellIntent::SendMessage {
                 channel_id: "chn_1".to_owned(),
                 content: "hi".to_owned(),
-                nonce: "nonce-0123456789".to_owned()
+                nonce: "nonce-0123456789".to_owned(),
+                attachment_ids: vec!["att_1".to_owned()]
             }),
             Some(ChatCommand::Send { .. })
+        ));
+        assert!(matches!(
+            chat_command(ShellIntent::AddReaction {
+                channel_id: "chn_1".to_owned(),
+                message_id: "msg_1".to_owned(),
+                emoji: "👍".to_owned()
+            }),
+            Some(ChatCommand::AddReaction { .. })
+        ));
+        assert!(matches!(
+            chat_command(ShellIntent::OpenLink {
+                url: "https://example.test".to_owned()
+            }),
+            Some(ChatCommand::OpenLink { .. })
         ));
         assert!(matches!(
             chat_command(ShellIntent::LoadOlder {

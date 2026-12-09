@@ -35,9 +35,9 @@ pub use protocol::{
     FlockWellKnown, GatewayClientMessage, GatewayMessage, GatewayToken, HeartbeatPayload,
     HelloPayload, IdentifyPayload, Member, MemberListResponse, MemberRemoveEvent, Message,
     MessageCreateRequest, MessageEmbed, MessageListResponse, MessageQuery, MessageUpdateRequest,
-    PageInfo, PresenceUpdateEvent, ReactionSummary, ReadyPayload, RegistrationProfile, Role,
-    RoleDeleteEvent, RoleListResponse, Room, RoomListResponse, Timestamp, TypingStartEvent,
-    UserSummary,
+    PageInfo, PresenceUpdateEvent, ReactionEvent, ReactionSummary, ReadyPayload,
+    RegistrationProfile, Role, RoleDeleteEvent, RoleListResponse, Room, RoomListResponse,
+    Timestamp, TypingStartEvent, UserSummary,
 };
 pub use session::AuthSession;
 pub use version::{
