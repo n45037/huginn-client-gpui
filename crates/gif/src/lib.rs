@@ -16,8 +16,17 @@
 
 //! Client-side GIF provider abstraction and adapters.
 //!
-//! Placeholder crate created by C01. Provider calls are client-side only and
-//! land in C09; provider media is never cached or re-hosted.
+//! Klipy is the default provider and Giphy is the fallback. Provider calls are
+//! made directly from the client: the nest never proxies media, and provider
+//! media is never cached, re-hosted, or persisted. Results carry only the
+//! metadata needed to build a protocol `gif` embed.
 
-/// Marker kept so the crate exposes at least one symbol while it is a skeleton.
-pub const CRATE_READY: bool = true;
+mod client;
+mod error;
+mod giphy;
+mod klipy;
+mod model;
+
+pub use client::GifClient;
+pub use error::GifError;
+pub use model::{GifItem, GifKind, GifPage, GifProvider, GifRequest};
