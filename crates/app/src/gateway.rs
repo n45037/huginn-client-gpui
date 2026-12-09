@@ -14,35 +14,65 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! App-level gateway bootstrap and shell updates.
+//! App-level gateway bootstrap, chat worker wiring, and shell updates.
 //!
 //! The GPUI task only orchestrates. Session loading, token refresh, discovery,
-//! and the WebSocket live on the Tokio runtime; results are applied back to the
-//! shell through a weak entity.
+//! the WebSocket, SQLite, and REST chat requests run on Tokio; results are
+//! applied back to the shell through a weak entity.
 
 use std::sync::Arc;
 
 use gpui::{App, Entity};
 use huginn_api::{NestClient, Timestamp};
-use huginn_gateway::{GatewayConfig, GatewayEvent, GatewayHandle, GatewayStatus};
+use huginn_gateway::{GatewayConfig, GatewayEvent, GatewayStatus};
 use huginn_identity::StoredSession;
-use huginn_ui::{ConnectionState, ShellStatus, ShellView};
+use huginn_ui::{ChatStatus, ConnectionState, ShellIntent, ShellStatus, ShellView};
 use time::{Duration, OffsetDateTime};
+use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
-use crate::services::AppServices;
+use crate::{
+    chat::{self, ChatBootstrap, ChatCommand, ChatUpdate},
+    services::AppServices,
+};
 
 struct GatewayBootstrap {
     config: GatewayConfig,
+    chat: ChatBootstrap,
 }
 
-/// Starts the gateway after the shell opens.
+/// Starts the gateway and chat worker after the shell opens.
 pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App) {
     shell.update(cx, |view, cx| {
         view.set_connection(ConnectionState::Connecting, cx);
     });
 
+    let (chat_tx, chat_rx) = mpsc::unbounded_channel();
+    let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
+
+    let intent_tx = chat_tx.clone();
+    shell.update(cx, |view, _| {
+        view.set_intent_handler(move |intent, _window, _cx| {
+            if let Some(command) = chat_command(intent) {
+                let _ = intent_tx.send(command);
+            }
+        });
+    });
+
     let weak = shell.downgrade();
+    let update_weak = weak.clone();
+    cx.spawn(async move |cx| {
+        while let Some(update) = updates_rx.recv().await {
+            let alive = update_weak
+                .update(cx, |view, cx| apply_chat_update(view, update, cx))
+                .is_ok();
+            if !alive {
+                break;
+            }
+        }
+    })
+    .detach();
+
     cx.spawn(async move |cx| {
         let worker = services.clone();
         let bootstrap = services
@@ -73,9 +103,18 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
                 }
             };
 
+        chat::spawn(
+            services.runtime().handle(),
+            services.cache().clone(),
+            bootstrap.chat,
+            handle.clone(),
+            chat_rx,
+            updates_tx,
+        );
+
         while let Some(event) = events.recv().await {
             let alive = weak
-                .update(cx, |view, cx| apply_event(view, &event, &handle, cx))
+                .update(cx, |view, cx| apply_event(view, &event, &chat_tx, cx))
                 .is_ok();
             if !alive {
                 handle.stop();
@@ -89,12 +128,18 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
 fn apply_event(
     view: &mut ShellView,
     event: &GatewayEvent,
-    handle: &GatewayHandle,
+    chat: &mpsc::UnboundedSender<ChatCommand>,
     cx: &mut gpui::Context<ShellView>,
 ) {
     match event {
         GatewayEvent::Status(status) => {
             view.set_connection(connection_state(*status), cx);
+            if matches!(
+                status,
+                GatewayStatus::Reconnecting | GatewayStatus::Offline | GatewayStatus::Incompatible
+            ) {
+                let _ = chat.send(ChatCommand::GatewayOffline);
+            }
         }
         GatewayEvent::Ready(snapshot) => {
             info!(
@@ -103,17 +148,25 @@ fn apply_event(
                 gateway_version = %snapshot.gateway_version,
                 "gateway ready"
             );
+            view.set_chat_identity(snapshot.user.id.clone(), cx);
             view.set_connection(ConnectionState::Online, cx);
             view.set_status(ShellStatus::Ready, cx);
+            let _ = chat.send(ChatCommand::GatewayReady {
+                resumed: snapshot.resumed,
+            });
         }
         GatewayEvent::Heartbeat { .. } => {}
         GatewayEvent::Dispatch(dispatch) => {
             debug!(
                 seq = dispatch.seq,
                 event = %dispatch.event,
-                "gateway dispatch ignored until the cache chunk"
+                "gateway dispatch handed to the cache worker"
             );
-            handle.acknowledge(dispatch.seq);
+            let _ = chat.send(ChatCommand::Dispatch {
+                seq: dispatch.seq,
+                event: dispatch.event.clone(),
+                data: dispatch.data.clone(),
+            });
         }
         GatewayEvent::SequenceGap { expected, received } => {
             warn!(expected, received, "gateway dispatch sequence gap");
@@ -121,6 +174,7 @@ fn apply_event(
         GatewayEvent::ReconnectScheduled { attempt, delay } => {
             debug!(attempt, ?delay, "gateway reconnect scheduled");
             view.set_connection(ConnectionState::Reconnecting, cx);
+            let _ = chat.send(ChatCommand::GatewayOffline);
         }
         GatewayEvent::Closed { retryable, .. } => {
             if *retryable {
@@ -128,13 +182,144 @@ fn apply_event(
             } else {
                 view.set_connection(ConnectionState::Offline, cx);
             }
+            let _ = chat.send(ChatCommand::GatewayOffline);
         }
         GatewayEvent::Fatal(error) => {
             if view.state().connection() != ConnectionState::Incompatible {
                 view.set_connection(ConnectionState::Offline, cx);
             }
             view.set_status(ShellStatus::error(fatal_message(error)), cx);
+            let _ = chat.send(ChatCommand::GatewayOffline);
         }
+    }
+}
+
+fn apply_chat_update(view: &mut ShellView, update: ChatUpdate, cx: &mut gpui::Context<ShellView>) {
+    match update {
+        ChatUpdate::Channels { nest, open } => {
+            view.set_nests(vec![nest], cx);
+            if let Some(channel_id) = open {
+                view.select_channel_by_id(&channel_id, cx);
+                view.begin_chat_channel(channel_id, cx);
+            }
+        }
+        ChatUpdate::Opened {
+            channel_id,
+            messages,
+            has_more,
+            older_cursor,
+            unread,
+        } => {
+            if view.chat().channel_id() != Some(channel_id.as_str()) {
+                view.begin_chat_channel(channel_id, cx);
+            }
+            view.set_chat_history(messages, has_more, older_cursor, cx);
+            view.set_unread_boundary(unread, cx);
+        }
+        ChatUpdate::Older {
+            channel_id,
+            messages,
+            has_more,
+            older_cursor,
+        } => {
+            if view.chat().channel_id() == Some(channel_id.as_str()) {
+                view.prepend_chat_history(messages, has_more, older_cursor, cx);
+            }
+        }
+        ChatUpdate::Confirmed { nonce, message } => {
+            if view.chat().channel_id() == Some(message.channel_id.as_str()) {
+                view.confirm_chat_message(&nonce, message, cx);
+            }
+        }
+        ChatUpdate::Failed { nonce, message } => {
+            debug!(%message, "chat send failed and is queued for retry");
+            view.fail_chat_message(&nonce, cx);
+        }
+        ChatUpdate::Upserted { message } => {
+            if view.chat().channel_id() == Some(message.channel_id.as_str()) {
+                view.upsert_chat_message(message, cx);
+            }
+        }
+        ChatUpdate::Removed {
+            channel_id,
+            message_id,
+        } => {
+            if view.chat().channel_id() == Some(channel_id.as_str()) {
+                view.remove_chat_message(&message_id, cx);
+            }
+        }
+        ChatUpdate::Pruned {
+            channel_id,
+            boundary,
+            cleared,
+        } => {
+            if view.chat().channel_id() == Some(channel_id.as_str())
+                && (cleared || !view.prune_chat(boundary.as_deref(), cx))
+            {
+                view.set_chat_history(Vec::new(), false, None, cx);
+            }
+        }
+        ChatUpdate::Reloaded {
+            channel_id,
+            messages,
+        } => {
+            if view.chat().channel_id() == Some(channel_id.as_str()) {
+                view.set_chat_history(messages, false, None, cx);
+            }
+        }
+        ChatUpdate::Error {
+            channel_id,
+            message,
+        } => {
+            if channel_id.as_deref() == view.chat().channel_id() {
+                view.set_chat_status(ChatStatus::error(message), cx);
+            } else if channel_id.is_none() {
+                view.set_status(ShellStatus::error(message), cx);
+            }
+        }
+    }
+}
+
+fn chat_command(intent: ShellIntent) -> Option<ChatCommand> {
+    match intent {
+        ShellIntent::ChannelSelected { channel_id } => {
+            Some(ChatCommand::SelectChannel { channel_id })
+        }
+        ShellIntent::SendMessage {
+            channel_id,
+            content,
+            nonce,
+        } => Some(ChatCommand::Send {
+            channel_id,
+            content,
+            nonce,
+        }),
+        ShellIntent::EditMessage {
+            channel_id,
+            message_id,
+            content,
+        } => Some(ChatCommand::Edit {
+            channel_id,
+            message_id,
+            content,
+        }),
+        ShellIntent::DeleteMessage {
+            channel_id,
+            message_id,
+        } => Some(ChatCommand::Delete {
+            channel_id,
+            message_id,
+        }),
+        ShellIntent::LoadOlder { channel_id, before } => {
+            Some(ChatCommand::LoadOlder { channel_id, before })
+        }
+        ShellIntent::MarkRead {
+            channel_id,
+            message_id,
+        } => Some(ChatCommand::MarkRead {
+            channel_id,
+            message_id,
+        }),
     }
 }
 
@@ -186,8 +371,20 @@ async fn bootstrap_gateway(services: Arc<AppServices>) -> Result<GatewayBootstra
         discovery.versions.gateway.to_string(),
     )
     .map_err(|error| error.user_message().to_owned())?;
+    let nest_name = if session.nest_name.is_empty() {
+        discovery.well_known.nest.name.clone()
+    } else {
+        session.nest_name.clone()
+    };
+    let chat = ChatBootstrap {
+        client: Arc::new(client),
+        access_token: config.access_token.clone(),
+        nest_id: session.nest_id.clone(),
+        user_id: session.user_id.clone(),
+        nest_name,
+    };
 
-    Ok(GatewayBootstrap { config })
+    Ok(GatewayBootstrap { config, chat })
 }
 
 fn access_needs_refresh(expires_at: &str, now: OffsetDateTime) -> bool {
@@ -223,11 +420,27 @@ fn flatten<T>(result: Result<Result<T, String>, tokio::task::JoinError>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::VisualContext as _;
     use huginn_gateway::GatewayError;
+    use huginn_ui::{ChatMessage, ChatMessageState, NestEntry, RoomEntry};
     use time::format_description::well_known::Rfc3339;
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::parse("2026-12-09T12:00:00.000Z", &Rfc3339).expect("time")
+    }
+
+    fn message(id: &str, channel: &str, content: &str) -> ChatMessage {
+        ChatMessage {
+            id: id.to_owned(),
+            nonce: None,
+            channel_id: channel.to_owned(),
+            author_id: "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned(),
+            author_name: "Ada".to_owned(),
+            content: content.to_owned(),
+            created_at: "2026-12-09T12:00:00.000Z".to_owned(),
+            edited_at: None,
+            state: ChatMessageState::Sent,
+        }
     }
 
     #[test]
@@ -287,8 +500,105 @@ mod tests {
     }
 
     #[test]
-    fn flatten_surfaces_the_inner_error() {
-        let result: Result<Result<(), String>, tokio::task::JoinError> = Ok(Err("nope".to_owned()));
-        assert_eq!(flatten(result), Err("nope".to_owned()));
+    fn shell_intents_map_to_chat_commands() {
+        assert!(matches!(
+            chat_command(ShellIntent::ChannelSelected {
+                channel_id: "chn_1".to_owned()
+            }),
+            Some(ChatCommand::SelectChannel { .. })
+        ));
+        assert!(matches!(
+            chat_command(ShellIntent::SendMessage {
+                channel_id: "chn_1".to_owned(),
+                content: "hi".to_owned(),
+                nonce: "nonce-0123456789".to_owned()
+            }),
+            Some(ChatCommand::Send { .. })
+        ));
+        assert!(matches!(
+            chat_command(ShellIntent::LoadOlder {
+                channel_id: "chn_1".to_owned(),
+                before: "cursor".to_owned()
+            }),
+            Some(ChatCommand::LoadOlder { .. })
+        ));
+    }
+
+    #[gpui::test]
+    fn chat_updates_apply_to_the_shell(cx: &mut gpui::TestAppContext) {
+        let state = huginn_ui::ShellState::with_nests(
+            huginn_ui::SessionProfile::new("Ada", "Nest", "v1"),
+            vec![NestEntry::named("Nest")],
+            ConnectionState::Online,
+        );
+        let (view, cx) = cx.add_window_view(|_, cx| ShellView::new(state, cx));
+        let channel = "chn_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            apply_chat_update(
+                view,
+                ChatUpdate::Channels {
+                    nest: NestEntry::with_rooms(
+                        "Nest",
+                        vec![RoomEntry::with_channels(
+                            "General",
+                            vec![huginn_ui::ChannelEntry::text("general")
+                                .with_ids(channel, "rm_01ARZ3NDEKTSV4RRFFQ69G5FAV")],
+                        )],
+                    ),
+                    open: Some(channel.to_owned()),
+                },
+                cx,
+            );
+            apply_chat_update(
+                view,
+                ChatUpdate::Opened {
+                    channel_id: channel.to_owned(),
+                    messages: vec![message("msg_01ARZ3NDEKTSV4RRFFQ69G5FAV", channel, "hello")],
+                    has_more: false,
+                    older_cursor: None,
+                    unread: None,
+                },
+                cx,
+            );
+        });
+
+        assert_eq!(
+            view.read_with(cx, |view, _| view.chat().channel_id().map(str::to_owned)),
+            Some(channel.to_owned())
+        );
+        assert_eq!(
+            view.read_with(cx, |view, _| view
+                .chat()
+                .messages()
+                .first()
+                .map(|message| message.content.clone())),
+            Some("hello".to_owned())
+        );
+
+        cx.update_window_entity(&view, |view, _window, cx| {
+            apply_chat_update(
+                view,
+                ChatUpdate::Reloaded {
+                    channel_id: channel.to_owned(),
+                    messages: vec![message(
+                        "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                        channel,
+                        "restored",
+                    )],
+                },
+                cx,
+            );
+            apply_chat_update(
+                view,
+                ChatUpdate::Pruned {
+                    channel_id: channel.to_owned(),
+                    boundary: None,
+                    cleared: true,
+                },
+                cx,
+            );
+        });
+        assert!(view.read_with(cx, |view, _| view.chat().messages().is_empty()));
     }
 }

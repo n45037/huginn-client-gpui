@@ -28,7 +28,7 @@ Normative reminders:
 - [x] **Task 3 — Chat model and UI.**
   Add a pure `ChatState` (message rows, five-minute/author grouping, clock formatting, pending/failed sends, edit state, unread boundary, prune) and a virtualized GPUI message list with a single-line composer (Enter sends), send button, load-older action, failed-send label, edit/delete actions for own messages, and empty/loading/error states. Add protocol IDs to shell nest/room/channel entries and emit `ShellIntent::{ChannelSelected, SendMessage, EditMessage, DeleteMessage, LoadOlder}`. The view remains I/O-free. Tests cover grouping, timestamps, pending replacement, prune, composer nonce/submit rules, and GPUI rendering.
 
-- [ ] **Task 4 — App chat orchestration.**
+- [x] **Task 4 — App chat orchestration.**
   Add a Tokio chat worker: hydrate rooms/channels and the selected channel at `READY`, load cache first then REST, apply dispatch events and ack only after persistence, handle `resumed: false` with a REST refetch, send/edit/delete with optimistic updates, persist the outbox, retry due entries with backoff, and update read states. Send `ChatUpdate` values to the GPUI shell through a weak entity. Tests cover send failure, edit conflict, cache reload, prune, outbox retry, and status transitions without a live nest.
 
 - [ ] **Task 5 — Docs and verification.**

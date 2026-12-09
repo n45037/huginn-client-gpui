@@ -71,6 +71,7 @@ zeroize = { version = "1", features = ["derive"] }
 huginn-api = { path = "crates/api" }
 huginn-gateway = { path = "crates/gateway" }
 huginn-identity = { path = "crates/identity" }
+huginn-store = { path = "crates/store" }
 huginn-ui = { path = "crates/ui" }
 
 [workspace.lints.rust]

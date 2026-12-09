@@ -548,7 +548,7 @@ impl MessageQuery {
 }
 
 /// `POST /api/v1/channels/{id}/messages` body.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageCreateRequest {
     /// Message text.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -638,7 +638,7 @@ impl MessageCreateRequest {
 }
 
 /// `PATCH /api/v1/channels/{id}/messages/{id}` body.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageUpdateRequest {
     /// Replacement text.
     #[serde(skip_serializing_if = "Option::is_none")]

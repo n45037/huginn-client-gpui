@@ -29,10 +29,14 @@ use huginn_api::{NegotiatedVersions, NestClient};
 use huginn_identity::{
     Identity, IdentityVault, SecretStore, SessionVault, StoreError, StoredIdentity, StoredSession,
 };
+use huginn_store::Store;
 use tokio::runtime::Runtime;
 
 /// The encrypted fallback vault file name inside the data directory.
 pub const VAULT_FILE_NAME: &str = "vault.huginn";
+
+/// The local SQLite cache file name inside the data directory.
+pub const CACHE_FILE_NAME: &str = "cache.sqlite";
 
 /// A nest the onboarding flow has discovered and is about to register with.
 #[derive(Clone)]
@@ -103,11 +107,12 @@ pub struct AppServices {
     identities: IdentityVault,
     sessions: SessionVault,
     vault_path: PathBuf,
+    cache: Arc<Store>,
     current_nest: Mutex<Option<ConnectedNest>>,
 }
 
 impl AppServices {
-    /// Creates the runtime and the empty storage slot.
+    /// Creates the runtime, the empty storage slot, and the local cache.
     pub fn new(data_dir: impl AsRef<Path>) -> anyhow::Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -116,6 +121,10 @@ impl AppServices {
         let store = Arc::new(SecretStoreSlot::new());
         let identities = IdentityVault::new(store.clone());
         let sessions = SessionVault::new(store.clone());
+        let cache = Arc::new(
+            Store::open(data_dir.as_ref().join(CACHE_FILE_NAME))
+                .map_err(|error| anyhow::anyhow!("could not open the local cache: {error}"))?,
+        );
 
         Ok(Self {
             runtime,
@@ -123,6 +132,7 @@ impl AppServices {
             identities,
             sessions,
             vault_path: data_dir.as_ref().join(VAULT_FILE_NAME),
+            cache,
             current_nest: Mutex::new(None),
         })
     }
@@ -130,6 +140,11 @@ impl AppServices {
     /// The Tokio runtime used for background work.
     pub fn runtime(&self) -> &Runtime {
         &self.runtime
+    }
+
+    /// The local SQLite cache.
+    pub fn cache(&self) -> &Arc<Store> {
+        &self.cache
     }
 
     /// Installs the concrete secret store.

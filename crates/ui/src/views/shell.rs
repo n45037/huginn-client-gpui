@@ -433,6 +433,24 @@ impl ShellView {
         }
     }
 
+    /// Selects a channel by its protocol ID.
+    pub fn select_channel_by_id(&mut self, channel_id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(nest) = self.state.selected_nest() else {
+            return false;
+        };
+        let mut index = 0;
+        for room in &nest.rooms {
+            for channel in &room.channels {
+                if channel.id == channel_id {
+                    self.select_channel(index, cx);
+                    return true;
+                }
+                index += 1;
+            }
+        }
+        false
+    }
+
     fn select_nest_from_ui(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.select_nest(index, cx);
         self.emit_selected_channel(window, cx);

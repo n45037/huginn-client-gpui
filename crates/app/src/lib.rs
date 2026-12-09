@@ -26,6 +26,7 @@ use gpui::{px, size, App, AppContext as _, Application, Bounds, WindowBounds, Wi
 use huginn_ui::{OnboardingView, Theme};
 use tracing::{error, info};
 
+pub mod chat;
 pub mod config;
 pub mod crash;
 pub mod gateway;
