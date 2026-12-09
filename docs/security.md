@@ -1,9 +1,10 @@
 # Security
 
-Status: C02. Identity generation, the recovery phrase, keychain and encrypted
-fallback storage, session token storage, discovery, and authentication are
-implemented. Gateway, cache, attachments, voice, and media security rules are
-still binding for the chunks that add them.
+Status: C13. Identity generation, the recovery phrase, keychain and encrypted
+fallback storage, session token storage, discovery, authentication, the
+gateway, cache, attachments, reactions, GIFs, voice, video, settings,
+notifications, and release packaging are implemented. The rules below are
+binding for the client and for third-party clients.
 
 ## Trust boundaries
 
@@ -167,6 +168,28 @@ and the recovery phrase loses the identity.
 - Unsupported features are hidden or disabled with an explanation.
 - There is no partial connection when no common version exists.
 - Unknown fields and events are ignored.
+
+## Release and updates
+
+- Release builds come from a clean `v*` tag whose version matches
+  `Cargo.toml`; the workflow verifies the pinned spec version and runs the
+  workspace tests before packaging.
+- Artifacts include `LICENSE` and `THIRD_PARTY_NOTICES.md`. A combined
+  `SHA256SUMS` file is published with the archives; users verify it before
+  running a downloaded build.
+- 0.1.0 artifacts are unsigned and not notarized. The documentation and About
+  pane say so. Never claim OS publisher verification that did not happen.
+- There is no automatic updater. The client does not check for updates,
+  download an installer, or execute a remote update. An automatic updater would
+  need a new ADR, signature verification, rollback, and a trust model.
+- The release workflow uses only the default `GITHUB_TOKEN` with
+  `contents: write`. It carries no signing keys, notarization credentials,
+  tokens, or production data. A future signing step must use protected CI
+  secrets and never commit a certificate or private key.
+- A published tag is immutable. A bad build gets a patch version; do not retag
+  or silently replace an artifact.
+- Report vulnerabilities privately as described in
+  [`../SECURITY.md`](../SECURITY.md), not in a public issue.
 
 ## Repository hygiene
 

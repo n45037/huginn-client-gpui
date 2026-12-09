@@ -75,8 +75,8 @@ The choices are:
   an update. The tradeoff is that users cannot verify the publisher through the
   OS trust store.
 - Packaging behavior is platform-specific and must be smoke-tested on the target
-  OS. macOS and Linux were exercised locally in C13; Windows packaging is
-  defined but requires a Windows runner or local Windows machine.
+  OS. macOS was exercised locally in C13; Linux and Windows packaging are
+  defined but require a matching runner or local machine.
 - A future signing/notarization/updater change requires a new ADR, a documented
   key-custody plan, and reproducible verification. It must never silently
   weaken the current "manual and verifiable" policy.

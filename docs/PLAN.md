@@ -1,6 +1,6 @@
 # PLAN.md — Huginn Client
 
-Status: C12 complete; C13 next
+Status: C13 complete; first public release pending
 Updated: 2026-12-09
 Repository: `huginn-client`
 
@@ -305,7 +305,7 @@ Maintenance:
 | C10 Voice | complete | `plans/10-voice.md` |
 | C11 Video and screen share | complete | `plans/11-video.md` |
 | C12 Settings and notifications | complete | `plans/12-settings-notifications.md` |
-| C13 Polish and release | not started | `plans/13-polish-release.md` |
+| C13 Polish and release | complete | `plans/13-polish-release.md` |
 
 Each chunk has 3–5 tasks and must fit in one session. See `AGENTS.md` for the stop rule.
 
@@ -349,7 +349,7 @@ Create ADRs in `docs/adr/` for:
 - Settings persistence, notifications, and accessibility —
   `docs/adr/0006-settings-notifications.md`.
 - GIF provider default and key policy — `docs/adr/0003-gif-provider.md`.
-- Packaging and update strategy.
+- Packaging and update strategy — `docs/adr/0007-packaging-update.md`.
 
 ## 18. Current state
 
@@ -414,8 +414,18 @@ Create ADRs in `docs/adr/` for:
   window title plus a macOS dock badge, and keyboard access/keybind catalog.
   Screen-reader semantics, Windows/Linux native badges, and account sign-out
   remain follow-ups.
+- C13 is complete: the 21-section `CLIENT_GUIDE.md` is filled in; a Rust
+  documentation test checks relative links, anchors, required sections, pending
+  markers, and the pinned `SPEC_VERSION`; release-profile packaging scripts
+  produce a macOS `Huginn.app`, Linux tar.gz, and Windows zip; a tag-driven
+  release workflow verifies the tag/version match, runs tests, packages, and
+  publishes combined SHA-256 checksums; `--version`/`--help` exit before GPUI;
+  and `SECURITY.md`, `CHANGELOG.md`, `docs/release.md`, and ADR 0007 record the
+  unsigned/manual-update policy.
 - `make check` is green locally on macOS arm64. CI is green on macOS, Linux,
-  and Windows for C04; C05–C12 CI results are pending at hand-off.
-- Packaging, release hardening, and the full `CLIENT_GUIDE.md` validation do
-  not exist yet.
-- Next: create `plans/13-polish-release.md` from this index and start C13.
+  and Windows for C04; C05–C13 CI results are pending at hand-off. The local
+  macOS package and its checksum were verified.
+- Release artifacts are unsigned and not notarized. Windows and Linux packaging
+  paths are defined but were not executed locally; no release tag has been cut.
+- Next: review the final tree and cut `v0.1.0` following
+  [`release.md`](release.md). No C14 file is planned.

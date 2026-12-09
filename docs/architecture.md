@@ -1,13 +1,15 @@
 # Architecture
 
-Status: C12. The crate boundaries and runtime rules below are stable. Identity,
+Status: C13. The crate boundaries and runtime rules below are stable. Identity,
 secure storage, nest and flock discovery, authentication, onboarding, the
 community shell, the gateway client, the SQLite cache, text chat, members,
 roles, presence, typing, advisory unread badges, multi-flock search,
 invite-code joins, attachments, reactions, private image previews, safe
 external links, client-side GIF search/embeds, WebRTC voice, camera capture,
-screen share, video rendering, local settings, desktop notifications, and an
-unread title/dock badge are implemented; release packaging is not.
+screen share, video rendering, local settings, desktop notifications, an
+unread title/dock badge, release packaging, and the completed third-party
+client guide are implemented. Release artifacts are unsigned and updates are
+manual.
 
 ## Goals
 
@@ -261,6 +263,33 @@ Keyboard access is part of the shell: open/close/save/reset and tab actions are
 bound in `bind_shell_keys`, and the shortcut catalog is shown in Settings.
 GPUI 0.2.2 has no platform accessibility tree, so labels, tooltips, focus, and
 keyboard paths are provided while screen-reader semantics remain limited.
+
+## Packaging and release
+
+`crates/app/src/cli.rs` handles `--version` and `--help` before configuration,
+the keychain, SQLite, or GPUI start. With no arguments the binary follows the
+normal app lifecycle.
+
+A `v*` tag drives `.github/workflows/release.yml`. The workflow verifies the tag
+against `[workspace.package].version`, verifies the pinned spec version, runs
+the workspace tests, and builds on macOS, Linux, and Windows. `scripts/package.sh`
+creates `Huginn.app` plus a zip on macOS and a tar.gz on Linux;
+`scripts/package.ps1` creates a zip on Windows. Every archive includes the
+notices and a local `SHA256SUMS`; the publish job recomputes one combined
+checksum file. Builds use the release profile in the workspace `Cargo.toml`
+(thin LTO, one codegen unit, stripped symbols).
+
+Release artifacts are unsigned and not notarized. There is no updater: the About
+pane links to GitHub releases and the user verifies the checksum before running
+a downloaded archive. A future signing, notarization, or update change requires
+a new ADR and a documented key-custody plan. See
+[`release.md`](release.md) and [ADR 0007](adr/0007-packaging-update.md).
+
+The documentation check is a normal Rust integration test
+(`crates/app/tests/docs.rs`), so `cargo test --workspace` runs it. It scans root
+Markdown, `docs/`, and `plans/`, checks relative files and heading anchors,
+requires the 21 guide sections, rejects pending guide markers, and compares
+`SPEC_VERSION` with `spec/SPEC_VERSION` and `spec/manifest.json`.
 
 ## Data flow
 

@@ -1,6 +1,6 @@
 # C13 — Polish and release
 
-Status: in progress
+Status: complete
 Goal: finish the third-party client guide, enforce its links and pinned protocol version in automation, add reproducible desktop packaging and a tag-driven release workflow, record the update/signing policy, and leave the repository ready for a first public build.
 Prerequisites: C12 complete and `make check` green.
 Read first: `AGENTS.md`, `docs/PLAN.md`, this file, `docs/PROGRESS.md`, `CLIENT_GUIDE.md`, `docs/architecture.md`, `docs/security.md`, `docs/adr/0001-gpui-version.md`, `docs/adr/0006-settings-notifications.md`, `spec/docs/versioning.md`, `spec/docs/compatibility.md`, and `spec/docs/conventions.md`.
@@ -31,7 +31,7 @@ Normative reminders:
 - [x] **Task 4 — Release hardening and update policy.**
   Add `SECURITY.md`, `CHANGELOG.md`, `docs/release.md`, and ADR 0007 covering artifact layout, signing/notarization gaps, manual update policy, and release rollback. Add a local `--version`/`--help` CLI path that exits before GPUI starts and reports the client and pinned protocol versions; keep GUI startup unchanged for no arguments. Update the About text to describe the documented manual-update policy. Tests cover argument parsing and the version/help output.
 
-- [ ] **Task 5 — Final docs and verification.**
+- [x] **Task 5 — Final docs and verification.**
   Update `README.md`, `docs/PLAN.md`, `docs/architecture.md`, `docs/security.md`, and `docs/PROGRESS.md` for the final state. Run `make check`, `make docs-check`, the CLI smoke test, and the macOS package smoke test. Record CI status, unsigned/unnotarized artifacts, Windows/Linux packaging verification, and remaining product gaps. Check every new file for the AGPL header.
 
 ## Acceptance criteria
@@ -46,13 +46,18 @@ Normative reminders:
 
 ## Verification
 
-- `make check`
-- `make docs-check`
-- `cargo test -p huginn-client --test docs`
-- `cargo run -p huginn-client -- --version`
-- `cargo run -p huginn-client -- --help`
-- `./scripts/package.sh` on macOS arm64, then inspect `dist/` and verify `SHA256SUMS`
-- `git diff --stat` and a manual `spec/` no-change check
+- `make check` — green locally on macOS arm64; 488 tests, 1 ignored.
+- `make docs-check` — green; 6 documentation tests.
+- `cargo test -p huginn-client --test docs` — links, anchors, sections,
+  pending markers, and version mismatch tests pass.
+- `cargo run -p huginn-client -- --version` — `huginn-client 0.1.0` and
+  `huginn-protocol 1.0.0-rc.1`.
+- `cargo run -p huginn-client -- --help` — help text lists both flags.
+- `./scripts/package.sh` on macOS arm64 — `Huginn.app` built; `plutil` passed;
+  `shasum -a 256 -c SHA256SUMS` passed; packaged `--version` passed.
+- Debug process smoke test stayed alive for six seconds with no panic.
+- `spec/` was not modified by C13. Release tag, signing, notarization, live
+  desktop notification, Windows/Linux package runs, and C13 CI remain unverified.
 
 ## Stop rule
 

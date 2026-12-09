@@ -1,94 +1,96 @@
 # PROGRESS.md — Huginn Client
 
-Updated: 2026-12-09 by OpenCode (C12 Settings)
+Updated: 2026-12-09 by OpenCode (C13 Polish and release)
 
 ## Hand-off
 
-- **Last session:** 2026-12-09 — completed C12 (settings model and SQLite
-  persistence, settings pane, runtime apply, desktop notifications, unread
-  title/dock badge, keyboard access, docs/ADR 0006).
-- **Current chunk:** C12 — Settings and notifications. Status: **complete**.
-- **Next chunk:** C13 — Polish and release. `plans/13-polish-release.md` does
-  not exist yet; create it from the chunk index in `docs/PLAN.md` before
-  writing C13 code.
-- **Exact next task:** create `plans/13-polish-release.md`, then C13 task 1.
-  Do not start C13 in this session.
+- **Last session:** 2026-12-09 — completed C13 (guide completion, docs
+  validation, packaging, tag-driven release workflow, CLI version/help, release
+  hardening, ADR 0007, final verification).
+- **Current chunk:** C13 — Polish and release. Status: **complete**.
+- **Next chunk:** none planned. Do not create a C14 file from this hand-off.
+- **Exact next task:** review the final tree and cut `v0.1.0` following
+  [`release.md`](release.md), or plan follow-up work explicitly. No release tag
+  or GitHub release was published in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
-  476 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
-  0. CI has not yet run C12 on Linux/Windows; new cross-platform risk is
-  `notify-rust` (`mac-notification-sys` on macOS, WinRT toast on Windows, zbus
-  on Linux) plus the macOS `objc2` dock-badge dependency.
-- **Smoke test:** `target/debug/huginn-client` stayed alive for six seconds with
-  `HUGINN_KEY_STORE=file` and a temporary data directory; no panic in the log.
-  No live desktop notification, dock badge, screen reader, or OS permission
-  prompt was exercised.
-- **Git:** main has the C01–C11 history plus these C12 commits:
-  - `feat(settings): persist local settings over config defaults`
-  - `feat(settings): add the settings pane and runtime apply`
-  - `feat(notifications): add desktop alerts and unread badge`
-  - `feat(settings): add keyboard access and shortcut catalog`
-  - `fix(settings): redact provider keys and scope shortcut actions`
-  - `docs: complete C12 settings hand-off`
+  488 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip); doc tests are
+  0. `make docs-check` passes with 6 integration tests. CI has not yet run
+  C05–C13 on Linux/Windows; the main cross-platform risks remain `notify-rust`,
+  `objc2`, `xcap`, `nokhwa`, and the new release PowerShell path.
+- **Smoke tests:** `target/debug/huginn-client` stayed alive for six seconds
+  with `HUGINN_KEY_STORE=file` and a temporary data directory; no panic in the
+  log. The packaged `dist/Huginn.app/Contents/MacOS/huginn-client --version`
+  printed `huginn-client 0.1.0` / `huginn-protocol 1.0.0-rc.1`, and
+  `shasum -a 256 -c SHA256SUMS` verified the macOS zip. No live notification,
+  dock badge, screen reader, signing, notarization, or Windows/Linux package was
+  exercised.
+- **Git:** main has the C01–C12 history plus these C13 commits:
+  - `docs: complete the third-party client guide`
+  - `test(docs): validate guide links, anchors, and spec version`
+  - `build: add release profile and platform packaging`
+  - `feat(release): add hardening docs, update policy, and version cli`
+  - the final C13 hand-off commit
 
 ### What works
 
-- `huginn-ui::settings`:
-  - `SettingsTab` catalog (Account, Audio, Video, Appearance, Notifications,
-    GIF, Shortcuts, About), cycling, and indices.
-  - `SettingsValues` with serde JSON round trips, defaults, sanitization
-    (theme/provider/filter/rating/dimension/bitrate bounds), empty-device
-    normalization, and redacted `Debug` for the provider key.
-  - `SettingsModel` with open/close, tab selection, dirty tracking,
-    Saving/Saved/Error states, reset, device choices, account/about info,
-    stepper adjustments, and a shortcut catalog.
-- Settings pane:
-  - Opened from the sidebar gear or `Cmd/Ctrl+,`; closed by Escape or the Close
-    button; members column hides while it is open.
-  - Account, audio input/output, video camera/screen and numeric defaults,
-    dark/light theme, desktop-notification toggle, GIF provider/key/filter/
-    rating/autoplay, shortcut catalog, and About/log/release surfaces.
-  - Save/Reset/Close with a safe status line; provider key field is masked and
-    synced on open/save/reset.
-  - Keyboard access: `Cmd/Ctrl+S` save, `Cmd/Ctrl+Shift+R` reset,
-    `Ctrl+Alt+Left/Right` tab movement, `Cmd/Ctrl+Shift+1…8` direct tabs.
-- App persistence and apply:
-  - One versioned JSON record under `settings.v1` in the SQLite `settings`
-    table; config file/environment are startup defaults and a valid persisted
-    record overrides them.
-  - Corrupt records fall back to config with a redacted warning; saved values
-    are sanitized before use.
-  - Saving updates services, the GPUI theme global, GIF placeholder/autoplay,
-    and the voice worker's next-join audio/video defaults on Tokio.
-  - `[notifications] desktop` config plus `HUGINN_NOTIFICATIONS_DESKTOP`.
-- Notifications and unread:
-  - Testable notification policy (enabled, created, non-self, inactive
-    channel), 200-character flattened bodies, and a dedicated `notify-rust`
-    queue thread that never blocks the UI or Tokio.
-  - Chat worker emits an `Incoming` update only for created messages in
-    inactive channels and skips the author's own messages for unread.
-  - Total advisory unread appears as `Huginn (N)` in the window title; macOS
-    sets the dock badge with safe `objc2-app-kit` calls.
-- Retained from C05–C11: cache/outbox, chat, members/presence/typing, unread,
-  discovery/invites, attachments, reactions, safe links, GIFs, voice/video,
-  Opus/cpal, and WebRTC.
+- **C13 guide and checks.** `CLIENT_GUIDE.md` is complete for the pinned
+  `1.0.0-rc.1` snapshot: all 21 sections are filled, including quickstart,
+  system/trust boundaries, REST, permissions, version negotiation, security,
+  MVP walkthrough, local nest/flock testing, map, glossary, and AI usage.
+  `crates/app/tests/docs.rs` checks relative links, heading anchors, the 21
+  sections, pending markers, `SPEC_VERSION`, `spec/SPEC_VERSION`, and
+  `spec/manifest.json`. `make docs-check` and CI run it.
+- **C13 packaging.** `[profile.release]` enables thin LTO, one codegen unit, and
+  stripped symbols. `scripts/package.sh` builds `Huginn.app` + zip on macOS and
+  a tar.gz on Linux; `scripts/package.ps1` builds a Windows zip. Every package
+  carries `README.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`; the scripts
+  write a local `SHA256SUMS`. `.github/workflows/release.yml` is tag-driven,
+  verifies the tag/version and spec version, runs the workspace tests,
+  packages on all three platforms, and publishes one combined `SHA256SUMS`.
+- **C13 CLI and policy.** `--version` prints the client and protocol versions;
+  `--help` prints usage; both exit before configuration, keychain, SQLite, or
+  GPUI. Unknown or repeated arguments fail with a safe message. `SECURITY.md`,
+  `CHANGELOG.md`, `docs/release.md`, and ADR 0007 record unsigned artifacts,
+  manual updates, checksum verification, and rollback.
+- **Retained C01–C12:** identity/recovery/keychain/vault, discovery and
+  multi-flock search, invite joins, auth/refresh, gateway handshake/heartbeat/
+  resume/backoff, SQLite cache and outbox, text chat, members/roles/presence/
+  typing, unread, attachments, reactions, safe links, GIFs, voice/video,
+  Opus/cpal, WebRTC, persisted settings, notifications, and the unread
+  title/macOS dock badge.
+- Local macOS verification: release package built, `plutil` passed,
+  `shasum -a 256 -c SHA256SUMS` passed, packaged `--version` printed the
+  expected client and protocol versions, and the debug app stayed alive for six
+  seconds with no panic.
 
 ### What is broken or stubbed
 
-- **Account settings are read-only.** Sign-out, password recovery, and
-  portable-identity controls are not implemented.
-- **There is no automatic update check.** About links to GitHub releases and
-  says so; no network check or downloader exists.
+- **No release has been tagged or published.** The tree is release-ready, but
+  `v0.1.0` still needs a human review and tag push. `CHANGELOG.md` has an
+  `Unreleased` section, not a versioned release section.
+- **CI has not run C05–C13 on Linux/Windows.** Only local macOS arm64 is
+  verified; Windows/Linux packaging scripts are defined but were not executed
+  locally. The new `notify-rust`, `xcap`, `nokhwa`, `objc2`, and PowerShell
+  paths are the main build risks.
+- **Artifacts are unsigned and not notarized.** macOS Gatekeeper and Windows
+  SmartScreen may warn. There is no Developer ID, hardened runtime,
+  Authenticode, Linux package signature, installer, or app-store build.
+- **There is no automatic updater.** This is a deliberate policy: About links
+  to GitHub releases and says updates are manual. No network check, download,
+  or remote execution path exists.
 - **Windows and Linux have no native badge.** Only the window title shows the
   unread count; the macOS dock badge is the only OS badge.
+- **Account settings are read-only.** Sign-out, password recovery, and
+  portable-identity controls are not implemented.
 - **GPUI 0.2.2 has no platform accessibility tree.** Controls have labels,
   tooltips, focus, and keyboard actions, but screen-reader semantics remain
   limited.
 - **Notifications do not track window focus.** They fire for messages in
   inactive channels even when the app is focused on another channel. There is
   no "only when unfocused" toggle.
-- No live desktop notification, dock badge, or OS permission prompt was
-  exercised. Provider/OS behavior may vary by desktop environment and app
-  bundling.
+- No live desktop notification, dock badge, screen reader, signing, or OS
+  permission prompt was exercised. Provider/OS behavior may vary by desktop
+  environment and app bundling.
 - **The GIF provider key is stored in the SQLite settings record** as an app
   key under ADR 0003, not in the keychain. It is redacted from Debug/logs but
   is plaintext on disk; this is a recorded policy choice.
@@ -98,6 +100,9 @@ Updated: 2026-12-09 by OpenCode (C12 Settings)
   not to a live media session.
 - Persisted settings override config/env; there is no "reset to config"
   action yet.
+- The docs check validates relative files, local anchors, guide sections, and
+  the pinned version. It does not make network requests or check external URL
+  liveness; it deliberately skips `spec/` and the workspace `target/`.
 - Retained C11 gaps: no AEC/NS/AGC, no effective SPEAK/STREAM permission
   resolution, no simulcast publishing, server-side STREAM loss does not stop
   local capture immediately, no camera MJPEG fallback, and no live SFU/TURN/
@@ -111,6 +116,35 @@ Updated: 2026-12-09 by OpenCode (C12 Settings)
 
 ### Traps and environment quirks
 
+- **A release tag must match `[workspace.package].version`.** The workflow
+  refuses `v0.1.0` when `Cargo.toml` says another version. Do not rewrite the
+  tag or force-push a published tag.
+- **Pushing a `v*` tag publishes.** The release workflow creates a GitHub
+  release. Do not push a tag until the final review is done; this session did
+  not tag or publish.
+- **`spec/` is untouched by C13.** `SPEC_VERSION`, `spec/SPEC_VERSION`, and
+  `spec/manifest.json` must agree. Use `make sync-spec`; never hand-edit the
+  vendored snapshot.
+- **The docs check is a Rust test.** It scans root `*.md`, `docs/**/*.md`, and
+  `plans/*.md`; it skips `spec/` and `target/`. New relative links and heading
+  anchors must resolve. It checks GitHub-style slugs; punctuation in a heading
+  changes the TOC anchor (this is why §10 was fixed).
+- **External URL liveness is not checked.** The docs test makes no network
+  requests. Do not turn CI into a flaky web crawler.
+- **`--version`/`--help` must stay before `run_app`.** They deliberately do not
+  load config, open SQLite, touch the keychain, or start GPUI. Moving them into
+  the app path breaks the pre-GPUI smoke test.
+- **The package scripts and workflow duplicate the version readers.** The
+  shell `awk`, PowerShell parser, and workflow `awk` all read
+  `[workspace.package].version`; keep them in sync if the manifest layout
+  changes.
+- **`dist/` is ignored.** Local archives and checksums are not committed.
+  The mac `.app` is assembled locally; the zip is the artifact.
+- **Packages are unsigned.** Do not add signing secrets, certificates, or
+  notarization claims without a new ADR and protected CI configuration.
+- **`docs/adr/0005-video.md` links to the published nest documentation.** Do
+  not restore a sibling-checkout path like `../../../nest/docs/video.md`; CI
+  does not have the other repository.
 - **`settings.v1` is the only settings key.** Bump the key/schema if the shape
   changes incompatibly; do not scatter new keys without a migration story.
 - **`SettingsValues::Debug` redacts the provider key.** Do not derive Debug
@@ -136,7 +170,7 @@ Updated: 2026-12-09 by OpenCode (C12 Settings)
 - **The provider key input is an entity.** Sync it after configure/save/reset;
   do not read it from a stale model.
 - **`notify-rust` platform risk.** macOS uses `mac-notification-sys`, Windows
-  uses WinRT toast, Linux uses zbus/D-Bus. CI has not run C12 yet.
+  uses WinRT toast, Linux uses zbus/D-Bus. CI has not run C12/C13 yet.
 - **GPUI is pinned to `=0.2.2`.** Keep `runtime_shaders`.
 - **The workspace forbids unsafe code.** Use safe `objc2` bindings; no raw
   `msg_send!`.
@@ -144,6 +178,9 @@ Updated: 2026-12-09 by OpenCode (C12 Settings)
   clippy.
 - macOS terminal runs report future-incompat warnings from `block`,
   `proc-macro-error2`, and older ecosystem crates; they do not fail the build.
+- The local `make package` release build takes a few minutes from cold and
+  writes ~9.5 MB mac zip (`~21 MB` binary stripped inside). Leave `dist/` out
+  of commits.
 
 ### Commands
 
@@ -152,48 +189,69 @@ make dev
 make test
 make lint
 make check
+make docs-check
+make package
 make sync-spec
-HUGINN_KEY_STORE=file HUGINN_DATA_DIR=/tmp/huginn-data cargo run -p huginn-client
-HUGINN_NOTIFICATIONS_DESKTOP=false cargo run -p huginn-client
+
+cargo run -p huginn-client -- --version
+cargo run -p huginn-client -- --help
+cargo test -p huginn-client --test docs
+cargo test -p huginn-client cli::
 cargo test -p huginn-ui settings
-cargo test -p huginn-ui settings_pane_opens_navigates_and_saves
-cargo test -p huginn-ui settings_shortcut_opens_and_escape_closes
 cargo test -p huginn-client settings::
 cargo test -p huginn-client notifications::
 cargo test -p huginn-client chat::tests::unread
+
+HUGINN_KEY_STORE=file HUGINN_DATA_DIR=/tmp/huginn-data cargo run -p huginn-client
+HUGINN_NOTIFICATIONS_DESKTOP=false cargo run -p huginn-client
+
+# Local macOS package smoke test
+./scripts/package.sh
+(cd dist && shasum -a 256 -c SHA256SUMS)
+dist/Huginn.app/Contents/MacOS/huginn-client --version
+
+# Release (only after final review; do not run casually)
+git tag -a v0.1.0 -m "Huginn Client 0.1.0"
+git push origin main
+git push origin v0.1.0
 ```
 
 ### Open questions and gaps
 
-- Should account sign-out/recovery land in C13 or a later security chunk?
+- When should the first `v0.1.0` tag be cut, and who reviews the final tree?
+- Should code signing/notarization be funded before the first public release,
+  or is an unsigned build with published checksums acceptable?
+- Should an updater ever exist? It needs a new ADR, signature verification,
+  rollback, and a trust model; it is deliberately absent now.
 - Should Windows/Linux native unread badges use a tray icon, a taskbar adapter,
   or only the title?
 - Should notifications add an "only when unfocused" policy? GPUI 0.2.2 has no
   window-activation observer; a foreground polling task would be needed.
+- Should account sign-out/recovery land in a later security chunk?
 - Should the GIF provider key move to the keychain despite ADR 0003 calling it
   an app key?
 - Should numeric video settings become text fields with validation?
 - Should live audio/video device changes restart the media path immediately?
 - Should persisted settings have a "reset to config" action?
-- How should automatic updates and signing work across the three platforms?
 - Which audio-processing stack should provide AEC/NS/AGC?
 - How should the client learn `SPEAK`/`STREAM` permission?
-- Should C13 or a later chunk add simulcast publishing?
+- Should a later chunk add simulcast publishing?
 - Should voice auto-rejoin after gateway reconnect?
 - Should self mute/deafen roll back on a failed REST update?
 - Should the jitter buffer prefill and run Opus PLC on gaps?
 - Where should channel/room gateway events be applied?
 - Where should cross-restart gateway resume state live?
-- CI has not yet run C11 or C12 on Linux/Windows; xcap/nokhwa/PipeWire and
-  notify-rust are the main build risks.
-- No unresolved protocol gaps. Settings and notifications are local-only and
-  do not add wire behavior.
+- CI has not yet run C05–C13 on Linux/Windows; xcap/nokhwa/PipeWire,
+  notify-rust, objc2, and the PowerShell packaging path are the main build
+  risks.
+- No unresolved protocol gaps. C13 changes are local-only and add no wire
+  behavior.
 
 ## Current state
 
 | Item | State |
 |---|---|
-| Git repository | `main`, C01–C12 commits, origin configured |
+| Git repository | `main`, C01–C13 commits, origin configured; no release tag |
 | Cargo workspace | complete, 10 crates plus the vendored `xattr` shim |
 | App window | onboarding → discovery → shell → chat + members + voice + video + settings |
 | Identity / recovery phrase | implemented and tested |
@@ -218,8 +276,13 @@ cargo test -p huginn-client chat::tests::unread
 | Settings | persisted pane for account/audio/video/appearance/notifications/GIF/shortcuts/about; account read-only |
 | Notifications | native desktop queue + policy, unread title, macOS dock badge; no Windows/Linux badge |
 | Accessibility | keyboard actions and labels; no GPUI accessibility tree |
-| CI | C05–C12 runs pending |
-| Next chunk | C13 — Polish and release |
+| CLI | `--version`/`--help` exit before GPUI; unknown args fail safely |
+| Documentation | 21-section guide complete; docs check covers links, anchors, sections, pending markers, and spec version |
+| Packaging | release profile; macOS `.app` zip, Linux tar.gz, Windows zip scripts; local SHA-256 |
+| Release workflow | tag-driven; tag/version + spec checks, workspace tests, cross-platform packages, combined checksums |
+| Signing / updates | unsigned and not notarized; manual GitHub downloads only, no updater |
+| CI | C05–C13 runs pending |
+| Next work | review and cut `v0.1.0`; no next chunk planned |
 
 ## Session log
 
@@ -412,3 +475,27 @@ cargo test -p huginn-client chat::tests::unread
   logged no panic. No live desktop notification, dock badge, screen reader, or
   OS permission prompt was exercised; Windows/Linux native badges and account
   sign-out remain gaps; CI result pending.
+
+### 2026-12-09 — C13 Polish and release
+- Created `plans/13-polish-release.md` from the chunk index.
+- Filled every pending `CLIENT_GUIDE.md` section (quickstart, system/trust
+  boundaries, REST, permissions, version negotiation, security, MVP walkthrough,
+  local nest/flock testing, implementation map, glossary, and AI usage) and
+  removed stale chunk-pending wording.
+- Added `crates/app/tests/docs.rs`: relative links, heading anchors, the 21
+  guide sections, pending markers, and the root/spec/manifest version match. It
+  caught and fixed the §10 TOC anchor and a sibling-checkout link in ADR 0005.
+- Added `make docs-check` and an explicit CI documentation step.
+- Added release-profile settings, `scripts/package.sh` (macOS `Huginn.app` zip,
+  Linux tar.gz), `scripts/package.ps1` (Windows zip), a tag-driven
+  `.github/workflows/release.yml`, and `/dist/` to `.gitignore`.
+- Added `--version`/`--help` before GPUI, safe unknown-argument errors, and the
+  manual-update About text.
+- Added `SECURITY.md`, `CHANGELOG.md`, `docs/release.md`, and ADR 0007
+  (unsigned artifacts, checksums, manual updates, rollback).
+- `make check` green; 488 tests, 1 ignored; docs check 6 tests. Debug process
+  smoke stayed alive for six seconds with no panic. Release package built on
+  macOS arm64; `plutil` passed, `SHA256SUMS` verified, and the packaged
+  `--version` printed `huginn-client 0.1.0` / `huginn-protocol 1.0.0-rc.1`.
+  No release tag, signing, notarization, Windows/Linux package run, or C13 CI
+  run was performed; CI result pending.
