@@ -235,9 +235,11 @@ impl AppServices {
         let flocks = match self.cache.setting(DISCOVERY_FLOCKS_KEY)? {
             Some(raw) => serde_json::from_str::<Vec<String>>(&raw).unwrap_or(defaults),
             None => {
-                let encoded = serde_json::to_string(&defaults)
-                    .map_err(|error| huginn_store::StoreError::Json(error.to_string()))?;
-                self.cache.set_setting(DISCOVERY_FLOCKS_KEY, &encoded)?;
+                if !defaults.is_empty() {
+                    let encoded = serde_json::to_string(&defaults)
+                        .map_err(|error| huginn_store::StoreError::Json(error.to_string()))?;
+                    self.cache.set_setting(DISCOVERY_FLOCKS_KEY, &encoded)?;
+                }
                 defaults
             }
         };
@@ -342,6 +344,30 @@ mod tests {
         );
         assert!(!services.store_ready());
         assert!(!services.vault_exists());
+    }
+
+    #[test]
+    fn empty_config_does_not_pin_the_flock_list() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        {
+            let services = AppServices::new(directory.path()).expect("services");
+            services
+                .install_discovery_flocks(Vec::new())
+                .expect("install");
+            assert!(services
+                .cache()
+                .setting(DISCOVERY_FLOCKS_KEY)
+                .expect("setting")
+                .is_none());
+        }
+        let services = AppServices::new(directory.path()).expect("reopen");
+        services
+            .install_discovery_flocks(vec!["https://late.example.test/".to_owned()])
+            .expect("install");
+        assert_eq!(
+            services.discovery_flocks(),
+            vec!["https://late.example.test/".to_owned()]
+        );
     }
 
     #[test]

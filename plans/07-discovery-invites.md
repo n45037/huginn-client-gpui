@@ -45,10 +45,10 @@ Normative reminders:
 
 ## Verification
 
-- `make check` — green locally on macOS arm64; 329 tests, 1 ignored.
+- `make check` — green locally on macOS arm64; 331 tests, 1 ignored.
 - `cargo test -p huginn-api` — 94 passed, including flock discovery/search.
 - `cargo test -p huginn-ui` — 110 passed, including discovery and onboarding.
-- `cargo test -p huginn-client` — 45 passed, including config persistence,
+- `cargo test -p huginn-client` — 47 passed, including config persistence,
   flock search merge, direct connect, and invite error mapping.
 - `cargo test -p huginn-store` — 15 passed.
 - `cargo test -p huginn-gateway` — 25 unit plus 5 loopback tests.

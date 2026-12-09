@@ -16,7 +16,7 @@ Updated: 2026-12-09 by OpenCode (C07 discovery and invites)
 - **Exact next task:** create `plans/08-attachments-reactions.md`, then C08 task 1.
   Do not start C08 in this session.
 - **Build/test:** `make check` is green locally on macOS arm64 with Rust 1.99.0.
-  329 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
+  331 tests pass, 0 fail, 1 ignored (real OS-keychain round-trip). Doc tests are
   0. C05–C07 CI have not reported yet at hand-off time; run CI before assuming
   Linux/Windows are green. New code paths are HTTP-only (flock well-known and
   search) plus config/settings persistence.
@@ -292,5 +292,5 @@ cargo test -p huginn-client onboarding::
   sort, result cards, add/remove flock controls, and per-flock health.
 - Carried invite codes from connect into registration and mapped closed,
   invalid, banned, incompatible, and unreachable errors.
-- `make check` green; 329 tests, 1 ignored. Process smoke test stayed alive and
+- `make check` green; 331 tests, 1 ignored. Process smoke test stayed alive and
   logged no panic. CI result pending at hand-off.

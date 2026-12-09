@@ -652,6 +652,12 @@ struct SearchOutcome {
     results: Vec<DiscoveryResult>,
 }
 
+impl SearchOutcome {
+    fn all_flocks_failed(&self) -> bool {
+        !self.flocks.is_empty() && self.flocks.iter().all(|flock| flock.health.is_failed())
+    }
+}
+
 struct FlockHealthOutcome {
     url: String,
     name: Option<String>,
@@ -732,12 +738,6 @@ async fn search_flocks(
         }
     }
 
-    if outcome.results.is_empty() && outcome.flocks.iter().all(|flock| flock.health.is_failed()) {
-        return Err(
-            "Every configured flock failed. Check the URLs, or connect directly to a nest."
-                .to_owned(),
-        );
-    }
     Ok(outcome)
 }
 
@@ -786,10 +786,18 @@ fn apply_search_outcome(
     outcome: SearchOutcome,
     cx: &mut Context<OnboardingView>,
 ) {
+    let all_failed = outcome.results.is_empty() && outcome.all_flocks_failed();
     for flock in outcome.flocks {
         view.set_discovery_flock(&flock.url, flock.name.as_deref(), flock.health, cx);
     }
-    view.set_discovery_results(outcome.results, cx);
+    if all_failed {
+        view.fail_discovery(
+            "Every configured flock failed. Check the URLs, or connect directly to a nest.",
+            cx,
+        );
+    } else {
+        view.set_discovery_results(outcome.results, cx);
+    }
 }
 
 fn auth_error_message(error: &ApiError) -> String {
@@ -1085,6 +1093,42 @@ mod tests {
                 .filter(|flock| flock.health.is_failed())
                 .count(),
             1
+        );
+    }
+
+    #[test]
+    fn all_failed_flocks_keep_their_health() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let directory = tempfile::tempdir().expect("temp dir");
+        let services = Arc::new(AppServices::new(directory.path()).expect("services"));
+        let outcome = runtime.block_on(async {
+            let first = wiremock::MockServer::start().await;
+            let second = wiremock::MockServer::start().await;
+            services
+                .install_discovery_flocks(vec![
+                    format!("{}/", first.uri()),
+                    format!("{}/", second.uri()),
+                ])
+                .expect("flocks");
+            search_flocks(
+                services.clone(),
+                String::new(),
+                Vec::new(),
+                Vec::new(),
+                DiscoverySort::Name,
+            )
+            .await
+            .expect("search")
+        });
+        assert!(outcome.results.is_empty());
+        assert!(outcome.all_flocks_failed());
+        assert_eq!(
+            outcome
+                .flocks
+                .iter()
+                .filter(|flock| flock.health.is_failed())
+                .count(),
+            2
         );
     }
 
