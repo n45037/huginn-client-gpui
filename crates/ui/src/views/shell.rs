@@ -803,6 +803,9 @@ impl ShellView {
 
     /// Opens the add-nest screen and starts a flock search when possible.
     pub fn open_nest_flow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.nest_flow.is_working() {
+            return;
+        }
         self.settings.close();
         self.nest_flow = NestFlow::Add;
         self.nest_error = None;
@@ -992,6 +995,9 @@ impl ShellView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.nest_flow.is_working() {
+            return;
+        }
         let url = url.into();
         if self
             .active_nest_url
