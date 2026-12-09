@@ -24,9 +24,9 @@
 use std::{collections::HashMap, sync::Arc, time::Duration as StdDuration};
 
 use huginn_api::{
-    Channel, GatewayToken, Member, MemberRemoveEvent, Message, MessageCreateRequest, MessageQuery,
-    MessageUpdateRequest, NestClient, PresenceUpdateEvent, Role, RoleDeleteEvent, Room, Timestamp,
-    TypingStartEvent,
+    Attachment, Channel, GatewayToken, Member, MemberRemoveEvent, Message, MessageCreateRequest,
+    MessageQuery, MessageUpdateRequest, NestClient, PresenceUpdateEvent, Role, RoleDeleteEvent,
+    Room, Timestamp, TypingStartEvent,
 };
 use huginn_gateway::GatewayHandle;
 use huginn_store::{
@@ -34,7 +34,8 @@ use huginn_store::{
     RoomRecord, Store, StoreError, UnreadCount,
 };
 use huginn_ui::{
-    ChannelEntry, ChannelKind, ChatMessage, MemberProfile, NestEntry, Presence, RoleInfo, RoomEntry,
+    ChannelEntry, ChannelKind, ChatAttachment, ChatMessage, ChatReaction, MemberProfile, NestEntry,
+    Presence, RoleInfo, RoomEntry,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -1271,6 +1272,29 @@ fn chat_message(message: &Message) -> ChatMessage {
             .as_ref()
             .map(|value| value.as_str().to_owned()),
         state: huginn_ui::ChatMessageState::Sent,
+        attachments: message.attachments.iter().map(chat_attachment).collect(),
+        reactions: message
+            .reactions
+            .iter()
+            .map(|reaction| ChatReaction {
+                emoji: reaction.emoji.clone(),
+                count: reaction.count,
+                me: reaction.me,
+            })
+            .collect(),
+    }
+}
+
+fn chat_attachment(attachment: &Attachment) -> ChatAttachment {
+    ChatAttachment {
+        id: attachment.id.clone(),
+        filename: attachment.filename.clone(),
+        content_type: attachment.content_type.clone(),
+        size_bytes: attachment.size_bytes,
+        width: attachment.width,
+        height: attachment.height,
+        url: attachment.url.clone(),
+        preview_path: None,
     }
 }
 

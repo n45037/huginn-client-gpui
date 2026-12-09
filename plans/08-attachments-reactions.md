@@ -23,7 +23,7 @@ Normative reminders:
 - [x] **Task 1 — Attachment and reaction API.**
   Add `ReactionEvent` and validate attachment/reaction payloads. Add authenticated multipart upload (bounded bytes), authenticated same-origin attachment download with a caller byte limit, and idempotent reaction add/remove with correct emoji path encoding. Tests with `wiremock` cover multipart/auth, download origin rejection, size limits, reaction methods, and event validation.
 
-- [ ] **Task 2 — Chat model for attachments, reactions, links, and picker state.**
+- [x] **Task 2 — Chat model for attachments, reactions, links, and picker state.**
   Extend `ChatMessage` with attachment and reaction rows. Add pending-upload state (uploading/uploaded/failed, progress, cancel/remove), image/file classification, authenticated preview paths, emoji picker target, lightbox state, and a pure `split_links` helper. Tests cover upload transitions, sendable attachment IDs, reaction toggling, link splitting, and preview/lightbox state.
 
 - [ ] **Task 3 — Attachment and reaction UI.**

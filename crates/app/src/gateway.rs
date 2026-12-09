@@ -457,6 +457,8 @@ mod tests {
             created_at: "2026-12-09T12:00:00.000Z".to_owned(),
             edited_at: None,
             state: ChatMessageState::Sent,
+            attachments: Vec::new(),
+            reactions: Vec::new(),
         }
     }
 
