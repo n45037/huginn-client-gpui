@@ -38,6 +38,7 @@ use tracing::{debug, info, warn};
 
 use crate::{
     chat::{self, ChatBootstrap, ChatCommand, ChatUpdate},
+    notifications::NotificationMessage,
     services::AppServices,
     settings,
     voice::{self, VoiceBootstrap, VoiceCommand, VoiceUpdate},
@@ -240,8 +241,17 @@ pub fn start(services: Arc<AppServices>, shell: Entity<ShellView>, cx: &mut App)
     });
 
     let update_weak = weak.clone();
+    let notifier = services.notifier().clone();
     cx.spawn(async move |cx| {
         while let Some(update) = updates_rx.recv().await {
+            if let ChatUpdate::Incoming { message } = &update {
+                let _ = notifier.notify(NotificationMessage {
+                    channel_id: message.channel_id.clone(),
+                    author_id: message.author_id.clone(),
+                    author_name: message.author_name.clone(),
+                    content: message.content.clone(),
+                });
+            }
             let alive = update_weak
                 .update(cx, |view, cx| apply_chat_update(view, update, cx))
                 .is_ok();
@@ -543,6 +553,7 @@ fn apply_chat_update(view: &mut ShellView, update: ChatUpdate, cx: &mut gpui::Co
                 view.upsert_chat_message(message, cx);
             }
         }
+        ChatUpdate::Incoming { .. } => {}
         ChatUpdate::Removed {
             channel_id,
             message_id,

@@ -24,6 +24,7 @@ pub mod chat;
 pub mod components;
 pub mod discovery;
 pub mod members;
+pub mod platform;
 pub mod root;
 pub mod settings;
 pub mod shell;

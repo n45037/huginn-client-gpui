@@ -32,7 +32,10 @@ use huginn_identity::{
 use huginn_store::Store;
 use tokio::runtime::Runtime;
 
-use crate::config::{GifConfig, NotificationsConfig, VideoConfig, VoiceConfig};
+use crate::{
+    config::{GifConfig, NotificationsConfig, VideoConfig, VoiceConfig},
+    notifications::Notifier,
+};
 
 /// The encrypted fallback vault file name inside the data directory.
 pub const VAULT_FILE_NAME: &str = "vault.huginn";
@@ -123,6 +126,7 @@ pub struct AppServices {
     video: Mutex<VideoConfig>,
     settings: Mutex<huginn_ui::SettingsValues>,
     notifications: Mutex<NotificationsConfig>,
+    notifier: Notifier,
 }
 
 impl AppServices {
@@ -155,6 +159,7 @@ impl AppServices {
             video: Mutex::new(VideoConfig::default()),
             settings: Mutex::new(huginn_ui::SettingsValues::default()),
             notifications: Mutex::new(NotificationsConfig::default()),
+            notifier: Notifier::spawn(true),
         })
     }
 
@@ -205,6 +210,7 @@ impl AppServices {
 
     /// Installs desktop notification preferences.
     pub fn configure_notifications(&self, config: NotificationsConfig) {
+        self.notifier.set_enabled(config.desktop);
         if let Ok(mut notifications) = self.notifications.lock() {
             *notifications = config;
         }
@@ -216,6 +222,11 @@ impl AppServices {
             .lock()
             .map(|notifications| notifications.clone())
             .unwrap_or_default()
+    }
+
+    /// The desktop notifier handle.
+    pub fn notifier(&self) -> &Notifier {
+        &self.notifier
     }
 
     /// Installs the GIF provider configuration.

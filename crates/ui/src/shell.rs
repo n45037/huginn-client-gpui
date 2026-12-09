@@ -606,6 +606,26 @@ impl ShellState {
         changed
     }
 
+    /// Sums advisory unread counts across every visible channel.
+    pub fn total_unread(&self) -> u32 {
+        self.nests
+            .iter()
+            .flat_map(|nest| &nest.rooms)
+            .flat_map(|room| &room.channels)
+            .map(|channel| channel.unread)
+            .fold(0u32, u32::saturating_add)
+    }
+
+    /// The window title with the total unread badge.
+    pub fn unread_title(&self) -> String {
+        let total = self.total_unread();
+        if total == 0 {
+            "Huginn".to_owned()
+        } else {
+            format!("Huginn ({total})")
+        }
+    }
+
     /// Replaces the main-pane status.
     pub fn set_status(&mut self, status: ShellStatus) -> bool {
         if self.status == status {
@@ -844,6 +864,8 @@ mod tests {
             ConnectionState::Online,
         );
         assert!(state.set_channel_unread("chn_2", 3));
+        assert_eq!(state.total_unread(), 3);
+        assert_eq!(state.unread_title(), "Huginn (3)");
         assert_eq!(
             state
                 .selected_nest()
@@ -857,6 +879,8 @@ mod tests {
         assert!(!state.set_channel_unread("chn_2", 3));
         assert!(!state.set_channel_unread("chn_missing", 9));
         assert!(state.set_channel_unread("chn_2", 0));
+        assert_eq!(state.total_unread(), 0);
+        assert_eq!(state.unread_title(), "Huginn");
         assert_eq!(
             state
                 .selected_nest()

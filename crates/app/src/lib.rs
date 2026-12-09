@@ -31,6 +31,7 @@ pub mod config;
 pub mod crash;
 pub mod gateway;
 pub mod logging;
+pub mod notifications;
 pub mod onboarding;
 pub mod services;
 pub mod settings;

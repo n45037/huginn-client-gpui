@@ -303,6 +303,8 @@ pub struct ShellView {
     gif_search: gpui::Entity<TextInput>,
     gif_autoplay: bool,
     chat_list: ListState,
+    last_window_title: String,
+    last_badge: u32,
     on_intent: Option<IntentHandler>,
 }
 
@@ -353,6 +355,8 @@ impl ShellView {
             gif_search,
             gif_autoplay: true,
             chat_list: ListState::new(0, ListAlignment::Bottom, px(400.0)),
+            last_window_title: "Huginn".to_owned(),
+            last_badge: 0,
             on_intent: None,
         }
     }
@@ -5415,6 +5419,17 @@ impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let layout = ShellLayout::for_width(f32::from(window.viewport_size().width));
+
+        let title = self.state.unread_title();
+        if self.last_window_title != title {
+            window.set_window_title(&title);
+            self.last_window_title = title;
+        }
+        let badge = self.state.total_unread();
+        if self.last_badge != badge {
+            crate::platform::set_dock_badge(badge);
+            self.last_badge = badge;
+        }
 
         let rail = self.render_nest_rail(layout, theme, cx);
         let sidebar = self.render_channel_sidebar(layout, theme, cx);

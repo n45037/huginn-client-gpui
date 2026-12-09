@@ -25,7 +25,7 @@ Normative reminders:
 - [x] **Task 2 — Settings UI and runtime apply.**
   Add a settings pane opened from the sidebar gear with Account, Audio, Video, Appearance, Notifications, GIF, Shortcuts, and About tabs. Wire Save/Reset/Close, theme switching, GIF provider/key/autoplay, audio/video device choices, notification toggles, and read-only session/about/log paths. Add `ShellIntent` and app-worker plumbing to persist and apply values; push updated audio/video configs to the voice worker. Tests cover tab navigation, editing/saving, theme and GIF application, and shell rendering selectors.
 
-- [ ] **Task 3 — Native notifications and unread badge.**
+- [x] **Task 3 — Native notifications and unread badge.**
   Add a background notifier using `notify-rust` behind a testable policy. Emit an incoming-message update only for created messages in inactive channels, skip the author's own messages, and notify through a non-blocking queue when enabled. Track total unread and show it in the window title, with a macOS dock badge where the safe GPUI/objc2 APIs allow it. Tests cover policy decisions, disabled behavior, unread totals, and badge formatting.
 
 - [ ] **Task 4 — Keybinds and accessibility.**

@@ -254,6 +254,11 @@ pub enum ChatUpdate {
         /// Authoritative message.
         message: ChatMessage,
     },
+    /// A newly created message arrived in an inactive channel.
+    Incoming {
+        /// Authoritative message for a desktop notification.
+        message: ChatMessage,
+    },
     /// A message was removed.
     Removed {
         /// Channel ID.
@@ -1112,8 +1117,12 @@ impl Worker {
                 self.persist_read(&message.channel_id, &message.id).await;
             }
         } else if created
+            && message.author.id != self.bootstrap.user_id
             && should_increment_unread(self.active_channel.as_deref(), &message.channel_id)
         {
+            self.emit_update(ChatUpdate::Incoming {
+                message: chat_message(&message),
+            });
             let nest_id = self.bootstrap.nest_id.clone();
             let channel_id = message.channel_id.clone();
             let store = self.store.clone();

@@ -19,6 +19,7 @@ huginn-rtc.workspace = true
 huginn-identity.workspace = true
 huginn-store.workspace = true
 huginn-ui.workspace = true
+notify-rust.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
