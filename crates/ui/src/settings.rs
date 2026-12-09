@@ -600,6 +600,9 @@ pub fn default_shortcuts() -> Vec<ShortcutInfo> {
         ("Ctrl + Alt + ↑ / ↓", "Previous or next nest"),
         ("Ctrl/Cmd + Shift + M", "Toggle the member list"),
         ("Ctrl/Cmd + Shift + 1…8", "Jump to a settings tab"),
+        ("Ctrl + Alt + ← / →", "Previous or next settings tab"),
+        ("Ctrl/Cmd + S", "Save settings"),
+        ("Ctrl/Cmd + Shift + R", "Reset unsaved settings"),
         ("Ctrl/Cmd + Shift + V", "Paste an image from the clipboard"),
         ("Enter", "Send the composer message"),
     ]

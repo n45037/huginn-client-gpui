@@ -253,6 +253,16 @@ pub struct NextSettingsTab;
 #[action(namespace = huginn_shell, no_json)]
 pub struct PreviousSettingsTab;
 
+/// Saves the settings pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
+#[action(namespace = huginn_shell, no_json)]
+pub struct SaveSettings;
+
+/// Resets unsaved settings edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
+#[action(namespace = huginn_shell, no_json)]
+pub struct ResetSettings;
+
 /// Emoji offered by the quick reaction picker.
 const QUICK_EMOJIS: [&str; 8] = ["👍", "❤️", "😂", "🎉", "😮", "😢", "🔥", "👀"];
 
@@ -280,6 +290,10 @@ pub fn bind_shell_keys(cx: &mut App) {
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("ctrl-alt-right", NextSettingsTab, None),
         KeyBinding::new("ctrl-alt-left", PreviousSettingsTab, None),
+        KeyBinding::new("cmd-s", SaveSettings, None),
+        KeyBinding::new("ctrl-s", SaveSettings, None),
+        KeyBinding::new("cmd-shift-r", ResetSettings, None),
+        KeyBinding::new("ctrl-shift-r", ResetSettings, None),
         KeyBinding::new("cmd-shift-v", PasteImage, None),
         KeyBinding::new("ctrl-shift-v", PasteImage, None),
         KeyBinding::new("escape", DismissOverlay, None),
@@ -798,6 +812,12 @@ impl ShellView {
     pub fn select_settings_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         self.settings.select_tab(tab);
         cx.notify();
+    }
+
+    /// Focuses the GIF provider key field.
+    pub fn focus_settings_api_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_api_key
+            .update(cx, |input, _cx| input.focus(window));
     }
 
     /// Selects the next settings tab.
@@ -2632,9 +2652,14 @@ impl ShellView {
                         theme.text_muted
                     })
                     .child(tab.label())
-                    .on_click(move |_, _, cx| {
-                        this.update(cx, |view, cx| view.select_settings_tab(tab, cx))
-                            .ok();
+                    .on_click(move |_, window, cx| {
+                        this.update(cx, |view, cx| {
+                            view.select_settings_tab(tab, cx);
+                            if tab == SettingsTab::Gif {
+                                view.focus_settings_api_key(window, cx);
+                            }
+                        })
+                        .ok();
                     }),
             );
         }
@@ -3125,7 +3150,11 @@ impl ShellView {
             SettingsTab::Shortcuts => {
                 content = content.child(Self::settings_note(
                     theme,
-                    "The shortcut catalog is read-only in this chunk.",
+                    "The shortcut catalog is read-only in this chunk. Use Tab to reach the GIF provider key field.",
+                ))
+                .child(Self::settings_note(
+                    theme,
+                    "GPUI 0.2.2 has no platform accessibility tree yet; controls carry labels and keyboard actions, but screen-reader support is limited.",
                 ));
                 for shortcut in self.settings.shortcuts() {
                     content = content.child(
@@ -5489,6 +5518,16 @@ impl Render for ShellView {
             .on_action(
                 cx.listener(|view, _: &PreviousSettingsTab, _, cx| view.previous_settings_tab(cx)),
             )
+            .on_action(cx.listener(|view, _: &SaveSettings, window, cx| {
+                if view.settings.is_open() {
+                    view.save_settings(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|view, _: &ResetSettings, _, cx| {
+                if view.settings.is_open() {
+                    view.reset_settings(cx);
+                }
+            }))
             .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
                 if !view.settings.is_open() {
                     return;
@@ -6752,6 +6791,11 @@ mod tests {
         assert_eq!(
             view.read_with(cx, |view, _| view.settings().tab()),
             crate::settings::SettingsTab::Video
+        );
+        cx.simulate_keystrokes("ctrl-s");
+        assert_eq!(
+            view.read_with(cx, |view, _| view.settings().status().clone()),
+            crate::settings::SettingsStatus::Saving
         );
         cx.simulate_keystrokes("escape");
         assert!(!view.read_with(cx, |view, _| view.settings().is_open()));

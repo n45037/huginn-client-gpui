@@ -28,7 +28,7 @@ Normative reminders:
 - [x] **Task 3 — Native notifications and unread badge.**
   Add a background notifier using `notify-rust` behind a testable policy. Emit an incoming-message update only for created messages in inactive channels, skip the author's own messages, and notify through a non-blocking queue when enabled. Track total unread and show it in the window title, with a macOS dock badge where the safe GPUI/objc2 APIs allow it. Tests cover policy decisions, disabled behavior, unread totals, and badge formatting.
 
-- [ ] **Task 4 — Keybinds and accessibility.**
+- [x] **Task 4 — Keybinds and accessibility.**
   Add `Cmd/Ctrl+,` to open settings, extend Escape to close the pane, add settings-tab keyboard shortcuts, and publish a shortcut catalog in the settings UI. Add focus/tab stops to settings controls, accessible labels/tooltips, and a clear keyboard path through the pane. Record the GPUI 0.2.2 screen-reader limitation. Tests cover the new actions, tab selection, close behavior, and focusable controls.
 
 - [ ] **Task 5 — Docs and verification.**
