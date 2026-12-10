@@ -1,5 +1,10 @@
 # PROGRESS.md — Huginn Client
 
+> **Archived 2026-12-10.** This Rust/GPUI client is retired and superseded by
+> the C++/Qt client in [`huginn-client`](https://github.com/n45037/huginn-client).
+> No further sessions run in this repository. The history below is kept as a
+> reference for pitfalls and verified behavior.
+
 Updated: 2026-12-10 by OpenCode (media latency, GIF send, and picker fixes)
 
 ## Hand-off

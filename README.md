@@ -1,4 +1,11 @@
-# Huginn Client
+# Huginn Client (GPUI) — archived
+
+> **Archived 2026-12-10.** This Rust/GPUI client is retired and superseded by
+> the C++/Qt client in
+> [`huginn-client`](https://github.com/n45037/huginn-client). The repository is
+> read-only and kept for reference; it is not developed further. The protocol
+> and its pinned snapshot remain valid, and `CLIENT_GUIDE.md` moved to the new
+> repository.
 
 The reference desktop client for the Huginn network: a native, Discord-like
 application written in Rust with GPUI. It connects directly to self-hosted
