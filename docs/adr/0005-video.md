@@ -2,6 +2,7 @@
 
 Status: accepted
 Date: 2026-12-09
+Revised: 2026-12-10 (streaming screen capture, full-size previews)
 Supersedes: none
 
 ## Context
@@ -28,10 +29,15 @@ webview.
 - **Capture.** Cameras are enumerated and captured through `nokhwa` with the
   native AVFoundation, Media Foundation, or V4L2 backend with YUYV/RAWRGB
   formats.
-  Screens are enumerated and captured through `xcap` by polling the selected
-  monitor at the configured frame rate. Both run on a dedicated capture thread;
-  frames are validated, letterboxed to the configured size (default 1280×720),
-  encoded as VP8, and sent through a Tokio channel.
+  Screens are enumerated through `xcap` and captured through its streaming
+  recorder on macOS (ScreenCaptureKit) and Windows (Windows Graphics Capture),
+  falling back to polling the selected monitor on other platforms or when the
+  recorder cannot start. The streaming path asks for logical-size frames so the
+  compositor downscales a Retina display before the CPU pipeline sees it. Both
+  paths run on a dedicated capture thread; frames are validated, letterboxed to
+  the configured size (default 1280×720), encoded as VP8, and sent through a
+  Tokio channel. The unencoded letterboxed frame is emitted as the local
+  self-view before encoding, at most every 66ms.
 - **Publishing.** C11 publishes one RID-less layer per source. This is
   protocol-valid: the SFU treats a track without a RID as a single full-quality
   source and still performs subscriber-side layer selection and REMB-based
@@ -45,9 +51,16 @@ webview.
   the audio session untouched and reports a safe error.
 - **Rendering.** The app converts decoded RGBA frames into GPUI `RenderImage`
   values (BGRA) on the worker, downscales remote frames to at most 640×360,
-  and sends them to `huginn-ui::video`. The shell renders a local preview and
-  one tile per remote SFU track. v1 has no camera/screen label, so tiles use the
-  publisher's display name and the member's declared flags only.
+  and sends them to `huginn-ui::video`. The local self-view is the full
+  letterboxed frame, so the focused view is sharp on a Retina display. The shell
+  renders a local preview and one tile per remote SFU track. v1 has no
+  camera/screen label, so tiles use the publisher's display name and the
+  member's declared flags only.
+- **Keyframe feedback.** A small interceptor marks inbound PLI/FIR as
+  application-visible. Each local video track listens for
+  `TrackLocalEvent::OnRtcpPacket` and tells its capture thread to force the next
+  encoded frame to be a keyframe. This recovers a remote decoder after loss and
+  lets late subscribers start decoding.
 - **Failure isolation.** A camera or screen permission denial, device loss, or
   capture error stops that source, clears its REST flag, and leaves audio, the
   roster, and the other video source alone. Video surface support is hidden
@@ -55,9 +68,10 @@ webview.
 
 ## Consequences
 
-- Screen capture polls a monitor rather than using a platform frame callback;
-  it costs CPU proportionally to the configured frame rate and is not a video
-  recorder pipeline.
+- Screen capture uses the platform streaming recorder on macOS and Windows and
+  falls back to polling elsewhere. The recorder delivers frames at the configured
+  rate, downscaled by the compositor when possible, so CPU cost follows encoded
+  frames rather than the full native resolution.
 - There is no camera hot-plug or default-device switch mid-session. A stream
   error ends that source and the user retries.
 - There is no simulcast publishing, layer preference, or client bandwidth hint

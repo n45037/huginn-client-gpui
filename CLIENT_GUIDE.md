@@ -935,8 +935,14 @@ reference client captures on a dedicated thread, letterboxes to 1280×720 by
 default, encodes VP8 in pure Rust, adds camera and screen tracks to the existing
 peer, depacketizes VP8 from `video-<user_id>-<mid>` tracks, requests a keyframe
 with a PLI after decode gaps, and downscales remote frames to 640×360 before
-rendering them as GPUI `RenderImage` tiles. Never block the UI on a camera,
-screen, codec, or ICE call.
+rendering them as GPUI `RenderImage` tiles. On macOS it uses ScreenCaptureKit
+streaming frames at logical size (the compositor performs the Retina
+downscale); Windows uses Windows Graphics Capture; other platforms poll. A
+client must also read inbound PLI/FIR feedback for its local video tracks and
+force a keyframe, or a remote decoder cannot recover after loss. Emit the local
+self-view from the unencoded letterboxed frame at up to about 15 FPS; never make
+the preview wait for the encoder. Never block the UI on a camera, screen, codec,
+or ICE call.
 
 **Events and UI.** `voice.state` is the lasting roster record and is a full
 replacement per user; a null `channel_id` means the member left. `voice.speaking`

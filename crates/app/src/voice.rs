@@ -958,6 +958,16 @@ impl Worker {
                 )
                 .await;
             }
+            MediaEvent::Rtc(RtcEvent::VideoKeyframeRequested { camera }) => {
+                let capture = if camera {
+                    self.camera_capture.as_ref()
+                } else {
+                    self.screen_capture.as_ref()
+                };
+                if let Some(capture) = capture {
+                    capture.request_keyframe();
+                }
+            }
             MediaEvent::Rtc(RtcEvent::TrackEnded { .. })
             | MediaEvent::Rtc(RtcEvent::Connected)
             | MediaEvent::Rtc(RtcEvent::LocalOffer { .. })
@@ -1158,6 +1168,11 @@ fn spawn_media(
                         RtcEvent::VideoError(message) => {
                             let _ =
                                 events.send(MediaEvent::Rtc(RtcEvent::VideoError(message)));
+                        }
+                        RtcEvent::VideoKeyframeRequested { camera } => {
+                            let _ = events.send(MediaEvent::Rtc(
+                                RtcEvent::VideoKeyframeRequested { camera },
+                            ));
                         }
                         other @ (RtcEvent::Disconnected | RtcEvent::Error(_)) => {
                             let _ = events.send(MediaEvent::Rtc(other));

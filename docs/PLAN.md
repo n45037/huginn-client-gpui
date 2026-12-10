@@ -402,9 +402,11 @@ Create ADRs in `docs/adr/` for:
   channel UI and controls, cpal capture/playback, Opus encode/decode, a
   webrtc 0.21 peer with polite-offer rollback and SDP validation, and app
   orchestration. Full AEC/NS/AGC remains deferred.
-- C11 is complete: camera and screen enumeration/capture, RGBA/I420 conversion,
-  pure-Rust VP8 encode/decode, camera and screen tracks on the existing voice
-  PeerConnection, remote VP8 depacketization/decode with PLI requests, a pure
+- C11 is complete: camera and screen enumeration/capture (ScreenCaptureKit and
+  Windows Graphics Capture streaming with a polling fallback), RGBA/I420
+  conversion, pure-Rust VP8 encode/decode, camera and screen tracks on the
+  existing voice PeerConnection, remote VP8 depacketization/decode with PLI
+  requests, inbound PLI/FIR keyframe recovery for local tracks, a pure
   video-stage model with source picker and tiles, GPUI `RenderImage` rendering,
   `[video]` configuration, REST `self_video`/`self_stream` orchestration, and
   per-source permission/device failure isolation. Simulcast publishing remains

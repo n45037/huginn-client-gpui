@@ -1,24 +1,29 @@
 # PROGRESS.md — Huginn Client
 
-Updated: 2026-12-09 by OpenCode (C15 interface and nest discovery)
+Updated: 2026-12-10 by OpenCode (media latency and GIF picker crash)
 
 ## Hand-off
 
-- **Last session:** 2026-12-09 — completed C15 interface and nest discovery.
+- **Last session:** 2026-12-10 — fixed the GIF picker crash, streamed screen
+  capture, decoupled and enlarged the local preview, and forwarded PLI/FIR
+  keyframe feedback.
 - **Current chunk:** C15 — Interface and nest discovery. **Status: complete.**
 - **Next chunk:** none planned. Review the C15 UI against a live nest, then cut
   `v0.1.0` following [`release.md`](release.md).
 - **Exact next task:** run a disposable nest RC.2 and a flock, then exercise
-  the rail plus → flock search → join/registration → switch path. After that,
-  review the tree and cut `v0.1.0`.
+  the rail plus → flock search → join/registration → switch path. Specifically
+  re-test screen sharing in a **release** build, the GIF picker with remote
+  thumbnails, and a second viewer receiving the stream.
 - **Build/test:** `make check` is green locally on macOS arm64; `cargo test
-  --workspace` reports 500 passed, 0 failed, 1 ignored. `make docs-check` is
-  green with 6 integration tests. CI has still not run C05–C15 on Linux/Windows.
-- **Smoke tests:** the debug binary stayed alive for six seconds with no panic.
-  No live nest, flock, gateway, or UI interaction was performed; the join,
-  registration, and switch paths are covered by model/widget tests, not a real
-  socket.
-- **Git:** main has C01–C15 history. No release tag was cut.
+  --workspace` reports 504 passed, 0 failed, 1 ignored. `make docs-check` is
+  green with 6 integration tests. `cargo build --release -p huginn-client` is
+  green. CI has still not run C05–C15 on Linux/Windows.
+- **Smoke tests:** no live screen-share or GIF-picker interaction was performed
+  in this session. The non-Tokio HTTP path is covered by a regression test that
+  reproduces the GIF crash without entering a Tokio runtime. The capture and
+  PLI paths are covered by model/interceptor tests, not a live SFU.
+- **Git:** main has C01–C15 history plus the GIF/media fixes. No release tag was
+  cut.
 
 ### What works
 
@@ -41,6 +46,22 @@ Updated: 2026-12-09 by OpenCode (C15 interface and nest discovery)
   remote track) opens a large focused view with the stream name; clicking again,
   Restore grid, or Escape returns to the tile grid. Focus clears automatically
   when the source or track ends.
+- **Streaming screen capture.** macOS uses xcap's ScreenCaptureKit recorder and
+  Windows uses Windows Graphics Capture; Linux and recorder failures fall back to
+  monitor polling. The streaming path asks for logical-size frames, so a Retina
+  display is downscaled by the compositor instead of capturing every native
+  pixel. The capture thread logs per-second FPS and capture/scale/encode/preview
+  timings at debug level.
+- **Live self-view before encode.** The local preview is the unencoded
+  letterboxed frame, emitted at most every 66ms before VP8 encoding. It is full
+  1280×720, so the focused preview matches the Retina physical size instead of a
+  480×270 upscale.
+- **PLI/FIR keyframe recovery.** A custom interceptor marks inbound keyframe
+  feedback as application-visible; each local video track forwards it to its
+  capture thread, which forces the next encoded frame to be a keyframe.
+- **GIF picker HTTP safety.** The GPUI HTTP adapter now runs reqwest on the app's
+  Tokio runtime, so opening the picker cannot hit "no reactor running" on GPUI's
+  asset executor. A regression test drives `send` from a non-Tokio executor.
 - **Add-nest screen.** The previously disabled rail plus opens an in-shell
   screen with URL + invite join, a working flock search (sort, per-flock health,
   partial failures), inline flock add/remove, and result cards with Join
@@ -91,6 +112,13 @@ Updated: 2026-12-09 by OpenCode (C15 interface and nest discovery)
   error.
 - **No live end-to-end run.** The Server tab, typing, and structure refresh were
   not exercised against a running nest RC.2 or a real gateway in this session.
+- **No live screen/GIF run.** ScreenCaptureKit streaming, the GIF picker, and
+  PLI-driven keyframe recovery are covered by codec/interceptor and non-Tokio
+  HTTP tests only. Re-test them in a release build on macOS and with a second
+  viewer before tagging `v0.1.0`.
+- **Linux screen capture still polls.** The streaming recorder is enabled for
+  macOS and Windows; Linux falls back to `Monitor::capture_image` until the
+  PipeWire recorder is exercised in CI.
 - **Chat REST 401 refresh remains.** Chat REST calls still do not transparently
   refresh an expired access token; the gateway refresh path is separate.
 - **Room/channel UI is partial.** The Server tab does not expose position
@@ -115,6 +143,18 @@ Updated: 2026-12-09 by OpenCode (C15 interface and nest discovery)
 - **GIF media is fetched by GPUI, not `huginn-ui`.** The UI only passes validated
   HTTPS URLs to `img()`. The app installs the HTTP client at startup; do not add
   a second download path or persist provider bytes.
+- **Run video in a release build.** The dev profile leaves `vp8-encoder` and
+  `vp8-decoder` unoptimized, and the encoder self-decodes every frame under
+  `debug_assertions`. `make dev` is fine for UI work; `cargo run --release -p
+  huginn-client` is the supported way to judge capture latency.
+- **ScreenCaptureKit logical frames.** `OutputSize::Logical` returns monitor
+  points (for example 1512×982 on a 3024×1964 display). The letterbox step still
+  scales to the configured 1280×720; do not assume the recorder returns exactly
+  the configured size. `excludes_own_windows(true)` keeps the client window out
+  of its own share, avoiding a preview mirror.
+- **The recorder channel is rendezvous (`sync_channel(0)`).** Read frames
+  continuously on the capture thread; do not add an unbounded queue or the
+  ScreenCaptureKit callback will block on stale frames.
 - **`nests.known` stores public metadata only.** It is a JSON array of origin +
   display name. Never add tokens or session records to it; sessions stay in the
   secret vault.
@@ -219,7 +259,7 @@ cargo test -p huginn-client --test docs
 | Reactions | pills, quick picker, REST toggles, gateway events |
 | Links | https-only external open |
 | GIFs | Klipy default, Giphy fallback, picker, direct CDN image loading, animated embeds, autoplay setting |
-| Voice / video | REST lifecycle, `VOICE_SIGNAL`, cpal+Opus, VP8 camera/screen, click-to-focus large stream preview |
+| Voice / video | REST lifecycle, `VOICE_SIGNAL`, cpal+Opus, VP8 camera/screen, streaming screen capture, full-size live preview, PLI keyframe recovery, click-to-focus large stream preview |
 | Settings | persisted pane; Account, Audio, Video, Server, Appearance, Notifications, GIF, Shortcuts, About |
 | Notifications | native desktop queue + policy, unread title, macOS dock badge |
 | Accessibility | keyboard actions and labels; no GPUI accessibility tree |
@@ -228,6 +268,26 @@ cargo test -p huginn-client --test docs
 | Next work | live review, then `v0.1.0` |
 
 ## Session log
+
+### 2026-12-10 — video latency and GIF picker crash
+- Diagnosed the self-view latency: it was emitted only every third capture
+  iteration *after* a serial full-Retina `capture_image`, downscale, I420
+  conversion, and VP8 encode. Release removed the debug penalty but left the
+  per-frame capture cost.
+- Switched macOS/Windows screen capture to xcap's streaming recorder
+  (ScreenCaptureKit / Windows Graphics Capture) with `OutputSize::Logical` and
+  a polling fallback.
+- Moved the local preview before encoding, made it time-throttled at 66ms, and
+  removed the 480×270 downscale; it now uses the letterboxed frame directly.
+- Added per-second debug throughput counters in the capture thread.
+- Fixed the GIF picker crash: GPUI polls `HttpClient::send` on its own executor,
+  which has no Tokio reactor. `ReqwestHttpClient` now spawns the exchange on the
+  app runtime and awaits a oneshot. Added a regression test that polls from a
+  non-Tokio thread.
+- Added a PLI/FIR interceptor and per-track listener; the capture thread forces
+  a keyframe on request.
+- `make check`, `make docs-check`, and the release build are green; 504 tests
+  pass. No live screen share, GIF picker, or second peer was exercised.
 
 ### 2026-12-09 — large stream previews
 - Added `VideoFocus` to the pure video model: local preview or one remote track.

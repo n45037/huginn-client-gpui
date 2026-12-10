@@ -216,17 +216,21 @@ client never adds video tracks or sets `self_video`/`self_stream` when either
 gate is false.
 
 `huginn-media` owns camera enumeration and capture through `nokhwa`, screen
-enumeration and polling through `xcap`, RGBA/I420 conversion and letterboxing,
-and pure-Rust VP8 encode/decode. Capture runs on a dedicated thread; encoded
-frames reach the peer through a Tokio channel. No capture or codec call runs on
-the GPUI foreground thread.
+enumeration and capture through `xcap` (ScreenCaptureKit/Windows Graphics
+Capture streaming with a polling fallback), RGBA/I420 conversion and
+letterboxing, and pure-Rust VP8 encode/decode. Capture runs on a dedicated
+thread; encoded frames reach the peer through a Tokio channel. The unencoded
+letterboxed frame is emitted as the local self-view before encoding. No capture
+or codec call runs on the GPUI foreground thread.
 
 `huginn-rtc` adds a camera and/or screen `TrackLocalStaticSample` to the
 existing peer, each with its own VP8 transceiver. A toggle adds or removes the
 track and creates a fresh offer under the same polite-negotiation rules.
 Remote `video-<user_id>-<mid>` tracks are depacketized with the VP8 RTP
 depacketizer, decoded to RGBA, downscaled for the UI, and emitted to the app;
-decode gaps send a rate-limited PLI. C11 publishes one RID-less layer per
+decode gaps send a rate-limited PLI. Inbound PLI/FIR for a local track is marked
+for the application by a keyframe interceptor and forces the capture thread's
+next frame to be a keyframe. C11 publishes one RID-less layer per
 source, which the SFU treats as full quality. Simulcast publishing and client
 layer hints are a recorded follow-up.
 

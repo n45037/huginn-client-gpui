@@ -21,6 +21,7 @@
 //! logs SDP, candidates, or TURN credentials.
 
 use std::{
+    collections::VecDeque,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -33,6 +34,7 @@ use huginn_media::{
     MIN_BITRATE_BPS, MIN_DIMENSION,
 };
 use rtc::{
+    interceptor::{Attribute, Interceptor, Packet, Slot, StreamInfo, TaggedPacket},
     media::Sample,
     media_stream::MediaStreamTrack,
     peer_connection::{
@@ -44,18 +46,22 @@ use rtc::{
         sdp::RTCSessionDescription,
         transport::{RTCIceCandidateInit, RTCIceServer},
     },
-    rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication,
+    rtcp::payload_feedbacks::{
+        full_intra_request::FullIntraRequest, picture_loss_indication::PictureLossIndication,
+    },
     rtp::{codec::vp8::Vp8Packet, packetizer::Depacketizer},
     rtp_transceiver::{
         rtp_sender::{RTCRtpCodec, RTCRtpCodingParameters, RTCRtpEncodingParameters, RtpCodecKind},
         PayloadType, SSRC,
     },
+    sansio::Protocol,
+    shared::error::Error as InterceptorError,
 };
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
 use webrtc::{
     media_stream::{
-        track_local::{static_sample::TrackLocalStaticSample, TrackLocal},
+        track_local::{static_sample::TrackLocalStaticSample, TrackLocal, TrackLocalEvent},
         track_remote::{TrackRemote, TrackRemoteEvent},
         Track,
     },
@@ -207,6 +213,11 @@ pub enum RtcEvent {
         /// SFU track ID.
         track_id: String,
     },
+    /// The remote asked the publisher for a keyframe.
+    VideoKeyframeRequested {
+        /// Whether the request targets the camera rather than the screen.
+        camera: bool,
+    },
     /// A local video track could not be configured or renegotiated.
     VideoError(String),
     /// A peer operation failed.
@@ -338,7 +349,8 @@ pub async fn start(config: RtcConfig) -> Result<RtcHandle, RtcError> {
         .map_err(|error| RtcError::Build(error.to_string()))?;
     let registry =
         register_default_interceptors(rtc::interceptor::Registry::new(), &mut media_engine)
-            .map_err(|error| RtcError::Build(error.to_string()))?;
+            .map_err(|error| RtcError::Build(error.to_string()))?
+            .with(Slot::from(13_500), KeyframeFeedback::default());
 
     let ice_servers = config
         .ice_servers
@@ -406,10 +418,10 @@ pub async fn start(config: RtcConfig) -> Result<RtcHandle, RtcError> {
     let mut screen = None;
     if let Some(video) = &config.video {
         if video.camera {
-            camera = Some(add_video_track(&peer, video, VideoKind::Camera).await?);
+            camera = Some(add_video_track(&peer, video, VideoKind::Camera, &events_tx).await?);
         }
         if video.screen {
-            screen = Some(add_video_track(&peer, video, VideoKind::Screen).await?);
+            screen = Some(add_video_track(&peer, video, VideoKind::Screen, &events_tx).await?);
         }
     }
 
@@ -688,6 +700,7 @@ async fn add_video_track(
     peer: &(impl PeerConnection + ?Sized),
     config: &RtcVideoConfig,
     kind: VideoKind,
+    events: &mpsc::UnboundedSender<RtcEvent>,
 ) -> Result<LocalVideoTrack, RtcError> {
     let ssrc = rand::random::<u32>();
     let track = Arc::new(
@@ -721,11 +734,105 @@ async fn add_video_track(
         .add_track(track.clone() as Arc<dyn TrackLocal>)
         .await
         .map_err(|error| RtcError::Video(error.to_string()))?;
+    spawn_keyframe_listener(track.clone(), kind, events.clone());
     Ok(LocalVideoTrack {
         track,
         sender,
         ssrc,
     })
+}
+
+/// Routes remote PLI/FIR feedback from a local video track to the capture thread.
+fn spawn_keyframe_listener(
+    track: Arc<TrackLocalStaticSample>,
+    kind: VideoKind,
+    events: mpsc::UnboundedSender<RtcEvent>,
+) {
+    tokio::spawn(async move {
+        let mut bound = false;
+        let retry_until = Instant::now() + Duration::from_secs(30);
+        loop {
+            match track.poll().await {
+                Some(TrackLocalEvent::OnRtcpPacket(packets)) => {
+                    bound = true;
+                    if is_keyframe_request(&packets) {
+                        let _ = events.send(RtcEvent::VideoKeyframeRequested {
+                            camera: matches!(kind, VideoKind::Camera),
+                        });
+                    }
+                }
+                Some(_) => bound = true,
+                None => {
+                    // `poll` returns immediately until negotiation binds the
+                    // track; after an unbind it is the end of the listener.
+                    if bound || Instant::now() >= retry_until {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        }
+    });
+}
+
+/// Whether a compound RTCP packet carries a PLI or FIR keyframe request.
+fn is_keyframe_request(packets: &[Box<dyn rtc::rtcp::Packet>]) -> bool {
+    packets.iter().any(|packet| {
+        packet
+            .as_any()
+            .downcast_ref::<PictureLossIndication>()
+            .is_some()
+            || packet.as_any().downcast_ref::<FullIntraRequest>().is_some()
+    })
+}
+
+/// Marks inbound keyframe feedback for delivery to the local track.
+///
+/// The default interceptor chain consumes inbound RTCP before the application
+/// sees it. Marking PLI/FIR with `DeliverToApplication` lets the driver route it
+/// to the publisher's [`TrackLocalEvent::OnRtcpPacket`] listener.
+#[derive(Default)]
+struct KeyframeFeedback {
+    read_queue: VecDeque<TaggedPacket>,
+    write_queue: VecDeque<TaggedPacket>,
+}
+
+impl Protocol<TaggedPacket, TaggedPacket, ()> for KeyframeFeedback {
+    type Rout = TaggedPacket;
+    type Wout = TaggedPacket;
+    type Eout = ();
+    type Error = InterceptorError;
+    type Time = Instant;
+
+    fn handle_read(&mut self, mut msg: TaggedPacket) -> Result<(), Self::Error> {
+        if let Packet::Rtcp(packets) = &msg.message.packet {
+            if is_keyframe_request(packets) {
+                msg.message.add(Attribute::DeliverToApplication);
+            }
+        }
+        self.read_queue.push_back(msg);
+        Ok(())
+    }
+
+    fn poll_read(&mut self) -> Option<Self::Rout> {
+        self.read_queue.pop_front()
+    }
+
+    fn handle_write(&mut self, msg: TaggedPacket) -> Result<(), Self::Error> {
+        self.write_queue.push_back(msg);
+        Ok(())
+    }
+
+    fn poll_write(&mut self) -> Option<Self::Wout> {
+        self.write_queue.pop_front()
+    }
+}
+
+impl Interceptor for KeyframeFeedback {
+    fn bind_local_stream(&mut self, _info: &StreamInfo) {}
+    fn unbind_local_stream(&mut self, _info: &StreamInfo) {}
+    fn bind_remote_stream(&mut self, _info: &StreamInfo) {}
+    fn unbind_remote_stream(&mut self, _info: &StreamInfo) {}
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -750,7 +857,7 @@ async fn set_video_tracks(
     };
     let mut changed = false;
     if want_camera && camera.is_none() {
-        *camera = Some(add_video_track(peer, config, VideoKind::Camera).await?);
+        *camera = Some(add_video_track(peer, config, VideoKind::Camera, events).await?);
         changed = true;
     } else if !want_camera {
         if let Some(track) = camera.take() {
@@ -761,7 +868,7 @@ async fn set_video_tracks(
         }
     }
     if want_screen && screen.is_none() {
-        *screen = Some(add_video_track(peer, config, VideoKind::Screen).await?);
+        *screen = Some(add_video_track(peer, config, VideoKind::Screen, events).await?);
         changed = true;
     } else if !want_screen {
         if let Some(track) = screen.take() {
@@ -1240,6 +1347,34 @@ mod tests {
         );
         assert!(parse_video_track_id("audio-usr_01ARZ3NDEKTSV4RRFFQ69G5FAV").is_none());
         assert!(parse_video_track_id("video-").is_none());
+    }
+
+    #[test]
+    fn keyframe_feedback_is_recognized_and_marked() {
+        let pli: Box<dyn rtc::rtcp::Packet> = Box::new(PictureLossIndication {
+            sender_ssrc: 7,
+            media_ssrc: 9,
+        });
+        assert!(is_keyframe_request(std::slice::from_ref(&pli)));
+        let fir: Box<dyn rtc::rtcp::Packet> = Box::new(FullIntraRequest::default());
+        assert!(is_keyframe_request(std::slice::from_ref(&fir)));
+        assert!(!is_keyframe_request(&[]));
+
+        let mut feedback = KeyframeFeedback::default();
+        let message = rtc::interceptor::AttributedPacket::from(Packet::Rtcp(vec![Box::new(
+            PictureLossIndication {
+                sender_ssrc: 7,
+                media_ssrc: 9,
+            },
+        )]));
+        let tagged = TaggedPacket {
+            now: Instant::now(),
+            transport: rtc::shared::TransportContext::default(),
+            message,
+        };
+        feedback.handle_read(tagged).expect("interceptor read");
+        let forwarded = feedback.poll_read().expect("forwarded packet");
+        assert!(forwarded.message.has(&Attribute::DeliverToApplication));
     }
 
     #[test]

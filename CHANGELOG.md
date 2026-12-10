@@ -55,6 +55,12 @@ No release has been tagged from this tree yet. The release process is in
   single-box composer.
 - Click a local or remote video tile to open a large stream preview; click it
   again, use Restore grid, or press Escape to return to the tile grid.
+- Screen sharing now streams through ScreenCaptureKit on macOS and Windows
+  Graphics Capture on Windows, with polling as the fallback. The local self-view
+  is emitted from the unencoded frame before encoding, at a higher resolution and
+  at up to about 15 FPS, instead of every third captured frame at 480×270.
+- Remote PLI/FIR keyframe requests are forwarded to the local capture thread, so
+  a viewer can recover after packet loss and late subscribers can start decoding.
 - Refreshed the interface: deeper layered surfaces, an indigo/violet highlight
   palette, accent-tinted selection states, softer cards and shadows, and larger
   default window bounds.
@@ -69,6 +75,13 @@ No release has been tagged from this tree yet. The release process is in
 - GPUI now receives a reqwest-backed HTTP client at startup. Remote GIF
   previews, the selected-GIF chip, and animated message embeds load directly
   from provider CDNs instead of failing in the asset cache.
+- The HTTP client runs requests on the app's Tokio runtime. Opening the GIF
+  picker no longer aborts the process because GPUI's asset executor has no
+  Tokio reactor.
+- The local video preview no longer waits for VP8 encoding and is no longer
+  reduced to 480×270, fixing the slide-show self-view and blurry focused stream.
+- Screen capture no longer takes a full Retina `CGWindowListCreateImage`
+  screenshot on every frame.
 
 ### Security
 

@@ -18,8 +18,10 @@
 //!
 //! Device calls are blocking, so every source runs on its own named thread.
 //! Frames are validated, letterboxed to the configured size, encoded as VP8,
-//! and sent through a Tokio channel. A small preview frame is emitted for the
-//! local self-view. Capture never touches the GPUI foreground thread.
+//! and sent through a Tokio channel. The unencoded letterboxed frame is emitted
+//! as the local self-view before encoding, at most every 66ms. Screen capture
+//! streams through the platform recorder where available and falls back to
+//! polling. Capture never touches the GPUI foreground thread.
 
 use std::{
     sync::{
@@ -39,6 +41,8 @@ use nokhwa::{
 };
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{debug, warn};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use xcap::{OutputSize, VideoRecorderOptions};
 
 use crate::{
     codec::{EncodedVideoFrame, Vp8Encoder, MAX_BITRATE_BPS, MIN_BITRATE_BPS},
@@ -54,11 +58,8 @@ pub const MAX_WIDTH: u32 = 3840;
 /// The largest capture height accepted.
 pub const MAX_HEIGHT: u32 = 2160;
 
-/// The width of the local preview frame.
-pub const PREVIEW_WIDTH: u32 = 480;
-
-/// The height of the local preview frame.
-pub const PREVIEW_HEIGHT: u32 = 270;
+/// The shortest interval between local self-view frames.
+const PREVIEW_INTERVAL: Duration = Duration::from_millis(66);
 
 /// One enumerated camera.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,7 +149,7 @@ impl CaptureConfig {
 pub enum CaptureEvent {
     /// The source opened and the encoder is ready.
     Started,
-    /// A downscaled frame for the local self-view.
+    /// A full-size local self-view frame, sent before encoding.
     Preview(Arc<VideoFrame>),
     /// One encoded VP8 frame.
     Encoded(EncodedVideoFrame),
@@ -159,6 +160,7 @@ pub enum CaptureEvent {
 /// A running capture thread.
 pub struct VideoCapture {
     stop: Arc<AtomicBool>,
+    keyframe: Arc<AtomicBool>,
     finished: Option<mpsc::Receiver<()>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -173,6 +175,12 @@ impl VideoCapture {
             let _ = finished.recv_timeout(Duration::from_secs(2));
         }
         self.thread.take();
+    }
+
+    /// Requests a keyframe on the next encoded frame. Repeated requests
+    /// coalesce.
+    pub fn request_keyframe(&self) {
+        self.keyframe.store(true, Ordering::Relaxed);
     }
 
     /// Whether shutdown has been requested.
@@ -248,15 +256,21 @@ pub fn start_capture(
 ) -> Result<VideoCapture, MediaError> {
     config.validate()?;
     let stop = Arc::new(AtomicBool::new(false));
+    let keyframe = Arc::new(AtomicBool::new(false));
     let (finished_tx, finished_rx) = mpsc::channel();
     let stop_thread = stop.clone();
+    let keyframe_thread = keyframe.clone();
     let config_thread = config.clone();
     let thread = thread::Builder::new()
         .name("huginn-video-capture".to_owned())
         .spawn(move || {
             let result = match config_thread.source {
-                CaptureSource::Camera { .. } => run_camera(&config_thread, &stop_thread, &events),
-                CaptureSource::Screen { .. } => run_screen(&config_thread, &stop_thread, &events),
+                CaptureSource::Camera { .. } => {
+                    run_camera(&config_thread, &stop_thread, &keyframe_thread, &events)
+                }
+                CaptureSource::Screen { .. } => {
+                    run_screen(&config_thread, &stop_thread, &keyframe_thread, &events)
+                }
             };
             if let Err(error) = result {
                 let _ = events.send(CaptureEvent::Error(error));
@@ -266,6 +280,7 @@ pub fn start_capture(
         .map_err(|error| MediaError::Capture(format!("capture thread: {error}")))?;
     Ok(VideoCapture {
         stop,
+        keyframe,
         finished: Some(finished_rx),
         thread: Some(thread),
     })
@@ -274,6 +289,7 @@ pub fn start_capture(
 fn run_camera(
     config: &CaptureConfig,
     stop: &AtomicBool,
+    keyframe: &AtomicBool,
     events: &UnboundedSender<CaptureEvent>,
 ) -> Result<(), MediaError> {
     let source = match &config.source {
@@ -295,7 +311,8 @@ fn run_camera(
     let mut encoder = Vp8Encoder::new(config.width, config.height, config.fps, config.bitrate_bps)?;
     let _ = events.send(CaptureEvent::Started);
     let interval = frame_interval(config.fps);
-    let mut preview_tick = 0u64;
+    let mut last_preview = None;
+    let mut timings = CaptureTimings::new();
 
     while !stop.load(Ordering::Relaxed) {
         let tick = Instant::now();
@@ -305,12 +322,15 @@ fn run_camera(
             .map_err(|error| MediaError::Capture(format!("camera frame: {error}")))?;
         let (width, height) = rgb.dimensions();
         let frame = rgba_from_rgb(width, height, rgb.into_raw())?;
-        publish(
-            &mut encoder,
-            frame.letterbox(config.width, config.height)?,
-            events,
-            &mut preview_tick,
-        )?;
+        let captured = tick.elapsed();
+
+        let scale_started = Instant::now();
+        let frame = frame.letterbox(config.width, config.height)?;
+        let scaled = scale_started.elapsed();
+
+        let (encode, preview) = publish(&mut encoder, frame, events, &mut last_preview, keyframe)?;
+        timings.record(captured, scaled, encode, preview);
+        timings.log_if_due("camera");
         throttle(tick, interval);
     }
     let _ = camera.stop_stream();
@@ -320,18 +340,126 @@ fn run_camera(
 fn run_screen(
     config: &CaptureConfig,
     stop: &AtomicBool,
+    keyframe: &AtomicBool,
     events: &UnboundedSender<CaptureEvent>,
 ) -> Result<(), MediaError> {
+    let monitor = resolve_screen(config)?;
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        let logical_width = monitor.width().unwrap_or(config.width);
+        let logical_height = monitor.height().unwrap_or(config.height);
+        let output_size = if config.width <= logical_width && config.height <= logical_height {
+            OutputSize::Logical
+        } else {
+            OutputSize::Native
+        };
+        let options = VideoRecorderOptions::default()
+            .fps(config.fps)
+            .captures_cursor(true)
+            .excludes_own_windows(true)
+            .output_size(output_size);
+        match monitor.video_recorder_with_options(options) {
+            Ok((recorder, frames)) => {
+                return run_screen_recorder(config, stop, keyframe, events, recorder, frames);
+            }
+            Err(error) => {
+                debug!(%error, "screen recorder unavailable; using polling capture");
+            }
+        }
+    }
+
+    run_screen_polling(config, stop, keyframe, events, monitor)
+}
+
+fn run_screen_polling(
+    config: &CaptureConfig,
+    stop: &AtomicBool,
+    keyframe: &AtomicBool,
+    events: &UnboundedSender<CaptureEvent>,
+    monitor: xcap::Monitor,
+) -> Result<(), MediaError> {
+    let mut encoder = Vp8Encoder::new(config.width, config.height, config.fps, config.bitrate_bps)?;
+    let _ = events.send(CaptureEvent::Started);
+    let interval = frame_interval(config.fps);
+    let mut last_preview = None;
+    let mut timings = CaptureTimings::new();
+
+    while !stop.load(Ordering::Relaxed) {
+        let tick = Instant::now();
+        let image = monitor.capture_image().map_err(map_xcap)?;
+        let (width, height) = image.dimensions();
+        let frame = VideoFrame::new(width, height, image.into_raw())?;
+        let captured = tick.elapsed();
+
+        let scale_started = Instant::now();
+        let frame = frame.letterbox(config.width, config.height)?;
+        let scaled = scale_started.elapsed();
+
+        let (encode, preview) = publish(&mut encoder, frame, events, &mut last_preview, keyframe)?;
+        timings.record(captured, scaled, encode, preview);
+        timings.log_if_due("screen");
+        throttle(tick, interval);
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn run_screen_recorder(
+    config: &CaptureConfig,
+    stop: &AtomicBool,
+    keyframe: &AtomicBool,
+    events: &UnboundedSender<CaptureEvent>,
+    recorder: xcap::VideoRecorder,
+    frames: mpsc::Receiver<xcap::Frame>,
+) -> Result<(), MediaError> {
+    let mut encoder = Vp8Encoder::new(config.width, config.height, config.fps, config.bitrate_bps)?;
+    recorder.start().map_err(map_xcap)?;
+    let _ = events.send(CaptureEvent::Started);
+    let mut last_preview = None;
+    let mut timings = CaptureTimings::new();
+
+    let result = loop {
+        if stop.load(Ordering::Relaxed) {
+            break Ok(());
+        }
+        let tick = Instant::now();
+        let frame = match frames.recv_timeout(Duration::from_millis(100)) {
+            Ok(frame) => frame,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break Err(MediaError::Capture(
+                    "the screen recorder stopped unexpectedly".to_owned(),
+                ));
+            }
+        };
+        let captured = tick.elapsed();
+
+        let frame = VideoFrame::new(frame.width, frame.height, frame.raw)?;
+        let scale_started = Instant::now();
+        let frame = frame.letterbox(config.width, config.height)?;
+        let scaled = scale_started.elapsed();
+
+        let (encode, preview) = publish(&mut encoder, frame, events, &mut last_preview, keyframe)?;
+        timings.record(captured, scaled, encode, preview);
+        timings.log_if_due("screen");
+    };
+
+    let _ = recorder.stop();
+    result
+}
+
+fn resolve_screen(config: &CaptureConfig) -> Result<xcap::Monitor, MediaError> {
     let requested = match &config.source {
         CaptureSource::Screen { source_id } => *source_id,
         CaptureSource::Camera { .. } => return Err(MediaError::InvalidConfig("not a screen")),
     };
     let mut monitors = xcap::Monitor::all().map_err(map_xcap)?;
-    let monitor = match requested {
+    match requested {
         Some(id) => monitors
             .into_iter()
             .find(|monitor| monitor.id().ok() == Some(id))
-            .ok_or(MediaError::DeviceUnavailable)?,
+            .ok_or(MediaError::DeviceUnavailable),
         None => {
             let index = monitors
                 .iter()
@@ -340,46 +468,83 @@ fn run_screen(
             if monitors.is_empty() {
                 return Err(MediaError::DeviceUnavailable);
             }
-            monitors.remove(index)
+            Ok(monitors.remove(index))
         }
-    };
-    let mut encoder = Vp8Encoder::new(config.width, config.height, config.fps, config.bitrate_bps)?;
-    let _ = events.send(CaptureEvent::Started);
-    let interval = frame_interval(config.fps);
-    let mut preview_tick = 0u64;
-
-    while !stop.load(Ordering::Relaxed) {
-        let tick = Instant::now();
-        let image = monitor.capture_image().map_err(map_xcap)?;
-        let (width, height) = image.dimensions();
-        let frame = VideoFrame::new(width, height, image.into_raw())?;
-        publish(
-            &mut encoder,
-            frame.letterbox(config.width, config.height)?,
-            events,
-            &mut preview_tick,
-        )?;
-        throttle(tick, interval);
     }
-    Ok(())
 }
 
 fn publish(
     encoder: &mut Vp8Encoder,
     frame: VideoFrame,
     events: &UnboundedSender<CaptureEvent>,
-    preview_tick: &mut u64,
-) -> Result<(), MediaError> {
-    if let Some(encoded) = encoder.encode(&frame)? {
+    last_preview: &mut Option<Instant>,
+    keyframe: &AtomicBool,
+) -> Result<(Duration, Duration), MediaError> {
+    let frame = Arc::new(frame);
+    let preview_started = Instant::now();
+    if last_preview.is_none_or(|at| at.elapsed() >= PREVIEW_INTERVAL) {
+        let _ = events.send(CaptureEvent::Preview(frame.clone()));
+        *last_preview = Some(Instant::now());
+    }
+    let preview = preview_started.elapsed();
+
+    let encode_started = Instant::now();
+    let force_keyframe = keyframe.swap(false, Ordering::Relaxed);
+    if let Some(encoded) = encoder.encode_with_keyframe(frame.as_ref(), force_keyframe)? {
         let _ = events.send(CaptureEvent::Encoded(encoded));
     }
-    if (*preview_tick).is_multiple_of(3) {
-        if let Ok(preview) = frame.fit_within(PREVIEW_WIDTH, PREVIEW_HEIGHT) {
-            let _ = events.send(CaptureEvent::Preview(Arc::new(preview)));
+    let encode = encode_started.elapsed();
+    Ok((encode, preview))
+}
+
+/// Per-source throughput counters, logged once per second at debug level.
+struct CaptureTimings {
+    window: Instant,
+    frames: u32,
+    capture: Duration,
+    scale: Duration,
+    encode: Duration,
+    preview: Duration,
+}
+
+impl CaptureTimings {
+    fn new() -> Self {
+        Self {
+            window: Instant::now(),
+            frames: 0,
+            capture: Duration::ZERO,
+            scale: Duration::ZERO,
+            encode: Duration::ZERO,
+            preview: Duration::ZERO,
         }
     }
-    *preview_tick = preview_tick.wrapping_add(1);
-    Ok(())
+
+    fn record(&mut self, capture: Duration, scale: Duration, encode: Duration, preview: Duration) {
+        self.frames = self.frames.saturating_add(1);
+        self.capture += capture;
+        self.scale += scale;
+        self.encode += encode;
+        self.preview += preview;
+    }
+
+    fn log_if_due(&mut self, source: &str) {
+        let elapsed = self.window.elapsed();
+        if self.frames == 0 || elapsed < Duration::from_secs(1) {
+            return;
+        }
+        let frames = f64::from(self.frames);
+        let average = |value: Duration| value.as_secs_f64() * 1000.0 / frames;
+        debug!(
+            kind = source,
+            fps = frames / elapsed.as_secs_f64(),
+            capture_ms = average(self.capture),
+            scale_ms = average(self.scale),
+            encode_ms = average(self.encode),
+            preview_ms = average(self.preview),
+            "video capture throughput"
+        );
+        *self = Self::new();
+    }
 }
 
 fn resolve_camera(device_id: Option<&str>) -> Result<u32, MediaError> {
@@ -515,6 +680,77 @@ mod tests {
     fn frame_interval_has_a_floor() {
         assert_eq!(frame_interval(0), Duration::from_secs(1));
         assert_eq!(frame_interval(10), Duration::from_millis(100));
+    }
+
+    #[test]
+    fn publish_sends_the_preview_before_the_encoded_frame() {
+        let mut encoder = Vp8Encoder::new(16, 16, 30, 500_000).expect("encoder");
+        let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let keyframe = AtomicBool::new(false);
+        let mut last_preview = None;
+        let frame = VideoFrame::black(16, 16).expect("frame");
+
+        publish(&mut encoder, frame, &events, &mut last_preview, &keyframe).expect("publish");
+
+        let first = receiver.try_recv().expect("preview");
+        match first {
+            CaptureEvent::Preview(frame) => {
+                assert_eq!(frame.width(), 16);
+                assert_eq!(frame.height(), 16);
+            }
+            other => panic!("expected the preview first, got {other:?}"),
+        }
+        let second = receiver.try_recv().expect("encoded frame");
+        match second {
+            CaptureEvent::Encoded(frame) => assert!(frame.keyframe),
+            other => panic!("expected an encoded frame, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn previews_are_time_throttled_and_keyframes_coalesce() {
+        let mut encoder = Vp8Encoder::new(16, 16, 30, 500_000).expect("encoder");
+        let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let keyframe = AtomicBool::new(false);
+        let mut last_preview = None;
+
+        publish(
+            &mut encoder,
+            VideoFrame::black(16, 16).expect("frame"),
+            &events,
+            &mut last_preview,
+            &keyframe,
+        )
+        .expect("first publish");
+        while receiver.try_recv().is_ok() {}
+
+        last_preview = Some(Instant::now());
+        keyframe.store(true, Ordering::Relaxed);
+        publish(
+            &mut encoder,
+            VideoFrame::black(16, 16).expect("frame"),
+            &events,
+            &mut last_preview,
+            &keyframe,
+        )
+        .expect("second publish");
+
+        let mut events = Vec::new();
+        while let Ok(event) = receiver.try_recv() {
+            events.push(event);
+        }
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, CaptureEvent::Preview(_))),
+            "the preview interval was not honored"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, CaptureEvent::Encoded(frame) if frame.keyframe)),
+            "the requested keyframe was not forced"
+        );
     }
 
     #[test]
