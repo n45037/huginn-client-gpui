@@ -32,7 +32,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 pub const GROUP_WINDOW_SECONDS: i64 = 5 * 60;
 
 /// Delivery state of one timeline row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatMessageState {
     /// Confirmed by the nest.
     Sent,
@@ -40,6 +40,11 @@ pub enum ChatMessageState {
     Pending,
     /// A send that failed and is waiting for retry.
     Failed,
+    /// A send the nest rejected permanently; it will not be retried.
+    Rejected {
+        /// Safe explanation shown under the message.
+        message: String,
+    },
 }
 
 /// One attachment rendered with a message or pending upload.
@@ -112,6 +117,12 @@ pub struct ChatEmbed {
     pub rating: Option<String>,
 }
 
+/// Fallback title when a provider does not report one.
+const GIF_FALLBACK_TITLE: &str = "GIF";
+
+/// Fallback rating when a provider does not report one.
+const GIF_FALLBACK_RATING: &str = "unrated";
+
 impl ChatEmbed {
     /// Builds a protocol-shaped GIF embed from a validated provider result.
     pub fn gif(item: &GifItem) -> Self {
@@ -123,8 +134,16 @@ impl ChatEmbed {
             preview_url: Some(item.preview_url.clone()),
             width: Some(item.width),
             height: Some(item.height),
-            title: item.title.clone(),
-            rating: item.rating.clone(),
+            title: Some(
+                item.title
+                    .clone()
+                    .unwrap_or_else(|| GIF_FALLBACK_TITLE.to_owned()),
+            ),
+            rating: Some(
+                item.rating
+                    .clone()
+                    .unwrap_or_else(|| GIF_FALLBACK_RATING.to_owned()),
+            ),
         }
     }
 
@@ -465,6 +484,11 @@ impl ChatMessage {
     pub fn is_failed(&self) -> bool {
         self.state == ChatMessageState::Failed
     }
+
+    /// Whether this row was permanently rejected by the nest.
+    pub fn is_rejected(&self) -> bool {
+        matches!(self.state, ChatMessageState::Rejected { .. })
+    }
 }
 
 /// Main-pane chat load state.
@@ -704,6 +728,19 @@ impl ChatState {
             .find(|message| message.nonce.as_deref() == Some(nonce))
         {
             message.state = ChatMessageState::Failed;
+        }
+    }
+
+    /// Marks a pending message permanently rejected and shows the reason.
+    pub fn mark_rejected(&mut self, nonce: &str, message: impl Into<String>) {
+        if let Some(pending) = self
+            .messages
+            .iter_mut()
+            .find(|message| message.nonce.as_deref() == Some(nonce))
+        {
+            pending.state = ChatMessageState::Rejected {
+                message: message.into(),
+            };
         }
     }
 
@@ -1101,8 +1138,10 @@ impl ChatState {
         for (index, message) in self.messages.iter().enumerate() {
             let show_header = index == 0
                 || !self.messages[index - 1].author_id.eq(&message.author_id)
-                || self.messages[index - 1].state == ChatMessageState::Failed
-                || message.state == ChatMessageState::Failed
+                || self.messages[index - 1].is_failed()
+                || message.is_failed()
+                || self.messages[index - 1].is_rejected()
+                || message.is_rejected()
                 || !within_grouping_window(
                     &self.messages[index - 1].created_at,
                     &message.created_at,
@@ -1300,6 +1339,26 @@ mod tests {
         ));
         chat.mark_failed("nonce-0123456789");
         assert!(chat.messages()[0].is_failed());
+        assert!(chat.rows()[0].show_header);
+    }
+
+    #[test]
+    fn rejected_sends_show_a_reason_without_retrying() {
+        let mut chat = ChatState::new();
+        chat.begin_channel("chn_1");
+        chat.add_pending(ChatMessage::pending(
+            "nonce-0123456789",
+            "chn_1",
+            "usr_a",
+            "Ada",
+            "hello",
+        ));
+        chat.mark_rejected("nonce-0123456789", "The server rejected the request.");
+        assert!(chat.messages()[0].is_rejected());
+        assert!(matches!(
+            chat.messages()[0].state,
+            ChatMessageState::Rejected { .. }
+        ));
         assert!(chat.rows()[0].show_header);
     }
 
@@ -1588,6 +1647,7 @@ mod tests {
         let embed = chat.selected_gif_embed().expect("embed");
         assert_eq!(embed.kind, "gif");
         assert_eq!(embed.provider.as_deref(), Some("klipy"));
+        assert_eq!(embed.rating.as_deref(), Some("unrated"));
         assert!(embed.has_safe_media());
 
         chat.clear_selected_gif();
@@ -1597,6 +1657,23 @@ mod tests {
         chat.begin_gif_load(GifTab::Trending, "");
         chat.fail_gif_load("The GIF provider is unavailable right now.");
         assert!(matches!(chat.gif().status(), GifStatus::Error { .. }));
+    }
+
+    #[test]
+    fn gif_embeds_fill_missing_title_and_rating() {
+        let item = GifItem {
+            provider: "klipy".to_owned(),
+            provider_id: "gif-2".to_owned(),
+            title: None,
+            url: "https://static.klipy.test/full.gif".to_owned(),
+            preview_url: "https://static.klipy.test/preview.jpg".to_owned(),
+            width: 320,
+            height: 180,
+            rating: None,
+        };
+        let embed = item.embed();
+        assert_eq!(embed.title.as_deref(), Some("GIF"));
+        assert_eq!(embed.rating.as_deref(), Some("unrated"));
     }
 
     #[test]

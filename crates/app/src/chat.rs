@@ -29,8 +29,8 @@ use std::{
 };
 
 use huginn_api::{
-    Attachment, Channel, ChannelCreateRequest, ChannelUpdateRequest, GatewayToken, Member,
-    MemberRemoveEvent, Message, MessageCreateRequest, MessageEmbed, MessageQuery,
+    ApiError, Attachment, Channel, ChannelCreateRequest, ChannelUpdateRequest, GatewayToken,
+    Member, MemberRemoveEvent, Message, MessageCreateRequest, MessageEmbed, MessageQuery,
     MessageUpdateRequest, NestClient, PresenceUpdateEvent, ReactionEvent, Role, RoleDeleteEvent,
     Room, RoomCreateRequest, RoomUpdateRequest, Timestamp, TypingStartEvent, VoiceSpeakingEvent,
     VoiceState,
@@ -296,6 +296,13 @@ pub enum ChatUpdate {
     },
     /// A send failed and remains in the outbox.
     Failed {
+        /// Idempotency nonce.
+        nonce: String,
+        /// Safe explanation.
+        message: String,
+    },
+    /// A send was rejected permanently and left the outbox.
+    Rejected {
         /// Idempotency nonce.
         nonce: String,
         /// Safe explanation.
@@ -1097,14 +1104,14 @@ impl Worker {
         request.attachment_ids = attachment_ids;
         request.embeds = embeds;
         if let Err(error) = request.validate() {
-            self.emit_update(ChatUpdate::Failed {
+            self.emit_update(ChatUpdate::Rejected {
                 nonce,
                 message: error.user_message().to_owned(),
             });
             return;
         }
         let Ok(payload) = serde_json::to_string(&request) else {
-            self.emit_update(ChatUpdate::Failed {
+            self.emit_update(ChatUpdate::Rejected {
                 nonce,
                 message: "Message could not be queued.".to_owned(),
             });
@@ -1121,7 +1128,7 @@ impl Worker {
         };
         let store = self.store.clone();
         if let Err(error) = store_call(store, move |store| store.enqueue_outbox(&entry)).await {
-            self.emit_update(ChatUpdate::Failed {
+            self.emit_update(ChatUpdate::Rejected {
                 nonce,
                 message: error,
             });
@@ -1176,6 +1183,15 @@ impl Worker {
                 self.emit_update(ChatUpdate::Confirmed {
                     nonce: entry.nonce,
                     message: chat_message(&message),
+                });
+            }
+            Err(error) if !retryable_send_failure(&error) => {
+                let store = self.store.clone();
+                let nonce = entry.nonce.clone();
+                let _ = store_call(store, move |store| store.remove_outbox(&nonce)).await;
+                self.emit_update(ChatUpdate::Rejected {
+                    nonce: entry.nonce,
+                    message: error.user_message().to_owned(),
                 });
             }
             Err(error) => {
@@ -2379,6 +2395,19 @@ fn next_retry(attempts: u32) -> String {
         .unwrap_or_else(|_| now_rfc3339())
 }
 
+/// Whether a failed send should stay in the outbox for another attempt.
+///
+/// Only transport failures, throttling, and server errors are worth retrying.
+/// A validation, authentication, permission, or missing-resource error will
+/// recur with the same request and must leave the outbox.
+fn retryable_send_failure(error: &ApiError) -> bool {
+    match error {
+        ApiError::Transport(_) => true,
+        ApiError::Status { status, .. } => matches!(*status, 408 | 425 | 429) || *status >= 500,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2510,7 +2539,7 @@ mod tests {
             width: Some(320),
             height: Some(180),
             title: Some("Excited".to_owned()),
-            rating: None,
+            rating: Some("pg".to_owned()),
         }
     }
 
@@ -2524,6 +2553,31 @@ mod tests {
         let encoded = serde_json::to_value(&request).expect("json");
         assert_eq!(encoded["embeds"][0]["type"], "gif");
         assert_eq!(encoded["embeds"][0]["provider"], "klipy");
+        assert_eq!(encoded["embeds"][0]["rating"], "pg");
+    }
+
+    #[test]
+    fn gif_embeds_fill_missing_provider_fields() {
+        let item = huginn_ui::GifItem {
+            provider: "klipy".to_owned(),
+            provider_id: "gif-1".to_owned(),
+            title: None,
+            url: "https://static.klipy.test/full.gif".to_owned(),
+            preview_url: "https://static.klipy.test/preview.jpg".to_owned(),
+            width: 320,
+            height: 180,
+            rating: None,
+        };
+        let embed = protocol_embed(&huginn_ui::ChatEmbed::gif(&item));
+        assert_eq!(embed.title.as_deref(), Some("GIF"));
+        assert_eq!(embed.rating.as_deref(), Some("unrated"));
+
+        let mut request = MessageCreateRequest::text("nonce-0123456789", "");
+        request.embeds = vec![embed];
+        assert!(request.validate().is_ok());
+        let encoded = serde_json::to_value(&request).expect("json");
+        assert_eq!(encoded["embeds"][0]["title"], "GIF");
+        assert_eq!(encoded["embeds"][0]["rating"], "unrated");
     }
 
     #[test]
@@ -2849,6 +2903,30 @@ mod tests {
         assert_eq!(nest.rooms[0].channels[0].unread, 3);
         assert_eq!(nest.rooms[1].channels[0].id, channels[0].id);
         assert_eq!(nest.rooms[1].channels[0].unread, 0);
+    }
+
+    #[test]
+    fn only_transient_send_errors_are_retried() {
+        let status = |status| ApiError::Status {
+            status,
+            code: None,
+            request_id: None,
+            retry_after: None,
+        };
+        assert!(!retryable_send_failure(&status(400)));
+        assert!(!retryable_send_failure(&status(401)));
+        assert!(!retryable_send_failure(&status(403)));
+        assert!(!retryable_send_failure(&status(404)));
+        assert!(!retryable_send_failure(&status(409)));
+        assert!(!retryable_send_failure(&ApiError::Decode(
+            "unexpected body".to_owned()
+        )));
+        assert!(!retryable_send_failure(&ApiError::Redirect));
+        assert!(retryable_send_failure(&status(408)));
+        assert!(retryable_send_failure(&status(425)));
+        assert!(retryable_send_failure(&status(429)));
+        assert!(retryable_send_failure(&status(500)));
+        assert!(retryable_send_failure(&status(503)));
     }
 
     #[test]

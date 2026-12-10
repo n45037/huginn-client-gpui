@@ -786,6 +786,10 @@ fn apply_chat_update(view: &mut ShellView, update: ChatUpdate, cx: &mut gpui::Co
             debug!(%message, "chat send failed and is queued for retry");
             view.fail_chat_message(&nonce, cx);
         }
+        ChatUpdate::Rejected { nonce, message } => {
+            debug!(%message, "chat send was permanently rejected");
+            view.reject_chat_message(&nonce, message, cx);
+        }
         ChatUpdate::Upserted { message } => {
             if view.chat().channel_id() == Some(message.channel_id.as_str()) {
                 view.upsert_chat_message(message, cx);

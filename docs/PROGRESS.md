@@ -1,28 +1,29 @@
 # PROGRESS.md — Huginn Client
 
-Updated: 2026-12-10 by OpenCode (media latency and GIF picker crash)
+Updated: 2026-12-10 by OpenCode (media latency, GIF send, and picker fixes)
 
 ## Hand-off
 
 - **Last session:** 2026-12-10 — fixed the GIF picker crash, streamed screen
-  capture, decoupled and enlarged the local preview, and forwarded PLI/FIR
-  keyframe feedback.
+  capture, decoupled and enlarged the local preview, forwarded PLI/FIR keyframe
+  feedback, and fixed GIF sends rejected by the nest's null title/rating rule.
 - **Current chunk:** C15 — Interface and nest discovery. **Status: complete.**
 - **Next chunk:** none planned. Review the C15 UI against a live nest, then cut
   `v0.1.0` following [`release.md`](release.md).
 - **Exact next task:** run a disposable nest RC.2 and a flock, then exercise
   the rail plus → flock search → join/registration → switch path. Specifically
   re-test screen sharing in a **release** build, the GIF picker with remote
-  thumbnails, and a second viewer receiving the stream.
+  thumbnails, a real GIF send, and a second viewer receiving the stream.
 - **Build/test:** `make check` is green locally on macOS arm64; `cargo test
-  --workspace` reports 504 passed, 0 failed, 1 ignored. `make docs-check` is
+  --workspace` reports 511 passed, 0 failed, 1 ignored. `make docs-check` is
   green with 6 integration tests. `cargo build --release -p huginn-client` is
   green. CI has still not run C05–C15 on Linux/Windows.
 - **Smoke tests:** the release binary stayed alive for six seconds with no
   panic. No live screen-share or GIF-picker interaction was performed in this
   session. The non-Tokio HTTP path is covered by a regression test that
   reproduces the GIF crash without entering a Tokio runtime. The capture and
-  PLI paths are covered by model/interceptor tests, not a live SFU.
+  PLI paths are covered by model/interceptor tests, not a live SFU. GIF sends
+  are covered by provider-shape, embed, and create-request tests.
 - **Git:** main has C01–C15 history plus the GIF/media fixes. No release tag was
   cut.
 
@@ -63,6 +64,14 @@ Updated: 2026-12-10 by OpenCode (media latency and GIF picker crash)
 - **GIF picker HTTP safety.** The GPUI HTTP adapter now runs reqwest on the app's
   Tokio runtime, so opening the picker cannot hit "no reactor running" on GPUI's
   asset executor. A regression test drives `send` from a non-Tokio executor.
+- **GIF sends.** Klipy does not report a rating and may omit a title, so
+  `ChatEmbed::gif` fills the nest-required `GIF` / `unrated` values instead of
+  sending null. Outgoing create/update requests validate the complete GIF shape
+  before enqueueing. Incoming messages stay lenient for older nests.
+- **Permanent send failures.** Only transport, `408`/`425`/`429`, and `5xx`
+  failures stay in the outbox. Other 4xx and decode/redirect failures remove the
+  entry and mark the optimistic row with a "Not sent — …" reason instead of
+  retrying forever.
 - **Add-nest screen.** The previously disabled rail plus opens an in-shell
   screen with URL + invite join, a working flock search (sort, per-flock health,
   partial failures), inline flock add/remove, and result cards with Join
@@ -232,6 +241,17 @@ cargo test -p huginn-client --test docs
 - Should chat REST retry once after a token refresh? The gateway already
   refreshes before connecting, but long sessions can outlive the access token.
 - Should resume state persist across restarts?
+- **Protocol gap: GIF metadata nullability.** `spec/schemas/nest/embed.yaml`
+  permits `title` and `rating` to be null, while `spec/docs/messages.md` and
+  the nest require non-null values for `type: "gif"`. The client sends the
+  `GIF` / `unrated` fallbacks so current nests work. The protocol repo should
+  choose one rule: require non-null strings in the schema/docs, or relax the
+  nest to accept null.
+- Rejected optimistic rows show "Not sent — …" but have no retry or edit action;
+  the user must retype or reselect the GIF. A retry affordance is a follow-up.
+- `ApiError::Status` keeps the code and request ID but drops the safe
+  `field`/`reason` details from the nest error envelope, so rejected rows show
+  a generic message. Surfacing that detail is a follow-up.
 - CI still needs C05–C15 on Linux and Windows.
 - `member.remove` remains defined but unproduced by the nest; the client handles
   it if a future removal flow emits it.
@@ -259,7 +279,7 @@ cargo test -p huginn-client --test docs
 | Attachments | uploads with progress/cancel, previews, lightbox, file cards |
 | Reactions | pills, quick picker, REST toggles, gateway events |
 | Links | https-only external open |
-| GIFs | Klipy default, Giphy fallback, picker, direct CDN image loading, animated embeds, autoplay setting |
+| GIFs | Klipy default, Giphy fallback, picker, direct CDN image loading, animated embeds, autoplay setting, protocol-complete sends with title/rating fallbacks |
 | Voice / video | REST lifecycle, `VOICE_SIGNAL`, cpal+Opus, VP8 camera/screen, streaming screen capture, full-size live preview, PLI keyframe recovery, click-to-focus large stream preview |
 | Settings | persisted pane; Account, Audio, Video, Server, Appearance, Notifications, GIF, Shortcuts, About |
 | Notifications | native desktop queue + policy, unread title, macOS dock badge |
@@ -269,6 +289,21 @@ cargo test -p huginn-client --test docs
 | Next work | live review, then `v0.1.0` |
 
 ## Session log
+
+### 2026-12-10 — GIF sends and permanent failures
+- Diagnosed every Klipy GIF as a nest `400 invalid_request`: Klipy never
+  reports a rating, so `ChatEmbed::gif` serialized `"rating": null`, and the
+  nest requires non-null `title` and `rating` for `type: "gif"`.
+- `ChatEmbed::gif` now fills `GIF` / `unrated` when the provider omits those
+  fields, and outgoing create/update validation mirrors the nest's GIF shape.
+  Incoming message validation stays lenient for older nests.
+- Split outbox failures: transport, `408`/`425`/`429`, and `5xx` retry;
+  other 4xx/decode/redirect errors remove the entry and mark the optimistic row
+  `Rejected` with a safe "Not sent — …" reason instead of "Failed — retrying"
+  forever.
+- Added provider-shape, embed, create/update validation, retry-classification,
+  and rejected-row tests. `make check` is green with 511 tests.
+- Recorded the protocol nullability gap for `huginn-protocol`.
 
 ### 2026-12-10 — video latency and GIF picker crash
 - Diagnosed the self-view latency: it was emitted only every third capture

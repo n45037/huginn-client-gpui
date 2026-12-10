@@ -1868,6 +1868,17 @@ impl ShellView {
         cx.notify();
     }
 
+    /// Marks an optimistic send as permanently rejected.
+    pub fn reject_chat_message(
+        &mut self,
+        nonce: &str,
+        message: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.chat.mark_rejected(nonce, message);
+        cx.notify();
+    }
+
     /// Removes a message from the timeline.
     pub fn remove_chat_message(&mut self, message_id: &str, cx: &mut Context<Self>) {
         if self.chat.remove(message_id) {
@@ -5679,7 +5690,7 @@ impl ShellView {
                         .child(format!("edited {}", crate::chat::format_clock(edited_at))),
                 );
             }
-            match message.state {
+            match &message.state {
                 crate::chat::ChatMessageState::Pending => {
                     body = body.child(
                         div()
@@ -5694,6 +5705,14 @@ impl ShellView {
                             .text_xs()
                             .text_color(list_theme.danger)
                             .child("Failed — retrying"),
+                    );
+                }
+                crate::chat::ChatMessageState::Rejected { message } => {
+                    body = body.child(
+                        div()
+                            .text_xs()
+                            .text_color(list_theme.danger)
+                            .child(format!("Not sent — {message}")),
                     );
                 }
                 crate::chat::ChatMessageState::Sent => {}

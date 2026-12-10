@@ -83,6 +83,11 @@ No release has been tagged from this tree yet. The release process is in
   reduced to 480×270, fixing the slide-show self-view and blurry focused stream.
 - Screen capture no longer takes a full Retina `CGWindowListCreateImage`
   screenshot on every frame.
+- GIF messages no longer fail with an endless "Failed — retrying" loop. Klipy
+  does not report a content rating, so the client now fills the protocol-required
+  `title` and `rating` fields (`GIF`, `unrated`) before sending.
+- Permanent 4xx send failures leave the outbox and show a "Not sent — …"
+  reason; only transport, throttling, and 5xx failures are retried.
 
 ### Security
 

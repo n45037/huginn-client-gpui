@@ -607,9 +607,13 @@ locally and must refetch the channel. Never sort by message ID or decode ULIDs.
 **Outbox.** A send inserts the optimistic row and an outbox entry before the
 network call. The nonce is the primary key. Retries reuse the exact same nonce
 and body; success removes the entry and replaces the pending row with the
-authoritative message. Failures increment `attempts`, schedule `next_retry_at`
-with capped exponential backoff, and keep the row visible as failed. Outbox
-entries survive a restart and are retried when the gateway is online.
+authoritative message. Only transport failures, `408`/`425`/`429`, and `5xx`
+responses are retryable: increment `attempts`, schedule `next_retry_at` with
+capped exponential backoff, and keep the row visible as failed. A permanent
+`4xx` (bad request, authentication, permission, missing resource) removes the
+outbox entry and marks the row rejected with a safe reason; retrying the same
+request cannot succeed. Outbox entries survive a restart and are retried when
+the gateway is online.
 
 **Reference implementation choices.** The app opens the database at startup,
 does all reads and writes on blocking Tokio tasks, and feeds the GPUI shell
@@ -692,7 +696,8 @@ may edit/delete their own messages; `MANAGE_MESSAGES` may act on others.
 **Optimistic flow.** Render a pending row immediately with a generated nonce and
 a local ID. Persist the outbox entry before the request. On success replace the
 pending row with the authoritative `Message` and acknowledge it in the cache. On
-failure keep the row as failed/retrying; do not invent a server message ID.
+a retryable failure keep the row as failed/retrying; on a permanent rejection
+mark it not sent with a safe reason. Never invent a server message ID.
 Gateway `message.create`/`message.update` carry the full authoritative object:
 replace, do not merge. `message.delete` for an unknown message is ignored.
 `message.update` after a failed local edit wins; reload from the nest if the
@@ -765,8 +770,10 @@ execute remote content.
 **Embeds.** A message carries up to ten embeds; `content` may be empty only when
 at least one embed or attachment is present. v1 defines `type: "gif"` with
 `provider`, `provider_id`, `url`, `preview_url`, `width`, `height`, `title`, and
-`rating`. Validate both URLs as absolute HTTPS before rendering; unknown embed
-types are stored in the cache and ignored by the view. The nest never fetches,
+`rating`. The nest requires all of those GIF fields to be present and non-null
+on create and update, even though `title` and `rating` allow null in the schema.
+Validate both URLs as absolute HTTPS before rendering; unknown embed types are
+stored in the cache and ignored by the view. The nest never fetches,
 proxies, or validates provider media beyond the URL shape, so removed media and
 provider outages must degrade to a fallback rather than break the timeline. See
 §11 for provider behavior and autoplay.
@@ -807,11 +814,13 @@ in a path segment, so log no request URLs at all.
 
 **Embed construction.** Set `type: "gif"`, `provider` to the stable lowercase
 name (`klipy`/`giphy`), and copy the provider ID, full HTTPS URL, static preview
-HTTPS URL, dimensions, title, and rating. Validate every field against the
-protocol schema before sending; skip a result with an unsafe or malformed URL
-rather than repairing it. A message may contain only embeds and no text, so the
-create request needs no special text sentinel. The nest validates the embed and
-returns the canonical message; cache and render that object.
+HTTPS URL, dimensions, title, and rating. The nest requires GIF `title` and
+`rating` to be non-null; if the provider omits either, send `"GIF"` and
+`"unrated"` rather than `null`. Validate every field against the protocol
+schema before sending; skip a result with an unsafe or malformed URL rather than
+repairing it. A message may contain only embeds and no text, so the create
+request needs no special text sentinel. The nest validates the embed and returns
+the canonical message; cache and render that object.
 
 **Attribution and privacy.** Render a visible `Powered by KLIPY` or
 `Powered by GIPHY` mark in the picker and use the required `Search KLIPY`

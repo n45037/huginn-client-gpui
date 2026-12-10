@@ -400,6 +400,35 @@ impl MessageEmbed {
         }
         Ok(())
     }
+
+    /// Validates the non-null GIF fields the nest requires on writes.
+    ///
+    /// Incoming messages stay lenient because older nests may have stored null
+    /// title or rating values. The current nest rejects a write that omits any
+    /// of these fields for `type: "gif"`.
+    fn validate_gif_for_write(&self) -> Result<(), &'static str> {
+        if self.kind == "gif"
+            && (self
+                .provider
+                .as_deref()
+                .is_none_or(|value| value.is_empty())
+                || self
+                    .provider_id
+                    .as_deref()
+                    .is_none_or(|value| value.is_empty())
+                || self
+                    .preview_url
+                    .as_deref()
+                    .is_none_or(|value| value.is_empty())
+                || self.width.is_none()
+                || self.height.is_none()
+                || self.title.as_deref().is_none_or(|value| value.is_empty())
+                || self.rating.as_deref().is_none_or(|value| value.is_empty()))
+        {
+            return Err("gif embeds require provider, provider_id, preview_url, width, height, title, and rating");
+        }
+        Ok(())
+    }
 }
 
 /// Metadata for one uploaded attachment.
@@ -860,6 +889,11 @@ impl MessageCreateRequest {
             embed.validate().map_err(|error| ApiError::InvalidRequest {
                 reason: error.to_string(),
             })?;
+            embed
+                .validate_gif_for_write()
+                .map_err(|reason| ApiError::InvalidRequest {
+                    reason: reason.to_owned(),
+                })?;
         }
         for id in &self.attachment_ids {
             if !is_attachment_id(id) {
@@ -908,10 +942,22 @@ impl MessageUpdateRequest {
                 reason: "message content is too long".to_owned(),
             });
         }
-        if self.embeds.as_ref().is_some_and(|embeds| embeds.len() > 10) {
-            return Err(ApiError::InvalidRequest {
-                reason: "too many embeds".to_owned(),
-            });
+        if let Some(embeds) = &self.embeds {
+            if embeds.len() > 10 {
+                return Err(ApiError::InvalidRequest {
+                    reason: "too many embeds".to_owned(),
+                });
+            }
+            for embed in embeds {
+                embed.validate().map_err(|error| ApiError::InvalidRequest {
+                    reason: error.to_string(),
+                })?;
+                embed
+                    .validate_gif_for_write()
+                    .map_err(|reason| ApiError::InvalidRequest {
+                        reason: reason.to_owned(),
+                    })?;
+            }
         }
         Ok(())
     }
@@ -1041,6 +1087,62 @@ mod tests {
             emoji: "👍".to_owned(),
             count: 1,
             me: true,
+        });
+        assert!(message.validate().is_ok());
+    }
+
+    fn complete_gif_embed() -> MessageEmbed {
+        MessageEmbed {
+            kind: "gif".to_owned(),
+            provider: Some("klipy".to_owned()),
+            provider_id: Some("gif-1".to_owned()),
+            url: "https://static.klipy.test/full.gif".to_owned(),
+            preview_url: Some("https://static.klipy.test/preview.jpg".to_owned()),
+            width: Some(320),
+            height: Some(180),
+            title: Some("Excited".to_owned()),
+            rating: Some("unrated".to_owned()),
+        }
+    }
+
+    #[test]
+    fn message_create_requires_complete_gif_embeds() {
+        let mut request = MessageCreateRequest::text("nonce-0123456789", "");
+        request.embeds = vec![complete_gif_embed()];
+        assert!(request.validate().is_ok());
+
+        request.embeds[0].rating = None;
+        assert!(request.validate().is_err());
+        request.embeds[0] = complete_gif_embed();
+        request.embeds[0].title = None;
+        assert!(request.validate().is_err());
+        request.embeds[0] = complete_gif_embed();
+        request.embeds[0].preview_url = None;
+        assert!(request.validate().is_err());
+    }
+
+    #[test]
+    fn message_update_requires_complete_gif_embeds() {
+        let mut request = MessageUpdateRequest {
+            content: None,
+            embeds: Some(vec![complete_gif_embed()]),
+        };
+        assert!(request.validate().is_ok());
+
+        request.embeds = Some(vec![MessageEmbed {
+            rating: None,
+            ..complete_gif_embed()
+        }]);
+        assert!(request.validate().is_err());
+    }
+
+    #[test]
+    fn incoming_gif_messages_remain_lenient_about_null_metadata() {
+        let mut message = sample_message();
+        message.embeds.push(MessageEmbed {
+            title: None,
+            rating: None,
+            ..complete_gif_embed()
         });
         assert!(message.validate().is_ok());
     }
