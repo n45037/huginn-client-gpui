@@ -98,7 +98,7 @@ fn run_app() -> anyhow::Result<()> {
     );
 
     let startup = onboarding::prepare(&services, key_store);
-    let http_client = http_client::ReqwestHttpClient::new()?;
+    let http_client = http_client::ReqwestHttpClient::new(services.runtime().handle().clone())?;
 
     Application::new()
         .with_http_client(Arc::new(http_client))
