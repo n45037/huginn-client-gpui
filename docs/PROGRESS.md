@@ -18,8 +18,9 @@ Updated: 2026-12-10 by OpenCode (media latency and GIF picker crash)
   --workspace` reports 504 passed, 0 failed, 1 ignored. `make docs-check` is
   green with 6 integration tests. `cargo build --release -p huginn-client` is
   green. CI has still not run C05–C15 on Linux/Windows.
-- **Smoke tests:** no live screen-share or GIF-picker interaction was performed
-  in this session. The non-Tokio HTTP path is covered by a regression test that
+- **Smoke tests:** the release binary stayed alive for six seconds with no
+  panic. No live screen-share or GIF-picker interaction was performed in this
+  session. The non-Tokio HTTP path is covered by a regression test that
   reproduces the GIF crash without entering a Tokio runtime. The capture and
   PLI paths are covered by model/interceptor tests, not a live SFU.
 - **Git:** main has C01–C15 history plus the GIF/media fixes. No release tag was
