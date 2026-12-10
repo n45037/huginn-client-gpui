@@ -940,7 +940,8 @@ streaming frames at logical size (the compositor performs the Retina
 downscale); Windows uses Windows Graphics Capture; other platforms poll. A
 client must also read inbound PLI/FIR feedback for its local video tracks and
 force a keyframe, or a remote decoder cannot recover after loss. Emit the local
-self-view from the unencoded letterboxed frame at up to about 15 FPS; never make
+self-view from the unencoded letterboxed frame at up to the capture frame rate;
+never make
 the preview wait for the encoder. Never block the UI on a camera, screen, codec,
 or ICE call.
 

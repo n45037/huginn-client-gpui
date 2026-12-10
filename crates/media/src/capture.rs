@@ -19,7 +19,7 @@
 //! Device calls are blocking, so every source runs on its own named thread.
 //! Frames are validated, letterboxed to the configured size, encoded as VP8,
 //! and sent through a Tokio channel. The unencoded letterboxed frame is emitted
-//! as the local self-view before encoding, at most every 66ms. Screen capture
+//! as the local self-view before encoding, at most every 33ms. Screen capture
 //! streams through the platform recorder where available and falls back to
 //! polling. Capture never touches the GPUI foreground thread.
 
@@ -59,7 +59,7 @@ pub const MAX_WIDTH: u32 = 3840;
 pub const MAX_HEIGHT: u32 = 2160;
 
 /// The shortest interval between local self-view frames.
-const PREVIEW_INTERVAL: Duration = Duration::from_millis(66);
+const PREVIEW_INTERVAL: Duration = Duration::from_millis(33);
 
 /// One enumerated camera.
 #[derive(Clone, Debug, PartialEq, Eq)]

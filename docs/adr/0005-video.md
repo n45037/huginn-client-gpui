@@ -37,7 +37,7 @@ webview.
   paths run on a dedicated capture thread; frames are validated, letterboxed to
   the configured size (default 1280×720), encoded as VP8, and sent through a
   Tokio channel. The unencoded letterboxed frame is emitted as the local
-  self-view before encoding, at most every 66ms.
+  self-view before encoding, at most every 33ms.
 - **Publishing.** C11 publishes one RID-less layer per source. This is
   protocol-valid: the SFU treats a track without a RID as a single full-quality
   source and still performs subscriber-side layer selection and REMB-based

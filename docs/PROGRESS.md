@@ -53,7 +53,7 @@ Updated: 2026-12-10 by OpenCode (media latency and GIF picker crash)
   pixel. The capture thread logs per-second FPS and capture/scale/encode/preview
   timings at debug level.
 - **Live self-view before encode.** The local preview is the unencoded
-  letterboxed frame, emitted at most every 66ms before VP8 encoding. It is full
+  letterboxed frame, emitted at most every 33ms before VP8 encoding. It is full
   1280×720, so the focused preview matches the Retina physical size instead of a
   480×270 upscale.
 - **PLI/FIR keyframe recovery.** A custom interceptor marks inbound keyframe
@@ -277,7 +277,7 @@ cargo test -p huginn-client --test docs
 - Switched macOS/Windows screen capture to xcap's streaming recorder
   (ScreenCaptureKit / Windows Graphics Capture) with `OutputSize::Logical` and
   a polling fallback.
-- Moved the local preview before encoding, made it time-throttled at 66ms, and
+- Moved the local preview before encoding, made it time-throttled at 33ms, and
   removed the 480×270 downscale; it now uses the letterboxed frame directly.
 - Added per-second debug throughput counters in the capture thread.
 - Fixed the GIF picker crash: GPUI polls `HttpClient::send` on its own executor,

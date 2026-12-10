@@ -58,7 +58,8 @@ No release has been tagged from this tree yet. The release process is in
 - Screen sharing now streams through ScreenCaptureKit on macOS and Windows
   Graphics Capture on Windows, with polling as the fallback. The local self-view
   is emitted from the unencoded frame before encoding, at a higher resolution and
-  at up to about 15 FPS, instead of every third captured frame at 480×270.
+  at up to the capture frame rate, instead of every third captured frame at
+  480×270.
 - Remote PLI/FIR keyframe requests are forwarded to the local capture thread, so
   a viewer can recover after packet loss and late subscribers can start decoding.
 - Refreshed the interface: deeper layered surfaces, an indigo/violet highlight
