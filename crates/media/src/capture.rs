@@ -445,6 +445,9 @@ fn run_screen_recorder(
         timings.log_if_due("screen");
     };
 
+    // Dropping the receiver first unblocks a callback waiting to hand off a
+    // frame, so `stop` can drain the ScreenCaptureKit stream promptly.
+    drop(frames);
     let _ = recorder.stop();
     result
 }
