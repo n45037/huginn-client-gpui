@@ -54,9 +54,9 @@ Updated: 2026-12-10 by OpenCode (media latency and GIF picker crash)
   pixel. The capture thread logs per-second FPS and capture/scale/encode/preview
   timings at debug level.
 - **Live self-view before encode.** The local preview is the unencoded
-  letterboxed frame, emitted at most every 33ms before VP8 encoding. It is full
-  1280×720, so the focused preview matches the Retina physical size instead of a
-  480×270 upscale.
+  letterboxed frame, emitted at most every 33ms before VP8 encoding. It is the
+  full configured frame size (1280×720 by default), so the focused preview
+  matches the Retina physical size instead of a 480×270 upscale.
 - **PLI/FIR keyframe recovery.** A custom interceptor marks inbound keyframe
   feedback as application-visible; each local video track forwards it to its
   capture thread, which forces the next encoded frame to be a keyframe.
